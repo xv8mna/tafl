@@ -268,6 +268,41 @@ def test_a_step_or_table_stored_neither_on_nor_off_can_be_turned_on_at_once(wind
     assert (session.project.table("t2").enabled, session.project.table("t2").stored_enabled) == (False, None)
 
 
+def test_the_maps_menus_offer_turn_on_for_steps_and_tables_stored_neither_on_nor_off(window, session, settle, tmp_path, monkeypatch):
+    """An arrow whose step is stored "maybe": Turn step on and Turn step off (it said Turn step off
+    only). Two selected tables, one of them "maybe", and a group with such a table: they offer to
+    turn all of them on (it counted "maybe" as on, and offered off)."""
+    (tmp_path / "orders.csv").write_text("Id;N\n1;5\n", encoding="utf-8")
+    load = {"id": "s1", "action": "csv.import", "version": 3, "params": {"file": "orders.csv", "delimiter": ";"}}
+    tables = [
+        {"id": "t1", "name": "Orders", "steps": [load]},
+        {"id": "t2", "name": "Summary", "enabled": "maybe", "group": "g1",
+         "steps": [{"id": "s2", "action": "table.derive", "version": 1, "params": {"table": "t1"}, "enabled": "maybe"}]},
+        {"id": "t3", "name": "Other", "group": "g1", "steps": [{**load, "id": "s3"}]},
+    ]  # fmt: skip
+    path = tmp_path / "odd map.tafl"
+    groups = [{"id": "g1", "name": "Group", "color": "blue"}]
+    path.write_text(json.dumps({"format": "tafl-project", "format_version": 1, "groups": groups, "tables": tables}), encoding="utf-8")
+    session.open_project(path, trusted=True)
+    window.show()
+    window.show_map(True)
+    settle(session)
+    view = window.map_view
+    view.rebuild()
+    edge = next(edge for edge in view.edges if edge.link.step == "s2")
+    texts, menu = menu_texts(monkeypatch, map_view_module, lambda: view.edge_menu(edge, QPoint()))
+    assert "Turn step on" in texts and "Turn step off" in texts
+    for table_id in ("t1", "t2"):
+        view.nodes[table_id].setSelected(True)
+    texts, _ = menu_texts(monkeypatch, map_view_module, lambda: view.node_menu(view.nodes["t1"], QPoint()))
+    assert "Turn these 2 tables on" in texts
+    texts, _ = menu_texts(monkeypatch, map_view_module, lambda: view.group_menu("g1", QPoint()))
+    assert "Turn all its tables on" in texts
+    choose(menu, "Turn step on")
+    step = session.find_step("s2")[1]
+    assert (step.enabled, step.stored_enabled) == (True, None)
+
+
 def test_steps_and_tables_stored_neither_on_nor_off_in_the_window(window, session, settle, tmp_path):
     """The panels, the map and the Find panel show them without a crash; the step stops with its
     message; switching it off writes a real false with an undo step, and undo brings the stored

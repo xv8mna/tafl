@@ -295,6 +295,14 @@ def test_a_file_with_two_tables_of_one_name_does_not_open(tmp_path):
     assert [t.name for t in Project.load(hand_written(tmp_path, "Orders", "Orders 2", "t1")).tables] == ["Orders", "Orders 2", "t1"]
 
 
+def test_two_names_are_the_same_where_a_step_finds_the_same_table(tmp_path):
+    """The check folds names as a step's lookup does (lower case): Straße and STRASSE are two
+    tables for a step, and such a file opens (the app can make it: a rename folds the same way);
+    STRAẞE (capital sharp s) and Straße are one."""
+    project = Project.load(hand_written(tmp_path, "Straße", "STRASSE"))
+    assert [project.find_table(name).id for name in ("straße", "strasse", "STRAẞE")] == ["t1", "t2", "t1"]
+    with pytest.raises(ProjectError, match=r"“Straße” \(t1\) and “STRAẞE” \(t2\) have the same name \(upper and lower"):
+        Project.load(hand_written(tmp_path, "Straße", "STRAẞE"))
 def test_the_table_finder_finds_what_used_table_finds():
     """By its id; else by its name in any case, unless the text looks like an id (t9 finds no table
     named t9); the first of two (a project made in code can have them)."""
