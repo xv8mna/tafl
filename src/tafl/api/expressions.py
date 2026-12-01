@@ -467,14 +467,16 @@ def _warn_rounded(values: pl.Series, warn: Callable[[str], None]) -> None:
 def _warn_read_rounded(values: pl.Series, name: str, warn: Callable[[str], None]) -> None:
     """A formula whose result is a decimal number calculates with the exact decimals of the column
     ``name`` (``values``) as decimal numbers, which keep about 15 digits (DuckDB divides them so:
-    [Amount] / 2, AVG([Amount]) OVER ...): ``warn`` is told how many of them lost digits, with one."""
+    [Amount] / 2, AVG([Amount]) OVER ...): ``warn`` is told how many of them may lose digits, with
+    one. May: the formula can also only compare or count them (IIF([Amount] > 0, [Rate], 0)), which
+    keeps their digits."""
     lost = float_loses_digits(values)
     if count := lost.sum():
         exact = values.filter(lost).head(1)
         rounded = pl.select(text_expr(pl.lit(exact.cast(pl.Float64)), pl.Float64)).item()
         warn(
-            f"{count:,} value(s) of [{name}] were rounded, e.g. {_exact_text(exact[0])} to {rounded}: the formula "
-            "calculates with them as decimal numbers, which keep about 15 digits"
+            f"{count:,} value(s) of [{name}] may lose digits, e.g. {_exact_text(exact[0])} would become {rounded}: where "
+            "the formula calculates with them, it does so as decimal numbers, which keep about 15 digits"
         )
 
 

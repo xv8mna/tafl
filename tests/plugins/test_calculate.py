@@ -57,8 +57,8 @@ def test_a_division_of_exact_decimals_says_which_column_lost_digits(act):
     out = act("calc.columns", df, {"columns": [{"name": "Half", "formula": "[Net] / 2"}]}, ctx)
     assert out["Half"].to_list() == [6172839450617.284, 1.25]
     assert ctx.warnings == [
-        "[Half]: 1 value(s) of [Net] were rounded, e.g. 12345678901234.5678 to 12345678901234.568: the formula "
-        "calculates with them as decimal numbers, which keep about 15 digits"
+        "[Half]: 1 value(s) of [Net] may lose digits, e.g. 12345678901234.5678 would become 12345678901234.568: where "
+        "the formula calculates with them, it does so as decimal numbers, which keep about 15 digits"
     ]
 
 

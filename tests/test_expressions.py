@@ -629,8 +629,8 @@ def test_a_result_of_decimal_numbers_from_exact_decimals_that_lose_digits_says_s
         }
     )
     told = (
-        "2 value(s) of [A] were rounded, e.g. 12345678901234.5678 to 12345678901234.568: the formula calculates with them "
-        "as decimal numbers, which keep about 15 digits"
+        "2 value(s) of [A] may lose digits, e.g. 12345678901234.5678 would become 12345678901234.568: where the formula "
+        "calculates with them, it does so as decimal numbers, which keep about 15 digits"
     )
     for formula in ("[A] / 2", "[A] / 100", "[A] / 1", "AVG([A]) OVER (ORDER BY [Date] ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)"):
         warnings: list[str] = []
@@ -643,6 +643,24 @@ def test_a_result_of_decimal_numbers_from_exact_decimals_that_lose_digits_says_s
     warnings = []
     expressions.evaluate(df, "[A] * 0.5", warn=warnings.append)  # an exact result: its own warning, once
     assert len(warnings) == 1 and warnings[0].startswith("2 value(s) were rounded, e.g. 6172839450617.2839 to")
+
+
+@pytest.mark.parametrize(
+    "formula", ["IIF([A] > 0, [F], 0)", "COUNT([A]) OVER () / 2", "LENGTH(CAST([A] AS VARCHAR)) / 2", "#3 / 2", "[A] / 2"]
+)
+def test_exact_decimals_that_a_formula_may_not_calculate_with_may_lose_digits(formula):
+    """A formula whose result is a decimal number and that names exact decimals of more than 15
+    digits warned "were rounded", also where it only compares or counts them, or names another
+    column by its position: their digits stay there. The warning says what is true now."""
+    df = pl.DataFrame(
+        {"A": pl.Series([Decimal("12345678901234567.89"), Decimal("1.50")], dtype=pl.Decimal(38, 2)), "F": [1.5, 2.5], "N": ["x", "y"]}
+    )
+    warnings: list[str] = []
+    assert expressions.evaluate(df, formula, warn=warnings.append).dtype == pl.Float64
+    assert warnings == [
+        "1 value(s) of [A] may lose digits, e.g. 12345678901234567.89 would become 12345678901234568: where the formula "
+        "calculates with them, it does so as decimal numbers, which keep about 15 digits"
+    ]
 
 
 def test_the_example_of_lost_digits_has_no_zeros_of_the_type():
