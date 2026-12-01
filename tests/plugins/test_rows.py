@@ -1839,6 +1839,51 @@ def test_typed_values_beyond_tafls_ranges_stop_filter_rows_and_fill(act):
         act("rows.filter", zoned, {"conditions": [{"column": "t", "operator": ">", "value": "0000-12-31 23:00"}]})
 
 
+def test_typed_numbers_of_up_to_1000_digits_compare_and_longer_ones_stop(act):
+    """A typed 1e999999999 against a column of whole numbers or exact decimals was written out with
+    a billion digits before it was compared (about 34 s and 1 GB). Up to 1,000 digits before the
+    decimal separator and 1,000 after it a number compares exactly, also beyond every column;
+    beyond them every typed number of the step stops it at once, also in a list and for a column
+    of decimal numbers."""
+    df = pl.DataFrame(
+        {"i": [1, None, 3], "d": pl.Series([D("1.50"), None, D("-2.25")], dtype=pl.Decimal(10, 2)), "x": [1.5, None, 2.5]}
+    )
+
+    def kept(column, operator, value):
+        return act("rows.filter", df, {"conditions": [{"column": column, "operator": operator, "value": value}]})["i"].to_list()
+
+    tiny = "0," + "0" * 999 + "1"  # 1,000 decimal places
+    assert kept("i", "<", "1e999") == [1, 3] and kept("i", ">", "-" + "9" * 1000) == [1, 3]
+    assert kept("d", ">", "-1e999") == [1, 3] and kept("d", "<", tiny) == [3] and kept("d", "in", f"{tiny};1,5") == [1]
+    long_values = (
+        ("i", "1e1000"),
+        ("i", "-1e999999999"),
+        ("i", "0," + "0" * 1000 + "1"),
+        ("d", "1" * 1001),
+        ("d", "0," + "0" * 1000 + "1"),
+        ("d", "1e999999999"),
+        ("x", "1e1000"),
+        ("x", "1,5" + "0" * 1000),
+    )
+    for column, value in long_values:
+        shown = value if len(value) <= 60 else value[:59] + "…"
+        message = (
+            f"'{shown}' has more digits than Tafl takes in (column '{column}'): a typed number has at most 1,000 before the "
+            "decimal separator and 1,000 after it"
+        )
+        for operator in ("<", "in"):
+            with pytest.raises(ActionError) as stop:
+                kept(column, operator, value)
+            assert str(stop.value) == message
+    with pytest.raises(ActionError) as stop:
+        act("rows.fill", df, {"columns": ["d"], "method": "value", "value": "1e999999999"})
+    assert str(stop.value).startswith("'1e999999999' has more digits than Tafl takes in (column 'd')")
+    places = "1,5" + "0" * 1000  # 1,001 decimal places for a column of whole numbers
+    with pytest.raises(ActionError) as stop:
+        act("rows.fill", df, {"columns": ["i"], "method": "value", "value": places})
+    assert str(stop.value).startswith(f"'{places[:59]}…' has more digits than Tafl takes in (column 'i')")
+
+
 def test_filter_rows_takes_up_to_4000_conditions(act):
     """More stop before the work starts: split them into several steps."""
     df = pl.DataFrame({"x": [1, 2]})

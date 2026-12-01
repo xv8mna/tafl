@@ -919,3 +919,31 @@ def test_numbers_so_close_to_0_that_a_decimal_number_is_0_lose_their_digits():
     warnings = []
     assert dtypes.infer_types(pl.DataFrame({"n": [tiny, "1,5"]}), warn=warnings.append).schema == {"n": pl.String}
     assert warnings == [f"n stays text: its numbers are too long to be kept exactly, e.g. '{tiny}'"]
+
+
+def test_a_typed_number_of_more_digits_than_tafl_takes_in_stops_before_they_are_written():
+    """1e999999999 against a column of exact decimals wrote a text of a billion digits (about 34 s
+    and 1 GB). A typed number has at most 1,000 digits before the decimal separator and 1,000
+    after it, written out: up to them it is read exactly (beyond every column: it compares as
+    such), and beyond them the exponent tells at once."""
+    started = time.perf_counter()
+    for text in ("1e1000", "9" * 1001, "0." + "0" * 1000 + "1", "1.5" + "0" * 1000, "1e999999999", "-1e-999999999", "0e-999999999"):
+        with pytest.raises(ActionError) as stop:
+            dtypes.parse_decimal(text, ".", "Amount")
+        shown = text if len(text) <= 60 else text[:59] + "…"
+        assert str(stop.value) == (
+            f"'{shown}' has more digits than Tafl takes in (column 'Amount'): a typed number has at most 1,000 before the "
+            "decimal separator and 1,000 after it"
+        )
+    assert time.perf_counter() - started < 1
+    with pytest.raises(ActionError, match=r"^'1e1000' has more digits than Tafl takes in: a typed"):
+        dtypes.parse_decimal("1e1000", ".")  # no column
+    with pytest.raises(ActionError, match=r"^'-1e-1001' has more digits than Tafl takes in: a typed"):
+        dtypes.exact_decimal("-1e-1001")  # a number as it is read: nothing written either
+    assert dtypes.exact_decimal("1e999") == Decimal(10) ** 999 and dtypes.exact_decimal("0e999999999") == 0
+    assert dtypes.parse_decimal("1e999", ".") == Decimal(10) ** 999  # 1,000 digits
+    assert dtypes.parse_decimal("-" + "9" * 1000, ".") == Decimal("-" + "9" * 1000)
+    assert dtypes.parse_decimal("0." + "0" * 999 + "1", ".") == Decimal("1e-1000")  # 1,000 decimal places
+    assert dtypes.parse_decimal("1.5" + "0" * 999, ".") == Decimal("1.5")  # zeros at the end count, as written
+    assert dtypes.parse_decimal("0e999999999", ".") == 0 and dtypes.parse_decimal("0e-1000", ".").as_tuple().exponent == -1000
+    assert dtypes.parse_decimal("1,50", ",") == Decimal("1.50") and dtypes.parse_decimal("1,5e3", ",").as_tuple().exponent == 0

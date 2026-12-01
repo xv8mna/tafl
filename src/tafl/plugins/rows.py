@@ -605,6 +605,8 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
         if typed[key] is _NOT_A_NUMBER:  # read with the others: it stops the step where it is used first
             raise ActionError(_not_a_number(text, column))
         value = typed[key]
+    if value is _TOO_LONG:  # the same: a number of more digits than Tafl takes in, read before they were written
+        raise ranges.OutsideRange(ranges.typed_too_long(text, column))
     if dtype.is_float():  # the decimal number is the value (a whole-number column compares the digits: see _condition)
         _number_in_range(text.strip(), value, dtype, column)
     return value
@@ -619,6 +621,7 @@ def _key(text: str, dtype: pl.DataType) -> tuple[Any, ...]:
 
 
 _NOT_A_NUMBER = object()  # in ``typed``: a text that ``_read_numbers`` couldn't read as a number
+_TOO_LONG = object()  # in ``typed``: a number of more digits than Tafl takes in (see _number)
 
 
 def _not_a_number(text: str, column: str) -> str:
@@ -772,9 +775,13 @@ def _number(number: float | None, plain: str | None, dtype: pl.DataType) -> Any:
     """A number typed for a column of numbers (see ``_literal``), from its decimal number ``number``
     and the text ``plain`` that it was read from (``dtypes.parse_typed_numbers``), as the column's
     type compares it: an exact decimal for exact decimals, a whole number with all its digits for
-    whole numbers; ``_NOT_A_NUMBER`` for a text that is no number."""
+    whole numbers; ``_NOT_A_NUMBER`` for a text that is no number, ``_TOO_LONG`` for one of more
+    digits than Tafl takes in (1,000 before the decimal separator and 1,000 after it), told before
+    its digits are written: 1e999999999 wrote a billion of them."""
     if number is None:
         return _NOT_A_NUMBER
+    if ranges.too_many_digits(plain):
+        return _TOO_LONG
     if isinstance(dtype, pl.Decimal):  # exact decimals: all digits
         exact = dtypes.exact_decimal(plain)
         return number if exact is None else exact

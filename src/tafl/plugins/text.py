@@ -841,6 +841,8 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
     found: dict[str, object] = {}
     for text in texts:
         number, whole, plain = read[text]
+        if ranges.too_many_digits(plain):  # before its digits are written: 1e999999999 wrote a billion
+            raise ranges.OutsideRange(ranges.typed_too_long(text))
         if isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
             value = dtypes.exact_decimal(plain)
             found[text] = value if value is not None and _fits(value, dtype) else None

@@ -22,6 +22,7 @@ import polars as pl
 
 from .errors import ActionError
 from .names import col
+from .ranges import OutsideRange, too_many_digits, typed_too_long
 
 TRUE_WORDS = frozenset({"true", "yes", "y", "ja", "j", "wahr", "x", "1"})
 FALSE_WORDS = frozenset({"false", "no", "n", "nein", "falsch", "0"})
@@ -153,22 +154,34 @@ def parse_numbers(s: pl.Series, decimal: str = ",") -> pl.Series:
     return _apply_once(s, number_expr(_VALUE, decimal))
 
 
-def parse_decimal(text: str, decimal: str = ",") -> Decimal | None:
+def parse_decimal(text: str, decimal: str = ",", column: str | None = None) -> Decimal | None:
     """One number typed as text -> an exact decimal (Python's Decimal), e.g. to compare it with
     a Decimal column: it keeps all the digits, ``parse_numbers`` about 15. None when the text
-    isn't a number."""
-    return exact_decimal(_apply(pl.Series([text], dtype=pl.String), _number_text(_VALUE, decimal))[0])
+    isn't a number. A number of more digits than Tafl takes in for a typed number (1,000 before
+    the decimal separator and 1,000 after it, written out: ``ranges.TYPED_DIGITS``) is an
+    OutsideRange, told by its exponent before its digits are written: 1e999999999 wrote a billion
+    of them. ``column`` names the column in its message."""
+    plain = _apply(pl.Series([text], dtype=pl.String), _number_text(_VALUE, decimal))[0]
+    if too_many_digits(plain):
+        raise OutsideRange(typed_too_long(text, column))
+    return exact_decimal(plain)
 
 
 def exact_decimal(plain: str | None) -> Decimal | None:
     """A number as ``parse_typed_numbers`` writes it ("plain": 1234.5, -1e5) -> an exact decimal
     with all its digits (1e5 as 100000), as ``parse_decimal`` reads a text. None when it isn't a
-    finite number. Python alone, no query."""
+    finite number. Python alone, no query. A number of more digits than Tafl takes in
+    (``ranges.too_many_digits``) is an OutsideRange, before its digits are written: the steps look
+    at the text first, for a message with the text and the column."""
     try:
         number = Decimal(plain)
     except (ArithmeticError, TypeError, ValueError):  # not a number
         return None
-    return Decimal(format(number, "f")) if number.is_finite() else None  # 1e5 as 100000
+    if not number.is_finite():
+        return None
+    if too_many_digits(number):
+        raise OutsideRange(typed_too_long(plain))
+    return Decimal(format(number, "f"))  # 1e5 as 100000
 
 
 def parse_typed_numbers(texts: Sequence[str]) -> pl.DataFrame:

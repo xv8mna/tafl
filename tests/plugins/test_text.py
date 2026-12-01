@@ -1228,3 +1228,15 @@ def test_replace_values_beyond_tafls_ranges(act):
         "Replace with: '2300-01-01' doesn't fit column 't': nanoseconds reach only from 1677 to 2262, so with it the column "
         "holds microseconds, but it has values with nanoseconds (e.g. 1970-01-01 00:00:00.000000001"
     )
+
+
+@pytest.mark.parametrize("dtype", [pl.Decimal(10, 2), pl.Int64, pl.Float64])
+def test_replace_with_a_number_of_more_digits_than_tafl_takes_in_stops(act, dtype):
+    """1e999999999 as the new value of an exact decimal wrote a billion digits first. Every typed
+    number of the step stops at the limit, in a column of any type of numbers; the message shows it
+    as it was typed."""
+    df = pl.DataFrame({"x": pl.Series([1], dtype=dtype)})
+    for find, new, shown in (("1", "0,5e999999999", "0,5e999999999"), ("-1e-999999999", "2", "-1e-999999999")):
+        with pytest.raises(ActionError) as stop:
+            act("text.replace", df, {"columns": ["x"], "match": "whole", "replacements": [{"find": find, "replace": new}]})
+        assert str(stop.value).startswith(f"Column 'x': '{shown}' has more digits than Tafl takes in: a typed number"), str(stop.value)

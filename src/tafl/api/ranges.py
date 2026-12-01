@@ -20,6 +20,9 @@ Replace, Aggregate, Pivot), not on every result.
 - A value that becomes a decimal number keeps its digits (a decimal number keeps every
   number of up to 15 significant digits): checked where the digits decide which rows match.
 - Exact decimals: at most 38 digits, decimal places included.
+- Numbers typed in a step's settings: at most 1,000 digits before the decimal separator and
+  1,000 after it, written out (1e400 has 401). Up to them, a number beyond every column is
+  compared exactly (1e400 is above every value).
 - Column names: no control characters other than tabs and line breaks, at most 1,000
   characters.
 - Sizes: a formula of at most 1,000,000 characters (and ``FORMULA_DEPTH`` levels), Calculate
@@ -57,6 +60,7 @@ FORMULA_CHARACTERS = 1_000_000
 FORMULA_DEPTH = 800
 FORMULAS = 1_000  # of one Calculate columns: about 3,700 took 28 seconds and then DuckDB ran out of memory
 CONDITIONS = 4_000  # of one Filter rows
+TYPED_DIGITS = 1_000  # of a typed number, before the decimal separator and after it: 1e999999999 wrote a billion
 
 OUTSIDE = "outside"  # the setting of an import step: "stop" (the default) or "cut"
 CUT = {OUTSIDE: "cut"}
@@ -467,6 +471,32 @@ def typed_digits_problem(text: str, number: float | None, column: str | None, de
 
 
 _ROUNDING = Context(prec=4 * DECIMAL_DIGITS, rounding=ROUND_HALF_UP)
+
+
+def too_many_digits(number: Decimal | str | None) -> bool:
+    """Whether a typed number has more digits than Tafl takes in (``TYPED_DIGITS`` before the
+    decimal separator or after it, written out), told by its exponent without writing them: a
+    Decimal, or a number as it is read (``dtypes.parse_typed_numbers``: 1234.5, -1e5). False for
+    anything else (no number, NaN, infinity)."""
+    if not isinstance(number, Decimal):
+        try:
+            number = Decimal(number)
+        except (ArithmeticError, TypeError, ValueError):
+            return False
+    if not number.is_finite():
+        return False
+    _, digits, exponent = number.as_tuple()
+    whole = 1 if digits == (0,) else len(digits) + exponent  # 0 is written 0 with any exponent
+    return whole > TYPED_DIGITS or -exponent > TYPED_DIGITS
+
+
+def typed_too_long(text: str, column: str | None = None) -> str:
+    """The message for a typed number of more digits than Tafl takes in (``TYPED_DIGITS``)."""
+    where = f" (column '{column}')" if column is not None else ""
+    return (
+        f"'{_short(text.strip())}' has more digits than Tafl takes in{where}: a typed number has at most "
+        f"{TYPED_DIGITS:,} before the decimal separator and {TYPED_DIGITS:,} after it"
+    )
 
 
 def round_decimals(values: Sequence[Decimal | None], places: int) -> tuple[list[Decimal | None], int]:
