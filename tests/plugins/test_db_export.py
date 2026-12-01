@@ -2713,6 +2713,31 @@ def test_sqlserver_a_command_stopped_after_a_commit_leaves_no_table_of_its_own(r
 
 
 @_SQLSERVER
+def test_sqlserver_a_command_that_runs_leaves_no_table_of_its_own(registry, monkeypatch):
+    """The #temporary table that tells a COMMIT of the step's transaction is dropped also when the
+    command runs to its end: else the step's commit kept it in the session of the pool."""
+    from tafl.plugins import databases
+
+    ids = _Ids()
+    monkeypatch.setattr(databases, "uuid", ids)
+    ctx, name = _sqlserver()
+    commands = [f"INSERT INTO {name} VALUES (1)", f"INSERT INTO {name} VALUES (2)\nGO 2", f"BEGIN TRAN; INSERT INTO {name} VALUES (3); COMMIT"]
+    try:
+        with ctx.database("server") as watch:  # a session of its own: the step's connection isn't used again
+            watch.execute(f"CREATE TABLE {name} (N int)")
+            watch.commit()
+            for sql in commands:
+                registry.actions["db.command"](DATA, {"connection": "server", "sql": sql}, ctx)
+                marker = f"#tafl[_]step[_]{ids.made[-1].hex[:12]}%"
+                assert watch.read(f"SELECT COUNT(*) AS n FROM tempdb.sys.tables WHERE name LIKE '{marker}'").item() == 0, sql
+                watch.commit()
+            assert sorted(watch.read(f"SELECT N FROM {name}")["N"].to_list()) == [1, 2, 2, 3]
+    finally:  # in a session of its own: a failed test rolls back the watching one
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@_SQLSERVER
 def test_sqlserver_a_command_that_ends_the_steps_transaction_stops_after_that_batch(registry):
     """The check of the step's transaction was appended to each batch, so a RETURN skipped it: COMMIT;
     RETURN ended "ok" (the same command without RETURN stopped), a later batch then stopped with a
