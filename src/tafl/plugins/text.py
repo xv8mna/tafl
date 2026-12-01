@@ -543,7 +543,13 @@ def _local(value):
 def _exact(value: _Typed, dtype: pl.Datetime, moments: dict | None = None) -> pl.Expr:
     """A typed date-time with digits below a microsecond or a time zone (``_Typed``) in the type of
     its column, exactly: a moment for a time zone typed with it, else the local time of the column's
-    zone, as the grid shows it. ``moments``: see ``_local_lit``."""
+    zone, as the grid shows it. ``moments``: see ``_local_lit``. Digits below a microsecond (only in
+    a column of nanoseconds) make it from its number: in the first microsecond of nanoseconds
+    (1677-09-21 00:12:43.145224192 to .145224999 in UTC) its microseconds alone are before them, and
+    Polars stopped the step when it put them into nanoseconds."""
+    nanos = _micros(value, dtype.time_zone, moments) * 1000 + value.nanos if value.nanos else None
+    if nanos is not None and _NANOSECONDS[0] <= nanos <= _NANOSECONDS[1]:  # beyond them: see _between, _new_unit
+        return pl.lit(nanos, dtype=pl.Datetime("ns", dtype.time_zone))
     if value.offset is not None:  # its own moment (only in a column with a time zone, see _check_digits)
         utc = _local_lit(value.local, pl.Datetime("us")).dt.replace_time_zone("UTC").dt.offset_by(f"{-value.offset}m")
         stamp = utc.dt.convert_time_zone(dtype.time_zone)
@@ -552,6 +558,19 @@ def _exact(value: _Typed, dtype: pl.Datetime, moments: dict | None = None) -> pl
     if value.nanos:  # only in a column of nanoseconds (see _between)
         return stamp.cast(pl.Datetime("ns", dtype.time_zone)) + pl.duration(nanoseconds=value.nanos)
     return stamp.cast(dtype)
+
+
+def _micros(value: _Typed, zone: str | None, moments: dict | None = None) -> int:
+    """The moment of a typed date-time (``_Typed``) in microseconds since 1970 in UTC: its own, with
+    the time zone typed with it; else its local time in ``zone`` (from ``moments``, see
+    ``_local_lit``), or itself in a column without a time zone."""
+    micros = (value.local - _EPOCH) // _MICROSECOND
+    if value.offset is not None:
+        return micros - value.offset * 60_000_000
+    if zone is None:
+        return micros
+    moment = (moments or {}).get(value.local)
+    return moment if moment is not None else pl.select(pl.lit(value.local, dtype=pl.Datetime("us", zone)).dt.epoch("us")).item()
 
 
 def _local_lit(local: dt.datetime, dtype: pl.Datetime, moments: dict | None = None) -> pl.Expr:

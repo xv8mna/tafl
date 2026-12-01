@@ -1118,3 +1118,39 @@ def test_replace_in_nanoseconds_finds_only_the_cells_that_equal_the_value(act, z
     assert out["At"].dt.year().to_list()[:2] == [2000, 2025]
     far = replace(act, df, ["At"], [("2300-01-01", "2000-01-01")], match="whole")  # beyond nanoseconds: finds no cell
     assert far.equals(df)
+
+
+def typed_local_time(nanos: int, zone: str | None) -> str:
+    """The moment ``nanos`` (nanoseconds since 1970 in UTC) as the grid shows it in ``zone`` (by
+    Polars' time zones: they have no summer time in 2262), typed with all its digits."""
+    micros, below = divmod(nanos, 1000)
+    moment = pl.Series([micros], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+    local = moment.dt.convert_time_zone(zone or "UTC").dt.replace_time_zone(None)[0]
+    return local.strftime("%Y-%m-%d %H:%M:%S.%f") + f"{below:03d}"
+
+
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin", "America/New_York"])
+def test_replace_with_date_times_at_the_ends_of_nanoseconds(act, zone):
+    """Nanoseconds reach from 1677-09-21 00:12:43.145224192 to 2262-04-11 23:47:16.854775807 in UTC
+    (in Berlin's local time of then 01:06:11, in New York's 1677-09-20 19:16:41): a typed value in
+    their first and last microsecond is found and written exactly. Before, the microseconds of a
+    value in the first one, which are before the first nanosecond, stopped the step with Polars'
+    words ("conversion from datetime[μs] to datetime[ns] failed")."""
+    ends = [-(2**63), -(2**63) + 1, -(2**63) + 807, 2**63 - 808, 2**63 - 2, 2**63 - 1]  # 807: the last of the first microsecond
+    cells = pl.Series(ends, dtype=pl.Int64).cast(pl.Datetime("ns", "UTC"))
+    cells = cells.dt.replace_time_zone(None) if zone is None else cells.dt.convert_time_zone(zone)
+    df = pl.DataFrame({"T": cells.extend_constant(None, 1)})
+    for k, nanos in enumerate(ends):
+        texts = [typed_local_time(nanos, zone)]
+        if zone is not None:  # with a time zone typed with it, its own moment
+            texts.append(typed_local_time(nanos + 7_200_000_000_000, None) + "+02:00")
+        for text in texts:
+            written = replace(act, df, ["T"], [("", text)], match="whole")  # into the empty cell
+            assert written.schema == df.schema and written["T"].to_physical().to_list() == [*ends, nanos], text
+            found = replace(act, df, ["T"], [(text, "2000-01-01")], match="whole")
+            assert [stamp.year if stamp else None for stamp in found["T"]] == [2000 if n == k else None if n == len(ends) else stamp.year for n, stamp in enumerate(df["T"])], text
+    for nanos in (-(2**63) - 1, 2**63):  # just beyond them: a Find finds no cell, a new value stops the step
+        text = typed_local_time(nanos, zone)
+        assert replace(act, df, ["T"], [(text, "2000-01-01")], match="whole").equals(df), text
+        with pytest.raises(ActionError, match="its digits below a microsecond need nanoseconds, which reach only from 1677 to 2262"):
+            replace(act, df, ["T"], [("", text)], match="whole")
