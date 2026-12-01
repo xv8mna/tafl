@@ -776,3 +776,27 @@ def test_date_times_with_two_digit_years_without_a_format(act):
 def test_binary_to_text_as_hex(act):
     df = pl.DataFrame({"raw": [b"\x01\x02\xff", b"", None]})
     assert change(act, df, "raw", "text").to_list() == ["0x0102FF", "0x", None]
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+@pytest.mark.parametrize("zone", ["UTC", "Europe/Berlin", "America/New_York", "Asia/Kolkata"])
+def test_date_times_with_a_time_zone_become_their_local_time(act, unit, zone):
+    """Date and time and Date give the local time of the column's zone, as the grid shows it. Before,
+    they gave the time in UTC: in Berlin 2026-01-01 00:30 became 2025-12-31 23:30, and its date
+    2025-12-31."""
+    utc = pl.Series([dt.datetime(2025, 12, 31, 23, 30), dt.datetime(2026, 7, 1, 22, 15, 0, 123_456), None]).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"At": utc.dt.convert_time_zone(zone).dt.cast_time_unit(unit)})
+    local = df["At"].dt.replace_time_zone(None)  # as the grid shows them
+    out = change(act, df, "At", "datetime")
+    assert out.dtype == pl.Datetime("ns" if unit == "ns" else "us") and out.to_list() == local.to_list()
+    assert change(act, df, "At", "date").to_list() == local.dt.date().to_list()
+    if zone == "Europe/Berlin":
+        assert out[0] == dt.datetime(2026, 1, 1, 0, 30) and change(act, df, "At", "date")[0] == dt.date(2026, 1, 1)
+
+
+def test_date_times_in_nanoseconds_keep_them(act):
+    """Before, Date and time cut a column of nanoseconds to microseconds without a message."""
+    df = pl.DataFrame({"At": pl.Series(["2025-12-31 08:30:00.000000001", None]).str.to_datetime(time_unit="ns")})
+    out = change(act, df, "At", "datetime")
+    assert out.dtype == pl.Datetime("ns") and out.dt.nanosecond().to_list() == [1, None]
+    assert change(act, df, "At", "date").to_list() == [dt.date(2025, 12, 31), None]

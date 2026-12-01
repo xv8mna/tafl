@@ -289,8 +289,10 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
     if target in ("date", "datetime"):
         if source == pl.String:
             parsed = dtypes.parse_dates(s, fmt) if target == "date" else dtypes.parse_datetimes(s, fmt)
-        elif source in (pl.Date, pl.Datetime):
+        elif source == pl.Date:
             parsed = s.cast(pl.Datetime("us"))
+        elif source == pl.Datetime:  # the local time of a time zone, as the grid shows it, with all its digits
+            parsed = _local_times(s)
         elif source.is_numeric():  # Excel day numbers; with a format of digits such as yyyymmdd, the digits
             parsed = dtypes.numbers_to_datetimes(s, fmt)
         else:
@@ -307,6 +309,18 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
             return s
         raise ActionError(f"{s.name}: {_kind(source)} can't become true/false")
     raise ActionError(f"Unknown type '{target}'")
+
+
+def _local_times(s: pl.Series) -> pl.Series:
+    """Date-times as Date and time: those of a column with a time zone as the local time of that
+    zone, without the zone, as the grid shows them (not the time in UTC); in microseconds, or in
+    nanoseconds for a column of them, so that no digit is lost."""
+    values = s.alias("value")  # a fixed name, as in change_type
+    if s.dtype.time_zone is not None:
+        values = values.dt.replace_time_zone(None)
+    if s.dtype.time_unit == "ms":
+        values = values.cast(pl.Datetime("us"))
+    return values.alias(s.name)
 
 
 def _whole_of_decimals(s: pl.Series) -> pl.Series:
