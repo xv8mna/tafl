@@ -5,6 +5,7 @@ import ctypes
 import io
 import json
 import os
+import site
 import subprocess
 import sys
 import threading
@@ -64,6 +65,18 @@ def starts_a_program(df, p, ctx):
     command = [sys.executable, "-c", "import time; time.sleep(30)"]
     program = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # the test waits for pipes
     Path(os.environ["DEMO_FILE"]).write_text(str(program.pid), encoding="utf-8")
+    return df
+
+
+@action("demo.console", "Console")
+def console(df, p, ctx):
+    """Notes whether the console of this program has a window that shows."""
+    kernel32, user32 = ctypes.WinDLL("kernel32"), ctypes.WinDLL("user32")
+    kernel32.GetConsoleWindow.restype = wintypes.HWND
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    window = kernel32.GetConsoleWindow()
+    shown = bool(window) and bool(user32.IsWindowVisible(window))
+    Path(os.environ["DEMO_FILE"]).write_text("shown" if shown else "none", encoding="utf-8")
     return df
 '''
 
@@ -528,7 +541,7 @@ def test_a_program_without_handles_gives_the_child_empty_ones(stream, folder, mo
         def wait(self) -> int:
             return 0
 
-    def popen(command, env, stdin, stdout, stderr):
+    def popen(command, env, stdin, stdout, stderr, **options):
         given.append((stdin, stdout))
         return Child()
 
@@ -541,6 +554,69 @@ def test_a_program_without_handles_gives_the_child_empty_ones(stream, folder, mo
     assert crash._run_in_child() == 0
     empty = subprocess.DEVNULL if stream is None else None
     assert given == [(empty, empty)]
+
+
+@pytest.mark.parametrize("console", [True, False])
+def test_a_program_without_a_console_gives_the_child_one_without_a_window(console, folder, monkeypatch):
+    """Started without a console (by a program, or a scheduled task), the program would give the child
+    a console window of its own; with a console, the child shares it, and its Ctrl+C."""
+    given = []
+
+    class Child:
+        pid, stderr = 1, io.BytesIO(b"")
+
+        def wait(self) -> int:
+            return 0
+
+    def popen(command, env, **options):
+        given.append(options.get("creationflags", 0))
+        return Child()
+
+    monkeypatch.setattr(crash.subprocess, "Popen", popen)
+    monkeypatch.setattr(crash, "_has_console", lambda: console)
+    monkeypatch.setattr(crash, "_end_with_this_program", lambda process: None)
+    monkeypatch.setattr(crash.signal, "signal", lambda *arguments: None)
+    monkeypatch.setattr(sys, "argv", ["tafl", "run", "a.tafl"])
+    assert crash._run_in_child() == 0
+    assert given == [0 if console else 0x08000000]  # CREATE_NO_WINDOW
+
+
+def _python_itself(**env: str) -> tuple[str, dict[str, str]]:
+    """Python itself and an environment in which it finds Tafl and its libraries. The program
+    ``python`` of a virtual environment starts Python as a program of its own: without a console,
+    it gives it a console window, before Tafl is there."""
+    places = [str(Path(crash.__file__).resolve().parents[1]), *site.getsitepackages()]
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(places), "PYTHONIOENCODING": "utf-8", **env}
+    environment.pop("TAFL_PLUGINS", None)
+    return getattr(sys, "_base_executable", sys.executable), environment
+
+
+@windows_only
+def test_a_program_knows_whether_it_has_a_console():
+    python, environment = _python_itself()
+    code = "from tafl import crash; print(crash._has_console())"
+    hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)  # SW_HIDE: no window shows
+    for flags, startup, has in ((subprocess.DETACHED_PROCESS, None, "False"), (subprocess.CREATE_NEW_CONSOLE, hidden, "True")):
+        done = subprocess.run(
+            [python, "-c", code], capture_output=True, encoding="utf-8", env=environment, creationflags=flags, startupinfo=startup, timeout=60
+        )
+        assert done.stdout.strip() == has, done.stderr
+
+
+@windows_only
+def test_a_run_started_without_a_console_shows_no_console_window(folder, plugins, tmp_path):
+    """A scheduled task or another program may start ``tafl run`` without a console: the run showed
+    a console window of its own until it ended."""
+    marker = tmp_path / "console.txt"
+    path = _project(tmp_path, "demo.console")
+    python, environment = _python_itself(DEMO_FILE=str(marker))
+    command = [python, "-m", "tafl", "--plugins", str(plugins), "run", str(path)]
+    done = subprocess.run(
+        command, capture_output=True, encoding="utf-8", env=environment, creationflags=subprocess.DETACHED_PROCESS, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    assert "✓ 2. Console" in done.stdout
+    assert marker.read_text(encoding="utf-8") == "none"
 
 
 @pytest.mark.parametrize(("code", "result"), [(0, 0), (120, 120), (7, 7), (0xC0000409, crash.CRASHED), (0xFFFFFFFF, crash.CRASHED)])

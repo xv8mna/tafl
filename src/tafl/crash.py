@@ -349,8 +349,11 @@ def _run_in_child(ctrl_c: threading.Event | None = None) -> int:
     name = f"run-{os.getpid()}"  # not the child's id: Python in a virtual environment is a second process
     # A program started without handles has neither: the child would get a dead pipe, or no start at all
     given, output = (subprocess.DEVNULL if stream is None else None for stream in (sys.stdin, sys.stdout))
+    # Without a console (started by a program or a scheduled task without one), Windows would give the child a
+    # console window of its own: it gets a console without a window, which programs that a step starts share
+    hidden = {} if _has_console() else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
     child = subprocess.Popen(
-        [sys.executable, *arguments], env={**os.environ, _CHILD: name}, stdin=given, stdout=output, stderr=subprocess.PIPE
+        [sys.executable, *arguments], env={**os.environ, _CHILD: name}, stdin=given, stdout=output, stderr=subprocess.PIPE, **hidden
     )
     _end_with_this_program(child.pid)
     too_early = heard.is_set()
@@ -395,6 +398,20 @@ def _tell(text: str) -> None:
         _folder().mkdir(parents=True, exist_ok=True)
         with (_folder() / f"{COMMAND}.log").open("a", encoding="utf-8") as log:
             log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} ERROR tafl: {text}\n")
+
+
+def _has_console() -> bool:
+    """Whether this program has a console (Windows), which the child of a run shares, with its Ctrl+C.
+    Elsewhere no child gets a window: True."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetConsoleProcessList.restype = wintypes.DWORD
+    kernel32.GetConsoleProcessList.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD]
+    return kernel32.GetConsoleProcessList((wintypes.DWORD * 1)(), 1) > 0  # 0: no console
 
 
 def _end_with_this_program(process: int) -> None:
