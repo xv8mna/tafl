@@ -302,6 +302,7 @@ def _migrate_export(params: dict, from_version: int) -> dict:
     summary=lambda p: f"Export to {Path(p.file).name} ({p.sheet}"
     + (", other sheets kept)" if p.get("existing") == "sheet" else ")"),
     endpoints=_export_endpoints,
+    checks=lambda p, vc: _formats_twice(p.column_formats),
 )
 def export_excel(df, p, ctx):
     """Writes the table to an .xlsx file, as an Excel table with formats. An existing file is
@@ -326,6 +327,8 @@ def export_excel(df, p, ctx):
     sheet = (p.sheet or "Sheet1").strip()
     if len(sheet) > 31 or re.search(r"[\[\]:*?/\\]", sheet) or sheet.startswith("'") or sheet.endswith("'"):
         raise ActionError("Sheet names have at most 31 characters, no [ ] : * ? / \\ and no ' at the start or end")
+    if problems := _formats_twice(p.column_formats):  # the engine reports them before the step runs
+        raise ActionError("\n".join(problems))
     if p.skip_empty and df.height == 0:
         ctx.log("Not exported: the table is empty")
         return
@@ -367,6 +370,33 @@ def export_excel(df, p, ctx):
         ctx.warn(f"{texts} cut to {xlsx.MAX_TEXT:,} characters, the most an Excel cell holds")
     if rounded:
         ctx.warn(_rounded_message(rounded))
+
+
+def _formats_twice(rows) -> list[str]:
+    """A column in several rows of the formats for single columns with different formats (a project
+    file can have them): which one is meant is not clear, so the export stops; before, the last row
+    counted. The same format in several rows counts once; a row without a format is left out, as the
+    export leaves it out."""
+    formats: dict[str, dict[str, list[int]]] = {}  # column -> format -> its rows
+    for number, row in enumerate(rows if isinstance(rows, list) else [], start=1):
+        column, written = row.get("column"), row.get("format")
+        if isinstance(column, str) and column and isinstance(written, str) and written:
+            formats.setdefault(column, {}).setdefault(written, []).append(number)
+    problems = []
+    for column, found in formats.items():
+        if len(found) > 1:
+            numbers = sorted(number for rows in found.values() for number in rows)
+            if len(numbers) <= 4:
+                where = ", ".join(map(str, numbers[:-1])) + f" and {numbers[-1]}"
+            else:
+                where = f"{', '.join(map(str, numbers[:3]))} and {len(numbers) - 3:,} more"
+            listed = [f"'{written}'" for written in found]
+            count = "two" if len(listed) == 2 else f"{len(listed):,}"
+            problems.append(
+                f"Formats for single columns, rows {where}: column '{column}' has {count} formats, "
+                f"{', '.join(listed[:-1])} and {listed[-1]}. Give each column one row"
+            )
+    return problems
 
 
 _EXCEL_DIGITS = 15  # the significant digits of a number that Excel keeps

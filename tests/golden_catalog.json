@@ -982,7 +982,7 @@
    "side_effects": false,
    "version": 1,
    "plugin": "columns",
-   "help": "Gives columns new names.",
+   "help": "Gives columns new names. A column in two rows with different new names stops the step.",
    "settings": [
     {
      "key": "columns",

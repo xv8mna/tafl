@@ -30,14 +30,43 @@ _TYPE_LABELS = dict(_TYPES)
         ),
     ],
     summary=lambda p: "Rename " + ", ".join(f"{c.column} → {c.new_name}" for c in p.columns),
+    checks=lambda p, vc: _renamed_twice(p.columns),
 )
 def rename(df, p, ctx):
-    """Gives columns new names."""
+    """Gives columns new names. A column in two rows with different new names stops the step."""
+    if problems := _renamed_twice(p.columns):  # the engine reports them before the step runs
+        raise ActionError("\n".join(problems))
     mapping = {c.column: c.new_name.strip() for c in p.columns if c.new_name.strip() and c.new_name.strip() != c.column}
     names = [mapping.get(name, name) for name in df.columns]
     if duplicates := sorted({n for n in names if names.count(n) > 1}):
         raise ActionError(f"After renaming, these names exist twice: {', '.join(duplicates)}")
     return df.rename(mapping)
+
+
+def _renamed_twice(rows) -> list[str]:
+    """A column in several rows of Rename with different new names (a project file can have them):
+    which one is meant is not clear, so the step stops; before, the last row counted. The same new
+    name in several rows counts once. Rows without a column or a new name are the list's to report."""
+    names: dict[str, dict[str, list[int]]] = {}  # column -> new name -> its rows
+    for number, row in enumerate(rows if isinstance(rows, list) else [], start=1):
+        column, new = row.get("column"), row.get("new_name")
+        if isinstance(column, str) and column and isinstance(new, str) and new.strip():
+            names.setdefault(column, {}).setdefault(new.strip(), []).append(number)
+    return [_in_rows("Rename", column, "new names", new) for column, new in names.items() if len(new) > 1]
+
+
+def _in_rows(label: str, column: str, kind: str, values: dict[str, list[int]]) -> str:
+    """The problem of a column that a list (``label``) gives several values (``kind``) in its rows:
+    "Rename, rows 1 and 3: column 'A' has two new names, 'B' and 'C'. Give each column one row"."""
+    numbers = sorted(number for rows in values.values() for number in rows)
+    if len(numbers) <= 4:
+        rows = ", ".join(map(str, numbers[:-1])) + f" and {numbers[-1]}"
+    else:
+        rows = f"{', '.join(map(str, numbers[:3]))} and {len(numbers) - 3:,} more"
+    listed = [f"'{value}'" for value in values]
+    count = "two" if len(listed) == 2 else f"{len(listed):,}"
+    shown = ", ".join(listed[:-1]) + f" and {listed[-1]}"
+    return f"{label}, rows {rows}: column '{column}' has {count} {kind}, {shown}. Give each column one row"
 
 
 @action(

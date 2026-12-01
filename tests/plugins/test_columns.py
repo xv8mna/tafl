@@ -8,8 +8,9 @@ from decimal import Decimal as D
 import polars as pl
 import pytest
 
-from tafl.api import ActionError
+from tafl.api import ActionError, ValidationContext
 from tafl.api.testing import StubContext
+from tafl.core import Engine, Project
 
 
 def test_rename(act, people):
@@ -17,6 +18,51 @@ def test_rename(act, people):
     assert out.columns == ["Customer", "City", "Age", "Score"]
     with pytest.raises(ActionError, match="exist twice: City"):
         act("columns.rename", people, {"columns": [{"column": "Name", "new_name": "City"}]})
+
+
+def renames(*rows):
+    return {"columns": [{"column": column, "new_name": new} for column, new in rows]}
+
+
+@pytest.mark.parametrize(
+    ("rows", "problem"),
+    [
+        ([("Name", "Customer"), ("Name", "Client")], "rows 1 and 2: column 'Name' has two new names, 'Customer' and 'Client'"),
+        ([("Name", "Name"), ("Age", "Years"), ("Name", "Client")], "rows 1 and 3: column 'Name' has two new names, 'Name' and 'Client'"),
+        (
+            [("Name", "A"), ("Name", "B"), ("Name", " A "), ("Name", "C"), ("Name", "B")],
+            "rows 1, 2, 3 and 2 more: column 'Name' has 3 new names, 'A', 'B' and 'C'",
+        ),
+    ],
+)
+def test_a_column_with_two_new_names_stops_the_step(registry, act, people, rows, problem):
+    """A project file can give a column several rows of Rename columns: the last row counted, without
+    a word. Different new names stop the step now, before it runs."""
+    message = f"Rename, {problem}. Give each column one row"
+    action = registry.actions["columns.rename"]
+    assert action.check(action.resolve(renames(*rows)), ValidationContext(columns=people.columns)) == [message]
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        act("columns.rename", people, renames(*rows))
+
+
+def test_a_column_with_the_same_new_name_twice_is_renamed_once(registry, act, people):
+    rows = renames(("Name", "Customer"), ("Age", "Years"), ("Name", " Customer "))
+    assert act("columns.rename", people, rows).columns == ["Customer", "City", "Years", "Score"]
+    action = registry.actions["columns.rename"]
+    assert action.check(action.resolve(rows), ValidationContext(columns=people.columns)) == []
+    assert action.check(action.resolve({"columns": "Name"}), ValidationContext()) == ["Rename: \"Name\" is not a list"]
+
+
+def test_a_column_with_two_new_names_stops_the_step_in_a_project(registry, tmp_path):
+    (tmp_path / "people.csv").write_text("Name;Age\nAnna;34\n", encoding="utf-8")
+    project = Project(name="Test")
+    project.path = tmp_path / "test.tafl"
+    table = project.add_table("People")
+    project.add_step(table, "csv.import", {"file": "people.csv"})
+    project.add_step(table, "columns.rename", renames(("Name", "Customer"), ("Name", "Client")))
+    result = Engine(project, registry).run(mode="preview")[table.id]
+    assert not result.ok
+    assert result.steps[1].error == "Rename, rows 1 and 2: column 'Name' has two new names, 'Customer' and 'Client'. Give each column one row"
 
 
 @pytest.mark.parametrize(

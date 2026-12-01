@@ -1,6 +1,7 @@
 import datetime as dt
 import decimal
 import logging
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,8 +11,9 @@ import polars as pl
 import pytest
 import xlsxwriter
 
-from tafl.api import ActionError
+from tafl.api import ActionError, ValidationContext
 from tafl.api.testing import StubContext
+from tafl.core import Engine, Project
 
 
 @pytest.fixture
@@ -71,6 +73,50 @@ def test_export_with_formats(act, tmp_path):
     assert ws["D2"].number_format == "0%"
     assert ws["E2"].number_format == "dd.mm.yyyy"
     assert ws["E2"].value == dt.datetime(2025, 12, 31)
+
+
+def formats(*rows):
+    return [{"column": column, "format": written} for column, written in rows]
+
+
+def test_a_column_with_two_formats_stops_the_export(registry, act, tmp_path):
+    """A project file can give a column several rows of Formats for single columns: the last row
+    counted, without a word. Different formats stop the export now, before it writes; the same
+    format twice counts once, and a row without a format is left out, as before."""
+    df = pl.DataFrame({"Rate": [0.19], "Qty": [3]})
+    path = tmp_path / "out.xlsx"
+    action = registry.actions["excel.export"]
+    rows = formats(("Rate", "0.00"), ("Qty", "0"), ("Rate", "0%"), ("Qty", "#,##0"), ("Qty", "0"))
+    problems = [
+        "Formats for single columns, rows 1 and 3: column 'Rate' has two formats, '0.00' and '0%'. Give each column one row",
+        "Formats for single columns, rows 2, 4 and 5: column 'Qty' has two formats, '0' and '#,##0'. Give each column one row",
+    ]
+    params = {"file": str(path), "column_formats": rows}
+    assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == problems
+    with pytest.raises(ActionError, match="^" + re.escape("\n".join(problems)) + "$"):
+        act("excel.export", df, params, StubContext(mode="run"))
+    assert not path.exists()
+    same = {"file": str(path), "column_formats": formats(("Rate", "0%"), ("Qty", ""), ("Rate", "0%"), ("Qty", "0.0"))}
+    assert action.check(action.resolve(same), ValidationContext(columns=df.columns)) == []
+    act("excel.export", df, same, StubContext(mode="run"))
+    cells = openpyxl.load_workbook(path)["Sheet1"]
+    assert [cells["A2"].number_format, cells["B2"].number_format] == ["0%", "0.0"]
+
+
+def test_a_column_with_two_formats_is_a_warning_while_editing_and_stops_a_run(registry, tmp_path):
+    (tmp_path / "rates.csv").write_text("Rate\n0,19\n", encoding="utf-8")
+    project = Project(name="Test")
+    project.path = tmp_path / "test.tafl"
+    table = project.add_table("Rates")
+    project.add_step(table, "csv.import", {"file": "rates.csv"})
+    params = {"file": "out.xlsx", "column_formats": formats(("Rate", "0.00"), ("Rate", "0%"))}
+    project.add_step(table, "excel.export", params)
+    problem = "Formats for single columns, rows 1 and 2: column 'Rate' has two formats, '0.00' and '0%'. Give each column one row"
+    preview = Engine(project, registry).run(mode="preview")[table.id]
+    assert preview.ok and ("warning", problem) in preview.steps[1].messages
+    run = Engine(project, registry).run(mode="run")[table.id]
+    assert not run.ok and run.steps[1].error == problem
+    assert not (tmp_path / "out.xlsx").exists()
 
 
 def test_export_checks_file_and_sheet_names(act, tmp_path):
