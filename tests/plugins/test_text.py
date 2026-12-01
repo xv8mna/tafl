@@ -990,7 +990,7 @@ def test_replace_with_nanoseconds_in_a_column_with_values_beyond_them_stops(act)
         "Replace with: '2030-01-01 08:30:00.0000005' doesn't fit column 'D': with it the column holds nanoseconds, "
         "which reach only from 1677 to 2262, but it has values beyond them (e.g. 2300-01-01 00:00:00)"
     )
-    far = pl.DataFrame({"D": pl.Series([10**12, 10**16], dtype=pl.Int64).cast(pl.Datetime("ms"))})
+    far = pl.DataFrame({"D": pl.Series([10**12, 10**16, None], dtype=pl.Int64).cast(pl.Datetime("ms"))})  # an empty cell to fill
     with pytest.raises(ActionError) as error:
         replace(act, far, ["D"], [("", "2030-01-01 08:30:00.0005")], match="whole")
     assert str(error.value) == (
@@ -1091,8 +1091,9 @@ def test_replace_with_a_date_time_beyond_nanoseconds_stops_when_nanoseconds_woul
 
 @pytest.mark.parametrize(("zone", "new", "unit"), [("Europe/Berlin", "2262-04-12 00:30", "ns"), ("Pacific/Kiritimati", "2262-04-12 12:00", "ns"), ("UTC", "2262-04-12 00:30", "us"), ("America/New_York", "1677-09-20 19:00", "us"), ("America/New_York", "1677-09-20 20:00", "ns")])
 def test_replace_near_the_ends_of_nanoseconds_reads_the_moment_in_the_columns_zone(act, zone, new, unit):
-    """Nanoseconds end at 2262-04-11 23:47:16 in UTC: 2262-04-12 00:30 in Berlin (22:30 in UTC) is inside them,
-    so the column keeps nanoseconds; in UTC it is beyond them."""
+    """Nanoseconds end at 2262-04-11 23:47:16 in UTC: 2262-04-12 00:30 in Berlin (23:30 in UTC: the grid's
+    rules have no summer time that far ahead) is inside them, so the column keeps nanoseconds; in UTC it is
+    beyond them."""
     df = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 1, 1), None], dtype=pl.Datetime("ns")).dt.replace_time_zone(zone)})
     out = replace(act, df, ["D"], [("", new)], match="whole")
     assert out.schema["D"] == pl.Datetime(unit, zone)
@@ -1154,3 +1155,28 @@ def test_replace_with_date_times_at_the_ends_of_nanoseconds(act, zone):
         assert replace(act, df, ["T"], [(text, "2000-01-01")], match="whole").equals(df), text
         with pytest.raises(ActionError, match="its digits below a microsecond need nanoseconds, which reach only from 1677 to 2262"):
             replace(act, df, ["T"], [("", text)], match="whole")
+
+
+def test_replace_changes_the_unit_only_of_columns_where_it_replaces_a_cell(act):
+    """As Fill empty values: a column where no cell gets the new value keeps its unit, and its digits
+    don't stop the step. Before, every chosen column of that type became microseconds (C), and B,
+    with a digit below a microsecond but no empty cell, stopped the step."""
+    base = pl.Series([dt.datetime(2026, 1, 1)] * 3, dtype=pl.Datetime("us")).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"A": base.clone().scatter([1], None), "B": base + pl.Series([1, 0, 0], dtype=pl.Duration("ns")), "C": base})
+    out = replace(act, df, ["A", "B", "C"], [("", "9999-12-31T00:00:00Z")], match="whole")
+    assert out.schema["A"] == pl.Datetime("us", "UTC") and out["A"][1].year == 9999
+    assert out.schema["B"] == out.schema["C"] == pl.Datetime("ns", "UTC") and out["B"].equals(df["B"]) and out["C"].equals(df["C"])
+    with pytest.raises(ActionError, match="nanoseconds reach only from 1677 to 2262, so with it the column holds microseconds"):
+        replace(act, df, ["B"], [("2026-01-01 00:00:00.000000001", "9999-12-31T00:00:00Z")], match="whole")
+
+
+def test_replace_keeps_the_unit_where_an_earlier_row_finds_the_cells(act):
+    """A cell gets the value of the first row that finds it: when that row's value fits the column,
+    the column keeps its unit, though a later row has a value with finer digits."""
+    df = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 1, 1), None], dtype=pl.Datetime("ms"))})
+    out = replace(act, df, ["D"], [("", "2030-01-01 00:00"), ("", "2031-01-01 00:00:00.0005")], match="whole")
+    assert out.schema["D"] == pl.Datetime("ms") and out["D"][1] == dt.datetime(2030, 1, 1)
+    out = replace(act, df, ["D"], [("2026-01-01", "2026-06-01"), ("", "2031-01-01 00:00:00.0005")], match="whole")
+    assert out.schema["D"] == pl.Datetime("us") and out["D"].to_list() == [dt.datetime(2026, 6, 1), dt.datetime(2031, 1, 1, 0, 0, 0, 500)]
+    untouched = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 1, 1)], dtype=pl.Datetime("ms"))})
+    assert replace(act, untouched, ["D"], [("", "2031-01-01 00:00:00.0005")], match="whole").schema["D"] == pl.Datetime("ms")
