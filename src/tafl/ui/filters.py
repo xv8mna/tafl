@@ -1210,9 +1210,9 @@ def _step_pattern(pattern: str) -> str:
     say the same.
 
     A pattern that is more than plain text is in a group: DuckDB turns a pattern of characters, dots
-    and the marks of the start and the end into a LIKE, which reads such a mark anywhere as one at
-    its end, and an empty group as one too: ^^ and $$ kept only empty texts, a^ the texts that end
-    with a. A group is never turned into a LIKE."""
+    and the marks of the start and the end (^, $) into a LIKE, which reads such a mark (and an empty
+    group) by its place, not by what it is: ^^ and $$ kept only empty texts, a^ the texts that end
+    with a, $a those that start with it. A group is never turned into a LIKE."""
     translated = _re2_pattern(pattern)
     if not _PLAIN_TEXT.fullmatch(translated):
         translated = f"({translated})"
