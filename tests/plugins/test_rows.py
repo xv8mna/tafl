@@ -1704,3 +1704,25 @@ def test_a_date_time_parameter_with_an_offset_is_this_pcs_local_time_on_a_column
     naive = pl.DataFrame({"Name": ["a", "b"], "At": [local, dt.datetime(2025, 12, 31, 8, 30)]})
     assert names(flt(act, naive, ("At", "=", value))) == ["a"]
     assert act("rows.fill", pl.DataFrame({"At": pl.Series([None], dtype=pl.Datetime("us"))}), {"columns": ["At"], "method": "value", "value": value})["At"][0] == local
+
+
+@pytest.mark.parametrize(("value", "zoned"), [("2025-12-31T08:30", False), ("2025-12-31T08:30Z", True), ("2025-12-31T09:30+01:00", True), ("2025-12-31T08:30 -00", True)])
+def test_a_typed_date_time_with_t_and_without_seconds(act, value, zoned):
+    """2025-12-31T08:30 is a date-time, also with Z or an offset. Before, it was "not a date-time";
+    with seconds (T08:30:00) it was one."""
+    at = pl.Series([dt.datetime(2025, 12, 31, 8, 30), dt.datetime(2025, 12, 31, 9, 30), None])
+    if zoned:  # 08:30 in UTC, which the grid shows as 09:30 in Berlin
+        at = at.dt.replace_time_zone("UTC").dt.convert_time_zone("Europe/Berlin")
+    df = pl.DataFrame({"Name": ["it", "later", "empty"], "At": at})
+    assert names(flt(act, df, ("At", "=", value))) == ["it"]
+    assert names(flt(act, df, ("At", "in", f"{value}; 2000-01-01T00:00"))) == ["it"]
+    assert act("rows.fill", df, {"columns": ["At"], "method": "value", "value": value})["At"][2] == df["At"][0]
+
+
+def test_a_typed_date_with_t_and_without_seconds_on_a_date_column(act):
+    assert names(flt(act, DAYS, ("D", "=", "2025-01-01T00:00"))) == ["new year"]
+    with pytest.raises(ActionError, match=r"^'2025-01-01T08:30' has a time of day, but column 'D' holds dates"):
+        flt(act, DAYS, ("D", "=", "2025-01-01T08:30"))
+    ctx = StubContext()  # on a text column: the warning that it compares texts, not dates
+    out = act("rows.filter", pl.DataFrame({"Name": ["a"], "Text": ["2025"]}), {"conditions": [{"column": "Text", "operator": ">", "value": "2025-01-01T08:30"}]}, ctx)
+    assert out.height == 0 and ctx.warnings and "not as dates" in ctx.warnings[0]

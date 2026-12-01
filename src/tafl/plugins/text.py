@@ -276,6 +276,14 @@ class _Typed(NamedTuple):
 # A typed date-time with a time zone at its end: Z, or an offset such as +02:00, -0530 or +01 (as in Filter rows)
 _OFFSET = re.compile(r"(.*[0-9]:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)\s*([zZ]|([+-])([01][0-9]|2[0-3])(?::?([0-5][0-9]))?)")
 _FRACTION = re.compile(r":[0-9]{2}\.([0-9]+)$")
+# A typed date-time with a T and without seconds (2025-12-31T08:30, also before Z or an offset), as in Filter rows
+_T_MINUTES = re.compile(r"^([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})T([0-9]{1,2}:[0-9]{2})(?=\s*(?:[zZ]|[+-][0-9]|$))")
+
+
+def _spaced(text: str) -> str:
+    """A typed date-time as the patterns of typed values read it: 2025-12-31T08:30 is
+    2025-12-31 08:30 (with seconds they read the T)."""
+    return _T_MINUTES.sub(r"\1 \2", text)
 
 
 def _date_time(text: str):
@@ -283,7 +291,7 @@ def _date_time(text: str):
     None when it is none."""
     zoned = _OFFSET.fullmatch(text)
     local_text = text if zoned is None else zoned[1].strip()
-    local = dtypes.parse_datetimes(pl.Series([local_text]))[0]
+    local = dtypes.parse_datetimes(pl.Series([_spaced(local_text)]))[0]
     if local is None:
         return None
     fraction = _FRACTION.search(local_text)
@@ -515,7 +523,8 @@ def _typed_pairs(pairs, dtype: pl.DataType):
                 if value is not None and dtype.is_integer():  # all digits, also beyond 15
                     value = dtypes.parse_integers(series, decimal)[0] if value.is_integer() else None
             elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
-                value = None if ":" in text and _time_of_day(text.strip()) else dtypes.parse_dates(series)[0]
+                day = _spaced(text.strip())
+                value = None if ":" in day and _time_of_day(day) else dtypes.parse_dates(pl.Series([day]))[0]
             elif dtype == pl.Datetime and dtype.time_zone and isinstance(text, parameters.DateTimeText):
                 value = _Moment(expressions.moment(text.value, by_fold=True).to_physical()[0])  # one moment, as in Filter rows
             elif dtype == pl.Datetime:

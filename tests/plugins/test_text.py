@@ -875,3 +875,16 @@ def test_replace_of_a_whole_date_time_with_a_date_time_parameter_in_a_millisecon
     whole = DateTimeText("2026-07-01 10:00:00.123000", stamp.replace(microsecond=123_000))
     out = replace(act, df, ["D"], [("2026-01-01", whole)], match="whole")
     assert out.schema["D"] == pl.Datetime("ms", "UTC") and out["D"][1] == expressions.moment(whole.value)[0]
+
+
+def test_replace_of_a_whole_date_time_with_t_and_without_seconds(act):
+    """As in Filter rows: 2025-12-31T08:30 is a date-time, also with Z or an offset. Before, the
+    column became text ("isn't a date-time")."""
+    naive = pl.DataFrame({"D": [dt.datetime(2025, 12, 31, 8, 30), dt.datetime(2025, 12, 31, 9, 30)]})
+    out = replace(act, naive, ["D"], [("2025-12-31T08:30", "2030-01-01T10:15")], match="whole")
+    assert out["D"].to_list() == [dt.datetime(2030, 1, 1, 10, 15), dt.datetime(2025, 12, 31, 9, 30)]
+    zoned = naive.with_columns(pl.col("D").dt.replace_time_zone("UTC").dt.convert_time_zone("Europe/Berlin"))
+    out = replace(act, zoned, ["D"], [("2025-12-31T09:30Z", "2030-01-01T10:15+01:00")], match="whole")
+    assert out["D"].dt.convert_time_zone("UTC").to_list() == [dt.datetime(2025, 12, 31, 8, 30, tzinfo=dt.UTC), dt.datetime(2030, 1, 1, 9, 15, tzinfo=dt.UTC)]
+    days = pl.DataFrame({"D": [dt.date(2025, 12, 31)]})
+    assert replace(act, days, ["D"], [("2025-12-31T00:00", "2026-01-01T00:00")], match="whole")["D"].to_list() == [dt.date(2026, 1, 1)]

@@ -665,6 +665,7 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
             value, zoned = parameters.as_text(text.value), None  # value is this PC's local time, as in formulas
         if zoned is not None:
             return _with_offset(text, *zoned, dtype, column)
+        shown, value = value, _spaced(value)  # 2025-12-31T08:30 as 2025-12-31 08:30, which the patterns read
         if dtype == pl.Date:
             parsed = dtypes.parse_dates(pl.Series([value]))[0]
             if parsed is None:
@@ -672,7 +673,7 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
             if ":" in value and _time_of_day(value):  # 2025-01-01 08:30: no date of the column equals it
                 how = "a parameter with a date, such as =TODAY()" if isinstance(text, parameters.DateTimeText) else "the date alone"
                 raise ActionError(
-                    f"'{value}' has a time of day, but column '{column}' holds dates: use {how}, or make the column "
+                    f"'{shown}' has a time of day, but column '{column}' holds dates: use {how}, or make the column "
                     "date-times first (Change type / format)"
                 )
             return parsed
@@ -740,6 +741,14 @@ def _in_zone(parsed: pl.Series, text: str, column: str, zone: str) -> pl.Series:
 
 # A typed date-time with a time zone at its end: Z, or an offset such as +02:00, -0530 or +01
 _OFFSET = re.compile(r"(.*[0-9]:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)\s*([zZ]|([+-])([01][0-9]|2[0-3])(?::?([0-5][0-9]))?)")
+# A typed date-time with a T and without seconds (2025-12-31T08:30, also before Z or an offset)
+_T_MINUTES = re.compile(r"^([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})T([0-9]{1,2}:[0-9]{2})(?=\s*(?:[zZ]|[+-][0-9]|$))")
+
+
+def _spaced(value: str) -> str:
+    """A typed date-time as the patterns of typed values read it: 2025-12-31T08:30 is
+    2025-12-31 08:30 (with seconds they read the T)."""
+    return _T_MINUTES.sub(r"\1 \2", value)
 
 
 def _offset(value: str) -> tuple[str, int, str] | None:
@@ -763,7 +772,7 @@ def _with_offset(text: str, local: str, minutes: int, zone: str, dtype: pl.DataT
             f"'{text.strip()}' has a time zone ({zone}), but column '{column}' has none: use the date and time "
             "without it, as the grid shows them"
         )
-    parsed = dtypes.parse_datetimes(pl.Series([local]))  # the local time at that offset
+    parsed = dtypes.parse_datetimes(pl.Series([_spaced(local)]))  # the local time at that offset
     if parsed.null_count():
         raise ActionError(f"'{text}' is not a date-time (column '{column}'); use e.g. 31.12.2025 08:30 or 2025-12-31T08:30:00Z")
     return _moment((parsed.to_physical() - minutes * 60_000_000).cast(pl.Datetime("us", "UTC")), local)
@@ -956,7 +965,7 @@ def _reads_as(text: str) -> str | None:
     with a time), "time" (08:30, 8:30:15) or "number" (-16, 1.234,5); None for other text, also for
     the words that Polars reads as numbers (nan, inf, infinity): a number has a digit."""
     value = text.strip()
-    if dtypes.parse_dates(pl.Series([value]))[0] is not None:
+    if dtypes.parse_dates(pl.Series([_spaced(value)]))[0] is not None:
         return "date"
     if dtypes.parse_times(pl.Series([value]))[0] is not None:
         return "time"
