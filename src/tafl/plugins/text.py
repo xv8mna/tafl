@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import re
 from typing import NamedTuple
 
@@ -58,8 +57,8 @@ def replace(df, p, ctx):
     typed = {}  # Whole cell value: the values of the pairs in the type of a column, None when one doesn't fit
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
-        units = {}  # of a type of date-time column: a finer unit that its new values need, with the first of them
-        finer = {}  # the columns that get it: name -> (their type, the unit, the first value that needs it)
+        units = {}  # of a type of date-time column: another unit that its new values need, with the first of them
+        changed = {}  # the columns that get it: name -> (their type, the unit, the first value that needs it)
         for name in columns:
             if (dtype := schema[name]) != pl.String:
                 if dtype not in kinds:
@@ -69,9 +68,9 @@ def replace(df, p, ctx):
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
                         units[dtype] = _new_unit(name, dtype, pairs, kinds[dtype])
                 typed[name] = kinds[dtype]
-                if units.get(dtype) is not None:  # as Fill empty values: the column keeps all digits of the new values
-                    finer[name] = (dtype, *units[dtype])
-        df = _finer(df, schema, finer)
+                if units.get(dtype) is not None:  # as Fill empty values: the column holds all new values, with all digits
+                    changed[name] = (dtype, *units[dtype])
+        df = _new_units(df, schema, changed)
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
         for name in columns:
@@ -323,22 +322,25 @@ def _between(value, dtype: pl.Datetime) -> bool:
         if value.finer or (dtype.time_unit != "ns" and value.nanos != 0):
             return True
         if value.nanos:
-            return not _in_nanoseconds(value, dtype.time_zone)
+            return _beyond_nanoseconds(value, dtype.time_zone)
         return dtype.time_unit == "ms" and value.local.microsecond % 1000 != 0
     return dtype.time_unit == "ms" and value.microsecond % 1000 != 0
 
 
 def _new_unit(name: str, dtype: pl.Datetime, pairs, typed) -> tuple[str, str] | None:
     """Whole cell values in the date-time column ``name`` (one of the columns of type ``dtype``):
-    the unit that the Replace with values need when it is finer than the column's (08:30:00.0005
-    needs microseconds in a column of milliseconds), with the text of the first that needs it; None
-    when the column's unit holds them all. A Find with such digits finds no cell instead: it is
-    between two of the column's values, as in Filter rows.
+    the unit that the Replace with values need when it isn't the column's, as Fill empty values
+    makes it, with the text of the first that decides it; None when the column's unit holds them
+    all. A finer one for digits below the column's unit (08:30:00.0005 needs microseconds in a
+    column of milliseconds); microseconds instead of nanoseconds for a value that nanoseconds don't
+    reach (they reach only from 1677 to 2262, by the range rule of Tafl). A Find with such digits
+    finds no cell instead: it is between two of the column's values, as in Filter rows.
 
     These stop the step: a typed date-time with a time zone in a column without one (it is a
-    moment, which such a column has none of), a new value with digits below a nanosecond, and one
-    with digits below a microsecond whose moment nanoseconds don't reach (before 1677, after 2262)."""
-    unit, first = dtype.time_unit, None
+    moment, which such a column has none of), a new value with digits below a nanosecond, one with
+    digits below a microsecond whose moment nanoseconds don't reach, and a value beyond nanoseconds
+    beside one that needs them."""
+    unit, first, far, fine = dtype.time_unit, None, None, None  # far: beyond nanoseconds; fine: needs them
     for index, value in enumerate(value for pair in typed for value in pair):
         label, text = ("Find", "Replace with")[index % 2], pairs[index // 2][index % 2].strip()
         if isinstance(value, _Typed) and value.offset is not None and dtype.time_zone is None:
@@ -350,15 +352,24 @@ def _new_unit(name: str, dtype: pl.Datetime, pairs, typed) -> tuple[str, str] | 
             continue
         if isinstance(value, _Typed) and value.finer:
             raise ActionError(f"Replace with: '{text}' doesn't fit column '{name}': date-times hold no digits below a nanosecond")
-        if isinstance(value, _Typed) and value.nanos and not _in_nanoseconds(value, dtype.time_zone):
+        needed, beyond = _unit_of(value), _beyond_nanoseconds(value, dtype.time_zone)
+        if needed == "ns" and beyond:
             raise ActionError(
                 f"Replace with: '{text}' doesn't fit column '{name}': its digits below a microsecond need nanoseconds, "
                 "which reach only from 1677 to 2262"
             )
-        needed = _unit_of(value)
+        far = text if beyond and far is None else far
+        fine = text if needed == "ns" and fine is None else fine
         if _UNITS.index(needed) > _UNITS.index(unit):
             unit, first = needed, text
-    return None if first is None else (unit, first)
+    if unit == "ns" and far is not None:  # nanoseconds don't reach it: microseconds, as Fill empty values makes them
+        if fine is not None:
+            raise ActionError(
+                f"Replace with: '{far}' doesn't fit column '{name}': nanoseconds reach only from 1677 to 2262, and "
+                f"'{fine}' needs them"
+            )
+        unit, first = "us", far
+    return None if unit == dtype.time_unit else (unit, first)
 
 
 _UNITS = ("ms", "us", "ns")  # the units of date-times, the coarsest first
@@ -376,33 +387,66 @@ def _unit_of(value) -> str:
     return "ms" if stamp.microsecond % 1000 == 0 else "us"
 
 
-@functools.lru_cache(maxsize=256)
-def _in_nanoseconds(value: _Typed, zone: str | None) -> bool:
-    """Whether nanoseconds (1677 to 2262) hold the moment of a typed date-time with digits below a
-    microsecond: its local time in ``zone``, or its own moment with a time zone typed with it."""
-    try:
-        pl.select(_exact(value, pl.Datetime("ns", zone)))
-    except pl.exceptions.PolarsError:
-        return False
-    return True
+_EPOCH = dt.datetime(1970, 1, 1)
+_MICROSECOND = dt.timedelta(microseconds=1)
+_NANOSECONDS = (-(2**63), 2**63 - 1)  # the moments that nanoseconds hold, since 1970 (UTC): 1677 to 2262
+_DAY = 86_400_000_000  # microseconds: more than a time zone's offset from UTC
 
 
-def _finer(df: pl.DataFrame, schema: dict, finer: dict[str, tuple[pl.Datetime, str, str]]) -> pl.DataFrame:
-    """``df`` with the date-time columns of ``finer`` (name -> (its type, the finer unit that a new
-    value needs, that value)) in that unit, as Fill empty values makes it: the other values stay as
-    they are; ``schema`` gets their new types. When a value of one of them can't be in that unit
-    (nanoseconds reach only from 1677 to 2262), the step stops: no value changes without a word. All
-    columns at once: one at a time took 4 seconds for 4,000 of them."""
-    if not finer:
+def _beyond_nanoseconds(value, zone: str | None) -> bool:
+    """Whether nanoseconds (1677 to 2262) can't hold the moment of a typed date-time (a date-time,
+    a ``_Moment`` or a ``_Typed``): its local time in ``zone``, or its own moment. Worked out from
+    its numbers; only a local time within a day of either end needs the zone's offset."""
+    if isinstance(value, _Moment):
+        micros, nanos = value.micros, 0
+    else:
+        local = value.local if isinstance(value, _Typed) else value
+        micros, nanos = (local - _EPOCH) // _MICROSECOND, value.nanos if isinstance(value, _Typed) else 0
+        if isinstance(value, _Typed) and value.offset is not None:
+            micros -= value.offset * 60_000_000
+        elif zone is not None and any(abs(micros - end // 1000) <= _DAY for end in _NANOSECONDS):
+            micros = pl.select(pl.lit(local, dtype=pl.Datetime("us", zone)).dt.epoch("us")).item()
+    return not _NANOSECONDS[0] <= micros * 1000 + nanos <= _NANOSECONDS[1]
+
+
+def _new_units(df: pl.DataFrame, schema: dict, changed: dict[str, tuple[pl.Datetime, str, str]]) -> pl.DataFrame:
+    """``df`` with the date-time columns of ``changed`` (name -> (its type, the unit that its new
+    values need, the first of them, see ``_new_unit``)) in that unit, as Fill empty values makes it:
+    the other values stay as they are; ``schema`` gets their new types. When a value of one of them
+    can't be in that unit, the step stops: no value changes without a word. A finer unit can be too
+    short for it (nanoseconds reach only from 1677 to 2262); microseconds instead of nanoseconds
+    would cut its digits below a microsecond. All columns at once: one at a time took 4 seconds for
+    4,000 of them."""
+    if not changed:
         return df
-    targets = {name: pl.Datetime(unit, dtype.time_zone) for name, (dtype, unit, _text) in finer.items()}
-    checks = [(col(name).is_not_null() & col(name).cast(target, strict=False).is_null()).any() for name, target in targets.items()]
-    beyond = df.select(check.alias(f"c{k}") for k, check in enumerate(checks)).row(0)  # one query for all columns
-    for (name, (dtype, unit, text)), out in zip(finer.items(), beyond, strict=True):
+    targets = {name: pl.Datetime(unit, dtype.time_zone) for name, (dtype, unit, _text) in changed.items()}
+    checks = [
+        (col(name).dt.nanosecond() % 1000 != 0).any()  # microseconds instead of nanoseconds: digits below them
+        if unit == "us" and dtype.time_unit == "ns"
+        else (col(name).is_not_null() & col(name).cast(targets[name], strict=False).is_null()).any()  # a finer unit: too short
+        for name, (dtype, unit, _text) in changed.items()
+    ]
+    lost = df.select(check.alias(f"c{k}") for k, check in enumerate(checks)).row(0)  # one query for all columns
+    for (name, (dtype, unit, text)), out in zip(changed.items(), lost, strict=True):
+        if out and dtype.time_unit == "ns":
+            raise ActionError(_cut_unit(df.get_column(name), name, text))
         if out:
             raise ActionError(_beyond_unit(df.get_column(name), name, dtype, unit, text, targets[name]))
     schema.update(targets)
     return df.with_columns(col(name).cast(target) for name, target in targets.items())
+
+
+def _cut_unit(values: pl.Series, name: str, text: str) -> str:
+    """The message of Replace when a column of nanoseconds (``values``) would become microseconds
+    for the new value ``text``, which nanoseconds don't reach, and one of its values would lose its
+    digits below a microsecond (as Fill empty values says it)."""
+    values = values.alias("value")  # a fixed name: Polars' Series methods would read ^a.*$ as a pattern
+    cut = values.filter(values.dt.nanosecond() % 1000 != 0).head(1)
+    shown = [pl.select(dtypes.text_expr(pl.lit(s), s.dtype)).item() for s in (cut, cut.cast(pl.Datetime("us", cut.dtype.time_zone)))]
+    return (
+        f"Replace with: '{text}' doesn't fit column '{name}': nanoseconds reach only from 1677 to 2262, so with it the "
+        f"column holds microseconds, but it has values with nanoseconds (e.g. {shown[0]} would become {shown[1]})"
+    )
 
 
 def _beyond_unit(values: pl.Series, name: str, dtype: pl.Datetime, unit: str, text: str, target: pl.Datetime) -> str:
@@ -509,6 +553,8 @@ def _replace_whole(
                 value = pl.lit(new_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)
             elif isinstance(new_value, _Typed):
                 value = _exact(new_value, dtype)
+            elif isinstance(dtype, pl.Datetime):  # in microseconds first: Polars makes a nanosecond one through UTC, which
+                value = pl.lit(new_value, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)  # fails near 2262 in Berlin
             else:
                 value = pl.lit(new_value, dtype=dtype)
         branches = pl.when(condition).then(value) if branches is None else branches.when(condition).then(value)

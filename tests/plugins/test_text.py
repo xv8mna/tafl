@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 import tafl.plugins.text as text_plugin
-from tafl.api import ActionError, Cancelled, Context, expressions
+from tafl.api import ActionError, Cancelled, Context, dtypes, expressions
 from tafl.api.parameters import DateTimeText
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Parameter, Project
@@ -897,3 +897,64 @@ def test_replace_of_a_whole_date_time_with_t_and_without_seconds(act):
     assert out["D"].dt.convert_time_zone("UTC").to_list() == [dt.datetime(2025, 12, 31, 8, 30, tzinfo=dt.UTC), dt.datetime(2030, 1, 1, 9, 15, tzinfo=dt.UTC)]
     days = pl.DataFrame({"D": [dt.date(2025, 12, 31)]})
     assert replace(act, days, ["D"], [("2025-12-31T00:00", "2026-01-01T00:00")], match="whole")["D"].to_list() == [dt.date(2026, 1, 1)]
+
+
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin"])
+@pytest.mark.parametrize("new", ["9999-12-31 00:00", "1500-01-01 08:30:00.123456", "2262-04-12 12:00", "9999-12-31T00:00:00Z", "{Far}"])
+@pytest.mark.parametrize("find", ["", "2026-01-01"])
+def test_replace_with_a_date_time_beyond_nanoseconds_makes_the_column_microseconds(act, zone, new, find):
+    """By the range rule of Tafl, as Fill empty values does: nanoseconds reach only from 1677 to
+    2262, so a new value beyond them makes a column of them microseconds, when none of its values has
+    digits below a microsecond. Before, the cell became empty without a message (a value typed with
+    a time zone) or the step stopped with a technical error."""
+    if zone is None and new.endswith("Z"):
+        return  # a time zone in a column without one stops the step (see above)
+    at = pl.Series([dt.datetime(2026, 1, 1), None], dtype=pl.Datetime("ns")).dt.replace_time_zone(zone)
+    df = pl.DataFrame({"D": at})
+    far = dt.datetime(9999, 12, 31, 8, 30)
+    value = DateTimeText(far.isoformat(sep=" "), far) if new == "{Far}" else new  # a date-time parameter alone
+    out = replace(act, df, ["D"], [(find, value)], match="whole")
+    assert out.schema["D"] == pl.Datetime("us", zone)  # as Fill makes it
+    filled = act("rows.fill", df, {"columns": ["D"], "method": "value", "value": value})
+    assert filled.schema["D"] == out.schema["D"]
+    row = 0 if find else 1
+    if new.endswith("Z"):
+        expected = dt.datetime(9999, 12, 31, tzinfo=dt.UTC)
+    elif new == "{Far}" and zone is not None:
+        expected = expressions.moment(far)[0]
+    else:
+        local = far if new == "{Far}" else dtypes.parse_datetimes(pl.Series([new]))[0]
+        expected = pl.Series([local]).dt.replace_time_zone(zone)[0]
+    assert out["D"][row] == expected and out["D"].null_count() == (1 if find else 0)
+    assert out["D"].dt.replace_time_zone(None)[1 - row] == (dt.datetime(2026, 1, 1) if find == "" else None)
+
+
+def test_replace_with_a_date_time_beyond_nanoseconds_stops_when_nanoseconds_would_be_lost(act):
+    """Microseconds would cut a value of the column, and a value beyond nanoseconds can't be beside
+    one that needs them: the step stops, as Fill empty values does."""
+    df = pl.DataFrame({"D": pl.Series(["2026-01-01 00:00:00.000000001", None]).str.to_datetime(time_unit="ns")})
+    with pytest.raises(ActionError) as error:
+        replace(act, df, ["D"], [("", "9999-12-31 00:00")], match="whole")
+    assert str(error.value) == (
+        "Replace with: '9999-12-31 00:00' doesn't fit column 'D': nanoseconds reach only from 1677 to 2262, so with it "
+        "the column holds microseconds, but it has values with nanoseconds (e.g. 2026-01-01 00:00:00.000000001 would "
+        "become 2026-01-01 00:00:00)"
+    )
+    plain = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 1, 1), None], dtype=pl.Datetime("ns"))})
+    with pytest.raises(ActionError) as error:
+        replace(act, plain, ["D"], [("", "9999-12-31 00:00"), ("2026-01-01", "2026-01-02 00:00:00.000000001")], match="whole")
+    assert str(error.value) == (
+        "Replace with: '9999-12-31 00:00' doesn't fit column 'D': nanoseconds reach only from 1677 to 2262, and "
+        "'2026-01-02 00:00:00.000000001' needs them"
+    )
+
+
+@pytest.mark.parametrize(("zone", "new", "unit"), [("Europe/Berlin", "2262-04-12 00:30", "ns"), ("Pacific/Kiritimati", "2262-04-12 12:00", "ns"), ("UTC", "2262-04-12 00:30", "us"), ("America/New_York", "1677-09-20 19:00", "us"), ("America/New_York", "1677-09-20 20:00", "ns")])
+def test_replace_near_the_ends_of_nanoseconds_reads_the_moment_in_the_columns_zone(act, zone, new, unit):
+    """Nanoseconds end at 2262-04-11 23:47:16 in UTC: 2262-04-12 00:30 in Berlin (22:30 in UTC) is inside them,
+    so the column keeps nanoseconds; in UTC it is beyond them."""
+    df = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 1, 1), None], dtype=pl.Datetime("ns")).dt.replace_time_zone(zone)})
+    out = replace(act, df, ["D"], [("", new)], match="whole")
+    assert out.schema["D"] == pl.Datetime(unit, zone)
+    moment = dtypes.parse_datetimes(pl.Series([new])).dt.replace_time_zone(zone).dt.epoch("us")[0]  # Polars' local time
+    assert out["D"].dt.epoch("us")[1] == moment  # (the local time itself in nanoseconds would be beyond them)
