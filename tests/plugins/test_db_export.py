@@ -607,6 +607,43 @@ def test_sqlite_values_that_a_column_of_numbers_would_change_stop(tmp_path, regi
     assert ctx.messages[-1] == ("info", "t: updated 1 row")
 
 
+def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, registry):
+    """SQLite wrote a decimal number into a TEXT, VARCHAR or CLOB column as its text of 15 digits:
+    0.1 + 0.2 was '0.3', 1/3 '0.333333333333333' and 2^53 '9.00719925474099e+15', which read back as
+    other numbers. They go as their shortest text, which gives the number back (a 32-bit number its
+    own digits); NaN stays empty and infinity is Inf, as before; a BLOB column, one without a type and
+    a key that only finds rows keep the decimal number."""
+    path = tmp_path / "texts.db"
+    ctx = StubContext(mode="run", connections={"lite": (registry.connectors["sqlite"], {"file": str(path)})})
+    values = [0.1 + 0.2, 1 / 3, float(2**53), 2.0, 1e16, -1.5e-7, 123456.78901234568, None, float("nan"), float("inf"), float("-inf")]
+
+    def stored(kind, data, **params):
+        with sqlite3.connect(path) as con:
+            con.executescript(f"DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V {kind})")
+        con.close()
+        registry.actions["db.export"](data, {"connection": "lite", "table": "t"} | params, ctx)
+        with sqlite3.connect(path) as con:
+            rows = con.execute("SELECT V FROM t ORDER BY K").fetchall()
+        con.close()
+        return [v for (v,) in rows]
+
+    data = pl.DataFrame({"K": range(len(values)), "V": pl.Series(values, dtype=pl.Float64)})
+    for kind in ("TEXT", "VARCHAR(30)", "CLOB"):
+        texts = stored(kind, data)
+        assert texts[:3] == ["0.30000000000000004", "0.3333333333333333", "9007199254740992.0"], kind
+        assert [float(t) for t in texts[:7]] == values[:7] and all(isinstance(t, str) for t in texts[:7]), kind
+        assert texts[7:] == [None, None, "Inf", "-Inf"], kind
+    assert stored("TEXT", pl.DataFrame({"K": [0], "V": pl.Series([0.1], dtype=pl.Float32)})) == ["0.1"]
+    for kind in ("BLOB", ""):
+        assert stored(kind, data)[:7] == values[:7], kind  # decimal numbers as they are
+    with sqlite3.connect(path) as con:  # SQLite's own text of 1e16 there: 1.0e+16
+        con.executescript("DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V TEXT); INSERT INTO t VALUES (5, 1e16)")
+    con.close()
+    update = {"connection": "lite", "table": "t", "mode": "update", "key_columns": ["V"]}
+    registry.actions["db.export"](pl.DataFrame({"K": [6], "V": [1e16]}), update, ctx)  # a key that only finds rows: as before
+    assert ctx.messages[-1] == ("info", "t: updated 1 row")
+
+
 def test_rows_are_written_with_every_digit_of_their_decimals():
     """pyodbc's fast_executemany converts decimals in the thread's decimal context, whose 28 digits
     would round a numeric(38,0) ID (…789012345678 would end in …790000000000)."""

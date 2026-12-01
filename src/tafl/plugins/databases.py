@@ -2055,6 +2055,7 @@ def export_database(df, p, ctx):
         data = _fit_decimals(data, names, types, p.table, db.connector.id)
         data = _fit_whole_numbers(data, names, types, p.table, db.connector.id)
         _check_sqlite_numbers(data, names, db, p.table, keys if p.mode in ("update", "delete") else [])
+        data = _sqlite_float_texts(data, names, db, p.table, keys if p.mode in ("update", "delete") else [])
         _fit_decimal_numbers(data, names, types, p.table, db.connector.id)
         _check_other_values(data, names, types, p.table, db.connector.id)
         data, hexed = _binary_texts(data, names, types, db.connector.id)
@@ -2380,6 +2381,33 @@ def _check_sqlite_numbers(df: pl.DataFrame, names: dict[str, str], db, table: st
                 f"about 15 digits, but {source} has exact decimals that SQLite would change so (e.g. {_value_text(changed)})."
             )
         raise ActionError(f"The column {target} of {table} {told} Change the column's type in the database to TEXT, which keeps all their digits.")
+
+
+def _sqlite_float_texts(df: pl.DataFrame, names: dict[str, str], db, table: str, finding: list[str]) -> pl.DataFrame:
+    """Decimal numbers for a SQLite column of TEXT affinity (TEXT, VARCHAR, CLOB, …) as their
+    shortest text, which gives the number back (0.30000000000000004, a 32-bit number with its own
+    digits: 0.1): SQLite writes the text of a decimal number with 15 digits (0.3), and 0.1 + 0.2 or
+    1/3 came back as another number. A NaN stays empty, infinity is Inf and -Inf, as SQLite writes
+    them. ``finding``: the key columns that only find rows (Update, Delete) stay as they were."""
+    if db.connector.id != "sqlite":
+        return df
+    floats = [c for c, t in df.schema.items() if t.is_float() and names[c] not in finding]
+    if not floats:
+        return df
+    declared = _sqlite_types(db.raw, table)
+    changes = []
+    for source in floats:
+        if _sqlite_affinity(declared.get(names[source].lower(), "")) != "TEXT":
+            continue
+        column = col(source)
+        changes.append(
+            pl.when(column.is_nan()).then(None)
+            .when(column == float("inf")).then(pl.lit("Inf"))
+            .when(column == float("-inf")).then(pl.lit("-Inf"))
+            .otherwise(column.cast(pl.String))
+            .alias(source)
+        )  # fmt: skip
+    return df.with_columns(changes) if changes else df
 
 
 def _sqlite_types(conn, table: str) -> dict[str, str]:
