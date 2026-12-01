@@ -1,4 +1,5 @@
 import datetime as dt
+import time
 from decimal import Decimal as D
 
 import polars as pl
@@ -442,3 +443,29 @@ def test_number_rows_in_text_order_like_sort(act):
     df = pl.DataFrame({"Name": ["Zebra", "Äpfel", "apfel", "Peter"]})
     out = act("calc.enumerate", df, {"order_by": [{"column": "Name"}]})
     assert out["No"].to_list() == [4, 1, 2, 3]
+
+
+def test_calculate_columns_takes_up_to_1000_formulas_and_names_tafl_takes_in(act):
+    """About 3,700 formulas took 28 s and then stopped with DuckDB's message that it had no
+    memory: more than 1,000 stop before the work starts."""
+    df = pl.DataFrame({"x": [1, 2]})
+    rows = [{"name": f"c{n}", "formula": "[x] + 1"} for n in range(1001)]
+    started = time.perf_counter()
+    with pytest.raises(ActionError) as stop:
+        act("calc.columns", df, {"columns": rows})
+    assert time.perf_counter() - started < 1
+    assert str(stop.value) == "Calculate columns has 1,001 formulas, more than the 1,000 that one step takes: split it into several steps"
+    with pytest.raises(ActionError, match="^Row 1: the name “a␟b” can't be used: it holds the control character U\\+001F"):
+        act("calc.columns", df, {"columns": [{"name": "a\x1fb", "formula": "[x]"}]})
+
+
+def test_a_sum_of_time_spans_beyond_10000_years_stops_aggregate_and_pivot(act):
+    most = 3_652_425 * 86_400_000
+    df = pl.DataFrame({"g": ["a", "a", "b"], "s": pl.Series([most, 0, most], dtype=pl.Int64).cast(pl.Duration("ms"))})
+    out = act("calc.aggregate", df, {"group_by": ["g"], "calculations": [{"function": "sum", "column": "s"}]})
+    assert out["Sum of s"].to_list() == [dt.timedelta(milliseconds=most)] * 2
+    longer = df.with_columns(pl.Series("s", [most, 1, most], dtype=pl.Int64).cast(pl.Duration("ms")))
+    with pytest.raises(ActionError, match="^Column “Sum of s”: 1 time span is longer than the 10,000 years that Tafl takes in"):
+        act("calc.aggregate", longer, {"group_by": ["g"], "calculations": [{"function": "sum", "column": "s"}]})
+    with pytest.raises(ActionError, match="^Column “a”: 1 time span is longer than the 10,000 years"):
+        act("reshape.pivot", longer.with_columns(pl.lit("r").alias("r")), {"rows": ["r"], "column": "g", "value": "s", "function": "sum"})

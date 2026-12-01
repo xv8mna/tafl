@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import polars as pl
 
-from tafl.api import ActionError, P, action, col, cols, dtypes, expressions
+from tafl.api import ActionError, P, action, col, cols, dtypes, expressions, ranges
 
 _ROW = "__etl_row__"
 _NUMBER = "__etl_number__"  # Number rows: the numbers of the groups, until they get their name
@@ -57,8 +57,11 @@ def calculate_columns(df, p, ctx):
     CASE WHEN [Country] = 'DE' THEN 'Germany' ELSE 'Other' END · YEAR([Date]) ·
     [Date] + 30 (days) · SUM([Amount]) OVER (PARTITION BY [Customer])
     """
+    ranges.check_count(len(p.columns), ranges.FORMULAS, "formulas", "Calculate columns")  # before the work
     names = [c.name.strip() for c in p.columns]
     for number, name in enumerate(names, start=1):
+        if (problem := ranges.name_problem(name)) is not None:  # names that Tafl takes in
+            raise ranges.OutsideRange(f"Row {number}: the name “{ranges.shown_name(name)}” can't be used: {problem}")
         first = names.index(name) + 1
         if name and first != number:  # the second would silently replace the first
             raise ActionError(
@@ -217,6 +220,9 @@ def aggregate(df, p, ctx):
                 )
             raise ActionError(_too_big(name, total, where, low, high, column))
         out = out.with_columns(col(name).cast(dtype))
+    for calc in p.calculations:  # sums of time spans: up to 10,000 years
+        if calc.function == "sum" and df.schema.get(calc.column) == pl.Duration:
+            ranges.check_spans(out[_result_name(calc)], _result_name(calc))
     return out
 
 

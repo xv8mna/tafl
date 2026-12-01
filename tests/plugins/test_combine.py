@@ -1126,10 +1126,18 @@ def test_a_full_join_writes_a_later_key_as_text_with_all_its_digits(act, this, s
     """The second pair compares the keys as decimal numbers (or in microseconds), which keep about
     15 digits: the key of a row only in the other table is written from its own value. Before, it
     was cast back from the compared one: 2^64 - 1 got lost (an empty key) and 1234567890.1234567891
-    became 1234567890.1234567168."""
+    became 1234567890.1234567168. Whole numbers and exact decimals of more digits than a decimal
+    number keeps stop such a merge now: they would match other rows (Tafl's range of decimal
+    numbers)."""
     match = [{"column": "A", "other_column": "K"}, {"column": "A", "other_column": "X"}]
     params = {"other": "other", "match": match, "how": "full", "multiple": "all"}
     other = pl.DataFrame({"K": ["x", None, None], "X": second})
+    if second.dtype.is_numeric():
+        with pytest.raises(ActionError, match="'X' has values with more, which would match other rows: e.g. "):
+            act("table.merge", pl.DataFrame({"A": this}), params, StubContext(tables={"other": other}))
+        other = pl.DataFrame({"K": ["x", None, None], "X": pl.Series([5, 123456789012345, 42], dtype=second.dtype)})
+        whole = second.dtype.is_integer() or second.dtype.scale == 0
+        added = ["123456789012345", "42"] if whole else ["123456789012345.0000000000", "42.0000000000"]
     out = act("table.merge", pl.DataFrame({"A": this}), params, StubContext(tables={"other": other}))
     assert out.schema["A"] == pl.String and out["A"].to_list()[2:] == added
     assert out.columns == ["A"]  # no copies of the keys are left
@@ -1287,3 +1295,23 @@ def test_a_full_join_key_whose_moment_is_beyond_nanoseconds_keeps_its_value(act)
     out = _full(act, this.dt.convert_time_zone("Etc/GMT+12"), other)
     assert out["k"].null_count() == 0
     assert _shown(out["k"]) == ["2262-04-11 12:00:00", "2026-01-01 00:00:00", "2026-01-02 00:00:00.000000001"]
+
+
+def test_exact_keys_with_more_digits_than_a_decimal_number_keeps_stop_a_merge(act):
+    """An exact key compared with a key of decimal numbers was compared as decimal numbers:
+    9007199254740993 matched 9007199254740992.0. Keys that a decimal number keeps match as before."""
+    params = {"other": "other", "match": [{"column": "Id", "other_column": "Key"}]}
+    other = StubContext(tables={"other": pl.DataFrame({"Key": [9007199254740992.0, 5.0], "Name": ["x", "y"]})})
+    exact = pl.DataFrame({"Id": pl.Series([D(9007199254740993), D(5)], dtype=pl.Decimal(20, 0))})
+    with pytest.raises(ActionError) as stop:
+        act("table.merge", exact, params, other)
+    assert str(stop.value) == (
+        "'Id' (number) and 'Key' (number) are compared as decimal numbers, which keep about 15 digits, and 'Id' has values with "
+        "more, which would match other rows: e.g. 9007199254740993 would be 9007199254740992. Change 'Key' to whole numbers, "
+        "or both to text, before this step"
+    )
+    whole = pl.DataFrame({"Id": [2**53 + 1, 5]})
+    with pytest.raises(ActionError, match="'Id' \\(integer\\) and 'Key' \\(number\\) are compared as decimal numbers"):
+        act("table.merge", whole, params, other)
+    short = act("table.merge", pl.DataFrame({"Id": [5, 6]}), params, other)
+    assert short["Name"].to_list() == ["y", None]

@@ -622,3 +622,10 @@ def test_many_new_columns_with_few_row_keys_stay_small_in_memory():
     assert done.returncode == 0, done.stderr[-500:]
     grown, threads = (int(number) for number in done.stdout.split())
     assert grown < 50 + 30 * threads, (grown, threads)
+
+
+def test_a_value_that_cant_be_a_column_name_stops(act):
+    df = pl.DataFrame({"r": ["x", "x"], "c": ["ok", "a\x00b"], "v": [1, 2]})
+    with pytest.raises(ActionError) as stop:
+        act("reshape.pivot", df, {"rows": ["r"], "column": "c", "value": "v", "function": "sum"})
+    assert str(stop.value).startswith("The value “a␀b” of “c” can't become a column's name: it holds the control character U+0000")

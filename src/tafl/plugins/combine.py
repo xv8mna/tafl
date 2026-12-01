@@ -8,7 +8,7 @@ from decimal import Decimal
 
 import polars as pl
 
-from tafl.api import ActionError, P, action, col, cols, dtypes
+from tafl.api import ActionError, P, action, col, cols, dtypes, ranges
 
 _NUMBERED = re.compile(r"(.*\()(\d+)(\)\s*)")  # a suffix like " (2)"
 _HOW = [
@@ -303,6 +303,9 @@ def _compared_keys(left, right, left_on, right_on, ctx):
             continue
         if left_type.is_numeric() and right_type.is_numeric():
             target = _number_type(left_type, right_type)
+            if target == pl.Float64:  # exact keys of more digits than a decimal number keeps would match other rows
+                _check_float_keys(left, left_name, right_name, right_type)
+                _check_float_keys(right, right_name, left_name, left_type)
         elif isinstance(left_type, pl.Duration) and isinstance(right_type, pl.Duration):  # other units
             target = pl.Duration("ns" if "ns" in (left_type.time_unit, right_type.time_unit) else "us")
         elif isinstance(left_type, pl.Duration) or isinstance(right_type, pl.Duration):
@@ -362,6 +365,25 @@ def _full_join_key(out, df, other, name, other_name, key, dtype, as_hex) -> pl.E
     if out.lazy().select(unclear.any()).collect().item():  # a time that a clock change repeats or skips, or a moment
         return pl.coalesce(wide, keys)  # beyond nanoseconds: the local times, without a zone
     return pl.coalesce(this, zoned)
+
+
+def _check_float_keys(df: pl.DataFrame, name: str, other: str, other_type: pl.DataType) -> None:
+    """Keys of whole numbers or exact decimals that are compared with decimal numbers: a value
+    that a decimal number doesn't keep stops the step, since it would match a row that holds
+    another number (9007199254740993 matched 9007199254740992.0)."""
+    values = df[name].alias("value")  # a fixed name: see tafl.api.names
+    if values.dtype.is_float():
+        return
+    lost = dtypes.float_loses_digits(values)
+    if not lost.any():
+        return
+    example = values.filter(lost)[0]
+    shown = pl.select(dtypes.text_expr(pl.lit(float(example), dtype=pl.Float64), pl.Float64)).item()
+    raise ranges.OutsideRange(
+        f"'{name}' ({dtypes.type_label(values.dtype)}) and '{other}' ({dtypes.type_label(other_type)}) are compared as decimal "
+        f"numbers, which keep about 15 digits, and '{name}' has values with more, which would match other rows: e.g. "
+        f"{example} would be {shown}. Change '{other}' to whole numbers, or both to text, before this step"
+    )
 
 
 def _check_lists(left_name: str, left_type: pl.DataType, right_name: str, right_type: pl.DataType) -> None:

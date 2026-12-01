@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import polars as pl
 
-from tafl.api import ActionError, P, action, col, cols, dtypes, selector
+from tafl.api import ActionError, P, action, col, cols, dtypes, ranges, selector
 
 _FUNCTIONS = [
     ("sum", "Sum"),
@@ -107,6 +107,9 @@ def pivot(df, p, ctx):
     if has_empty:
         labels.insert(where, _EMPTY)
     names = _free_names(labels, rows, ctx, where if has_empty else None)
+    for name in names:  # names that Tafl takes in: the values that give them
+        if (problem := ranges.name_problem(name)) is not None:
+            raise ranges.OutsideRange(f"The value “{ranges.shown_name(name)}” of “{p.column}” can't become a column's name: {problem}")
     if apart := _apart_by_spaces(names):
         (one, other), more = apart[0], len(apart) - 1
         also = f" (and {more:,} more pair{'s' if more > 1 else ''})" if more else ""
@@ -150,6 +153,9 @@ def pivot(df, p, ctx):
     if exact is not None:
         out = out.with_columns(_from_units(column, exact.scale) for column in cols(out.columns[len(keys) :]))
     out.columns = [*rows, *names]
+    if p.function == "sum" and summed == pl.Duration:  # time spans of up to 10,000 years
+        for name in names:
+            ranges.check_spans(out[name], name)
     return out
 
 
