@@ -59,6 +59,7 @@ def replace(df, p, ctx):
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
         units = {}  # of a type of date-time column: a finer unit that its new values need, with the first of them
+        finer = {}  # the columns that get it: name -> (their type, the unit, the first value that needs it)
         for name in columns:
             if (dtype := schema[name]) != pl.String:
                 if dtype not in kinds:
@@ -69,7 +70,8 @@ def replace(df, p, ctx):
                         units[dtype] = _new_unit(name, dtype, pairs, kinds[dtype])
                 typed[name] = kinds[dtype]
                 if units.get(dtype) is not None:  # as Fill empty values: the column keeps all digits of the new values
-                    df, schema[name] = _finer(df, name, dtype, *units[dtype])
+                    finer[name] = (dtype, *units[dtype])
+        df = _finer(df, schema, finer)
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
         for name in columns:
@@ -385,24 +387,37 @@ def _in_nanoseconds(value: _Typed, zone: str | None) -> bool:
     return True
 
 
-def _finer(df: pl.DataFrame, name: str, dtype: pl.Datetime, unit: str, text: str) -> tuple[pl.DataFrame, pl.DataType]:
-    """``df`` with the date-time column ``name`` (of type ``dtype``) in the finer ``unit`` that the
-    new value ``text`` needs, and that type, as Fill empty values makes it: the other values stay as
-    they are. When one of them can't be in that unit (nanoseconds reach only from 1677 to 2262), the
-    step stops: no value changes without a word."""
-    target = pl.Datetime(unit, dtype.time_zone)
-    values = df.get_column(name).alias("value")  # a fixed name: Polars' Series methods would read ^a.*$ as a pattern
+def _finer(df: pl.DataFrame, schema: dict, finer: dict[str, tuple[pl.Datetime, str, str]]) -> pl.DataFrame:
+    """``df`` with the date-time columns of ``finer`` (name -> (its type, the finer unit that a new
+    value needs, that value)) in that unit, as Fill empty values makes it: the other values stay as
+    they are; ``schema`` gets their new types. When a value of one of them can't be in that unit
+    (nanoseconds reach only from 1677 to 2262), the step stops: no value changes without a word. All
+    columns at once: one at a time took 4 seconds for 4,000 of them."""
+    if not finer:
+        return df
+    targets = {name: pl.Datetime(unit, dtype.time_zone) for name, (dtype, unit, _text) in finer.items()}
+    checks = [(col(name).is_not_null() & col(name).cast(target, strict=False).is_null()).any() for name, target in targets.items()]
+    beyond = df.select(check.alias(f"c{k}") for k, check in enumerate(checks)).row(0)  # one query for all columns
+    for (name, (dtype, unit, text)), out in zip(finer.items(), beyond, strict=True):
+        if out:
+            raise ActionError(_beyond_unit(df.get_column(name), name, dtype, unit, text, targets[name]))
+    schema.update(targets)
+    return df.with_columns(col(name).cast(target) for name, target in targets.items())
+
+
+def _beyond_unit(values: pl.Series, name: str, dtype: pl.Datetime, unit: str, text: str, target: pl.Datetime) -> str:
+    """The message of Replace when the date-time column ``name`` (``values``) can't take the finer
+    ``unit`` that the new value ``text`` needs: one of its values is beyond it."""
+    values = values.alias("value")  # a fixed name: Polars' Series methods would read ^a.*$ as a pattern
     beyond = values.filter(values.is_not_null() & values.cast(target, strict=False).is_null())
-    if beyond.len():
-        per_second = 10 ** (3 * _UNITS.index(dtype.time_unit) + 3)  # Polars can't write the text of a year far beyond 9999: it panics
-        shown = beyond.filter(beyond.to_physical().is_between(_SHOWN[0] * per_second, _SHOWN[1] * per_second))
-        example = f" (e.g. {pl.select(dtypes.text_expr(pl.lit(shown.head(1)), dtype)).item()})" if shown.len() else ""
-        reach = ", which reach only from 1677 to 2262" if unit == "ns" else ""
-        raise ActionError(
-            f"Replace with: '{text}' doesn't fit column '{name}': with it the column holds {_UNIT_NAMES[unit]}{reach}, "
-            f"but it has values beyond them{example}"
-        )
-    return df.with_columns(col(name).cast(target)), target
+    per_second = 10 ** (3 * _UNITS.index(dtype.time_unit) + 3)  # Polars can't write the text of a year far beyond 9999: it panics
+    shown = beyond.filter(beyond.to_physical().is_between(_SHOWN[0] * per_second, _SHOWN[1] * per_second))
+    example = f" (e.g. {pl.select(dtypes.text_expr(pl.lit(shown.head(1)), dtype)).item()})" if shown.len() else ""
+    reach = ", which reach only from 1677 to 2262" if unit == "ns" else ""
+    return (
+        f"Replace with: '{text}' doesn't fit column '{name}': with it the column holds {_UNIT_NAMES[unit]}{reach}, "
+        f"but it has values beyond them{example}"
+    )
 
 
 def _local(value):
