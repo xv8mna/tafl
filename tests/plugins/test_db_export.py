@@ -779,6 +779,57 @@ def test_sqlserver_numbers_into_columns_of_other_things_stop_with_its_name(regis
             db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
 
 
+_DATE, _STAMP, _TIME = dt.date(2026, 1, 2), dt.datetime(2026, 1, 2, 8, 30), dt.time(8, 30)
+_NOT_TAKEN = [  # the column's type, the values, the words of the message for them, the example
+    *[(kind, _DATE, "dates", "2026-01-02") for kind in ("int", "decimal(10,2)", "float", "uniqueidentifier", "binary(16)", "time(7)", "xml")],
+    *[(kind, _STAMP, "date-times", "2026-01-02 08:30:00") for kind in ("bigint", "money", "uniqueidentifier", "varbinary(10)", "geography")],
+    *[(kind, _TIME, "times", "08:30:00") for kind in ("real", "bit", "uniqueidentifier", "image", "hierarchyid")],
+    *[(kind, b"\x01\x02", "binary values", "0x0102") for kind in ("int", "smallmoney", "date", "datetime2(7)", "time(7)", "datetimeoffset(7)", "smalldatetime")],
+]  # fmt: skip
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_dates_times_and_binary_values_a_column_cant_take_stop_with_its_name(registry):
+    """Dates, date-times, times and binary values for a column of numbers, ids or other things stopped
+    the export with a driver text in the language of Windows, or with "a number is too large for its
+    column" for binary values, without the column. A plain message names the column, in every mode.
+    What such a column takes is written as before: a date-time's time for a time column, binary values
+    of 16 bytes for a uniqueidentifier column (an id), a date for a datetime2 column."""
+    ctx, name = _sqlserver()
+
+    def table(kind):
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+            db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V {kind})")
+
+    def export(value, mode):
+        keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+        registry.actions["db.export"](pl.DataFrame({"K": [1, 2], "V": [value, None]}), {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+
+    try:
+        for kind, value, what, example in _NOT_TAKEN:
+            table(kind)
+            for mode in ("insert", "upsert"):
+                with pytest.raises(ActionError, match=rf"^The column V of {name} \({re.escape(kind)}\) can't take {what}, and V has some \(e\.g\. {example}\)\.$"):
+                    export(value, mode)
+        table("uniqueidentifier")
+        for mode in ("insert", "upsert"):
+            with pytest.raises(ActionError, match=rf"^The column V of {name} \(uniqueidentifier\) takes binary values of 16 bytes as ids, but V has others \(e\.g\. 0x0102, 2 bytes\)\.$"):
+                export(b"\x01\x02", mode)
+        kept = [("uniqueidentifier", bytes(range(16)), "03020100-0504-0706-0809-0A0B0C0D0E0F"), ("time(0)", _STAMP, "08:30:00"),
+                ("datetime2(0)", _DATE, "2026-01-02 00:00:00"), ("varbinary(10)", b"\x01\x02", "0x0102")]  # fmt: skip
+        for kind, value, stored in kept:
+            for mode in ("insert", "upsert"):
+                table(kind)
+                export(value, mode)
+                with ctx.database("server") as db:
+                    shown = "CONVERT(nvarchar(40), V, 1)" if "binary" in kind else "CONVERT(nvarchar(40), V, 120)" if "time" in kind else "CAST(V AS nvarchar(40))"
+                    assert db.read(f"SELECT {shown} AS v FROM {name} WHERE K = 1").item() == stored, (kind, mode)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
 _VARIANTS = [  # values, then what a sql_variant column holds: type, precision, scale, value
     (pl.Series([7, None]), ("int", 10, 0, "7")),
     (pl.Series([2**40, None]), ("bigint", 19, 0, "1099511627776")),

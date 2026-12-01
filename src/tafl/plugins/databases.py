@@ -1991,6 +1991,7 @@ def export_database(df, p, ctx):
         data = _fit_decimals(data, names, types, p.table, db.connector.id)
         data = _fit_whole_numbers(data, names, types, p.table, db.connector.id)
         _fit_decimal_numbers(data, names, types, p.table, db.connector.id)
+        _check_other_values(data, names, types, p.table, db.connector.id)
         data, hexed = _binary_texts(data, names, types, db.connector.id)
         finding = keys if p.mode in ("update", "delete") else []  # key values that only find rows
         data = _fit_lengths(data, names, types, p.table, finding, hexed)
@@ -2309,6 +2310,57 @@ def _fit_decimal_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[st
 
 
 _ROUNDING = decimal.Context(prec=400, rounding=decimal.ROUND_HALF_UP)  # half away from zero; a decimal number has up to 309 digits
+
+# The values other than numbers and texts that SQL Server's columns can't take, by the base type of
+# the column: the driver stopped the export with a text that named no column (in the language of
+# Windows, or "a number is too large for its column" for binary values). A time for a date or
+# datetimeoffset column has its own message (_times_on_1900); a date-time for a time column is its
+# time, and binary values of 16 bytes are ids (uniqueidentifier).
+_MOMENTS = frozenset({"dates", "date-times", "times"})
+_NOT_TAKEN = {
+    **dict.fromkeys(("bit", "tinyint", "smallint", "int", "bigint", "decimal", "numeric", "money", "smallmoney", "float", "real"),
+                    _MOMENTS | {"binary values"}),
+    **dict.fromkeys(("uniqueidentifier", "binary", "varbinary", "image", "xml", "hierarchyid", "geography", "geometry"), _MOMENTS),
+    **dict.fromkeys(("date", "datetime", "datetime2", "smalldatetime", "datetimeoffset"), frozenset({"binary values"})),
+    "time": frozenset({"dates", "binary values"}),
+}  # fmt: skip
+_ID_BYTES = 16  # of a uniqueidentifier: binary values of this length are ids
+
+
+def _check_other_values(df: pl.DataFrame, names: dict[str, str], types: dict[str, str], table: str, connector_id: str) -> None:
+    """Dates, date-times, times and binary values that a SQL Server column can't take (``_NOT_TAKEN``)
+    stop the export with a message that names the column, in every mode, as numbers do
+    (``_fit_decimal_numbers``)."""
+    if connector_id != "sqlserver":
+        return
+    kinds = {name.lower(): kind for name, kind in types.items()}
+    for source, dtype in df.schema.items():
+        what = "dates" if dtype == pl.Date else "date-times" if isinstance(dtype, pl.Datetime) else "times" if dtype == pl.Time else None
+        what = "binary values" if dtype == pl.Binary else what
+        if what is None:
+            continue
+        target = names[source]
+        kind = kinds.get(target.lower(), "")
+        base = _kind(kind)[0]
+        refused = what in _NOT_TAKEN.get(base, ())
+        if not (refused or (base == "uniqueidentifier" and what == "binary values")):
+            continue  # the column takes them: their values aren't looked at
+        values = df[source].alias("value").drop_nulls()  # a fixed name, as in _round_half_away
+        if not values.len():
+            continue
+        if refused:
+            example = _hex(values[0]) if what == "binary values" else _value_text(values)
+            raise ActionError(f"The column {target} of {table} ({kind}) can't take {what}, and {source} has some (e.g. {example}).")
+        if base == "uniqueidentifier" and what == "binary values" and (other := values.filter(values.bin.size() != _ID_BYTES)).len():
+            raise ActionError(
+                f"The column {target} of {table} ({kind}) takes binary values of {_ID_BYTES} bytes as ids, but {source} has others "
+                f"(e.g. {_hex(other[0])}, {len(other[0]):,} bytes)."
+            )
+
+
+def _hex(value: bytes) -> str:
+    """A binary value as hex text for a message, up to 20 bytes."""
+    return f"0x{value[:20].hex().upper()}{'…' if len(value) > 20 else ''}"
 
 
 def _fit_decimals(df: pl.DataFrame, names: dict[str, str], types: dict[str, str], table: str, connector_id: str) -> pl.DataFrame:
