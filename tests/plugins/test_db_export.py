@@ -704,6 +704,81 @@ def test_sqlserver_writes_the_sparse_columns_of_a_column_set(registry, mode):
 
 _KEYED_MODES = ("replace_keys", "update", "upsert", "delete")
 
+_SHORT = r"holds numbers of up to {} digits? before the decimal point \({}\), but V has longer ones \(e\.g\. {}\)\. "
+_MONEY = r"holds numbers from {} to {} \({}\), but V has others \(e\.g\. {}\)\. Change the column's type in the database, e\.g\. to decimal\(38, 4\)\.$"
+_NUMBER_LIMITS = [  # the column's type, values it takes, values just beyond, the message for those
+    ("decimal(10,0)", [9_999_999_999, -9_999_999_999], [10**10], _SHORT.format(10, r"decimal\(10,0\)", 10**10) + r"Make the column wider in the database, e\.g\. decimal\(38, 0\)\.$"),
+    ("decimal(4,2)", [99, -99], [100], _SHORT.format(2, r"decimal\(4,2\)", 100) + r"Make the column wider in the database, e\.g\. decimal\(38, 2\)\.$"),
+    ("decimal(4,2)", [99.994, -0.145], [99.995], _SHORT.format(2, r"decimal\(4,2\)", r"99\.995") + r"Make the column wider"),  # 100.00 when rounded
+    ("decimal(38,30)", [99_999_999], [10**9], _SHORT.format(8, r"decimal\(38,30\)", 10**9) + r"Change the column's type in the database, e\.g\. to decimal\(38, 28\), which has fewer decimal places\.$"),
+    ("decimal(38,0)", [1e37], [1e40], _SHORT.format(38, r"decimal\(38,0\)", "1" + "0" * 40) + r"Change the column's type in the database, e\.g\. to float, which keeps about 15 digits\.$"),
+    ("smallmoney", [214_748, -214_748], [214_749], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", 214749)),
+    ("smallmoney", [214_748.3647, -214_748.3648], [214_748.36475], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", r"214748\.36475")),
+    ("money", [922_337_203_685_477, -922_337_203_685_477], [922_337_203_685_478], _MONEY.format("-922,337,203,685,477.5808", "922,337,203,685,477.5807", "money", 922337203685478)),
+    ("float", [2**53, -(2**53)], [2**53 + 1], r"holds decimal numbers \(float\), which keep about 15 digits, but V has whole numbers with more \(e\.g\. 9007199254740993\), which it would round\."),
+    ("real", [2**24, -(2**24)], [-(2**24) - 1], r"holds decimal numbers \(real\), which keep about 7 digits, but V has whole numbers with more \(e\.g\. -16777217\)"),
+    ("int", [2_147_483_647.0, -2_147_483_648.0], [2_147_483_648.0], r"holds whole numbers from -2,147,483,648 to 2,147,483,647 \(int\), but V has others \(e\.g\. 2147483648\)\. Change the column's type in the database, e\.g\. to bigint\.$"),
+    ("tinyint", [255.0, 0.0], [-1.0], r"holds whole numbers from 0 to 255 \(tinyint\), but V has others \(e\.g\. -1\)"),
+]  # fmt: skip
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_numbers_beyond_a_columns_range_stop_with_its_name(registry):
+    """Whole numbers within 64 bits that a decimal(p,s) column was too short for (2^40 into a
+    decimal(10,0)), or a money or smallmoney column too small, and decimal numbers too long after the
+    driver rounds them, stopped the export with the driver's or the server's text, without the column
+    ("The incoming tabular data stream (TDS) remote procedure call (RPC) protocol stream is incorrect",
+    "Arithmetic overflow error converting numeric to data type smallmoney"); a float or real column
+    rounded whole numbers beyond 2^53 or 2^24 without a message. A plain message names the column, in
+    every mode; values at the limit are written."""
+    ctx, name = _sqlserver()
+    try:
+        for kind, kept, beyond, message in _NUMBER_LIMITS:
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V {kind})")
+            registry.actions["db.export"](pl.DataFrame({"K": list(range(len(kept))), "V": kept}), {"connection": "server", "table": name}, ctx)
+            with ctx.database("server") as db:
+                assert db.read(f"SELECT COUNT(*) AS n FROM {name} WHERE V IS NOT NULL").item() == len(kept), kind
+            for mode in ("insert", "upsert", "replace"):
+                keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+                with pytest.raises(ActionError, match=rf"^The column V of {name} " + message):
+                    registry.actions["db.export"](pl.DataFrame({"K": [9], "V": beyond}), {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_numbers_into_columns_of_other_things_stop_with_its_name(registry):
+    """Numbers and true/false values for a column of dates, times, ids, binary values or a type such
+    as hierarchyid stopped the export with a driver text in the language of Windows, without the
+    column. A plain message names the column, in every mode; an empty value is written."""
+    ctx, name = _sqlserver()
+    values = {
+        "whole numbers": pl.Series([5, None]),
+        "numbers": pl.Series([5.5, None]),
+        "true/false values": pl.Series([True, None]),
+    }
+    exact = pl.Series([decimal.Decimal("5.5"), None], dtype=pl.Decimal(10, 1))
+    kinds = ["date", "time(7)", "datetime2(7)", "datetime", "smalldatetime", "datetimeoffset(7)", "uniqueidentifier", "binary(4)", "varbinary(10)", "hierarchyid"]
+    try:
+        for kind in kinds:
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V {kind})")
+            for what, series in [*values.items(), ("numbers", exact)]:
+                shown = {"whole numbers": "5", "numbers": r"5\.5", "true/false values": "true"}[what]
+                for mode in ("insert", "upsert"):
+                    keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+                    with pytest.raises(ActionError, match=rf"^The column V of {name} \({re.escape(kind)}\) can't take {what}, and V has some \(e\.g\. {shown}\)\.$"):
+                        registry.actions["db.export"](pl.DataFrame({"K": [1, 2], "V": series}), {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+            registry.actions["db.export"](pl.DataFrame({"K": [1], "V": pl.Series([None], dtype=pl.Int64)}), {"connection": "server", "table": name}, ctx)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
 _VARIANTS = [  # values, then what a sql_variant column holds: type, precision, scale, value
     (pl.Series([7, None]), ("int", 10, 0, "7")),
     (pl.Series([2**40, None]), ("bigint", 19, 0, "1099511627776")),

@@ -1936,6 +1936,7 @@ def export_database(df, p, ctx):
         _check_storable(data, db)
         data = _fit_decimals(data, names, types, p.table, db.connector.id)
         data = _fit_whole_numbers(data, names, types, p.table, db.connector.id)
+        _fit_decimal_numbers(data, names, types, p.table, db.connector.id)
         data, hexed = _binary_texts(data, names, types, db.connector.id)
         finding = keys if p.mode in ("update", "delete") else []  # key values that only find rows
         data = _fit_lengths(data, names, types, p.table, finding, hexed)
@@ -2084,7 +2085,11 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
     column gets their digits as text (its length is checked as for other texts), a decimal column
     with enough digits gets them exactly, and other columns stop the export with a plain message:
     float and real (they would round them), a decimal with fewer digits, money, sql_variant (it takes
-    them as text) and columns of other things than numbers, such as dates (no advice to change them)."""
+    them as text) and columns of other things than numbers, such as dates (no advice to change them).
+    Within 64 bits, the driver's text named no column either for some SQL Server columns
+    (``_held_within_64_bits``): a decimal with fewer digits, money and smallmoney beyond their range,
+    float beyond 2^53 and real beyond 2^24 (which would round them), and columns of other things than
+    numbers."""
     kinds = {name.lower(): kind for name, kind in types.items()}
     changes = []
     for source in df.columns:
@@ -2094,9 +2099,11 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
         kind = kinds.get(target.lower(), "")
         base, size, scale = _kind(kind)
         whole = connector_id == "sqlserver" and base in _WHOLE_RANGES  # a column of whole numbers: its own range
-        if not whole and column.dtype not in (pl.UInt64, pl.Int128, pl.UInt128):
+        wide = column.dtype in (pl.UInt64, pl.Int128, pl.UInt128)
+        held = _held_within_64_bits(base, size, scale) if connector_id == "sqlserver" and not (whole or wide) else None
+        if not (whole or wide or held):
             continue  # within 64 bits: the driver passes them, and the database converts them
-        least, most = _WHOLE_RANGES[base] if whole else _BIGINT
+        least, most = _WHOLE_RANGES[base] if whole else held or _BIGINT
         low, high = column.min(), column.max()  # Python's whole numbers: exact
         if high is None or least <= low <= high <= most:
             continue
@@ -2133,8 +2140,7 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
             example = low if len(str(abs(low))) >= len(str(abs(high))) else high  # the one with the most digits
             raise ActionError(
                 f"The column {target} of {table} holds numbers of up to {size - scale} digits before the decimal point "
-                f"({kind}), but {source} has longer ones (e.g. {example}). Make the column wider in the database, e.g. "
-                "decimal(38, 0)."
+                f"({kind}), but {source} has longer ones (e.g. {example}). {_wider_decimal(digits, scale)}"
             )
         if base in ("float", "real"):
             raise ActionError(
@@ -2142,11 +2148,113 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
                 f"digits, but {source} has whole numbers with more (e.g. {example}), which it would round. Change the "
                 "column's type in the database, e.g. to decimal(38, 0)."
             )
+        if held:  # money and smallmoney: their own range
+            raise ActionError(_money_message(target, table, kind, source, str(example)))
         raise ActionError(
             f"The column {target} of {table} ({kind}) can't take whole numbers outside {_BIGINT[0]:,} to {_BIGINT[1]:,}, "
             f"and {source} has some (e.g. {example}). Change the column's type in the database, e.g. to decimal(38, 0)."
         )
     return df.with_columns(changes) if changes else df
+
+
+def _held_within_64_bits(base: str, size: int, scale: int) -> tuple[int, int] | None:
+    """The whole numbers within 64 bits that a SQL Server column of this type (``_kind``) takes as
+    they are, for those it doesn't: the driver's text named no column (a text about the TDS protocol,
+    or a driver text in the language of Windows). None for a column that takes them all, or
+    converts them (text, sql_variant)."""
+    if base in ("decimal", "numeric"):
+        most = 10 ** (size - scale) - 1
+        return -most, most
+    if base in _MONEY_RANGES:
+        least, most = _MONEY_RANGES[base]
+        return int(least), int(most)
+    if base in _FLOAT_EXACT:  # it would round those beyond
+        return -_FLOAT_EXACT[base], _FLOAT_EXACT[base]
+    if base in _NO_NUMBER_KINDS:
+        return 1, 0  # none
+    return None
+
+
+_FLOAT_EXACT = {"float": 2**53, "real": 2**24}  # the whole numbers up to these, a float and a real hold all
+
+
+def _wider_decimal(needed: int, scale: int) -> str:
+    """The advice for a decimal column too narrow for numbers of ``needed`` digits before the point:
+    one of 38 digits with its decimal places, or with fewer, or a float beyond 38 digits."""
+    if needed + scale <= _MOST_DIGITS:
+        return f"Make the column wider in the database, e.g. decimal(38, {scale})."
+    if needed <= _MOST_DIGITS:
+        return f"Change the column's type in the database, e.g. to decimal(38, {_MOST_DIGITS - needed}), which has fewer decimal places."
+    return "Change the column's type in the database, e.g. to float, which keeps about 15 digits."
+
+
+def _money_message(target: str, table: str, kind: str, source: str, example: str) -> str:
+    least, most = _MONEY_RANGES[_kind(kind)[0]]
+    return (
+        f"The column {target} of {table} holds numbers from {least:,} to {most:,} ({kind}), but {source} has others (e.g. "
+        f"{example}). Change the column's type in the database, e.g. to decimal(38, 4)."
+    )
+
+
+def _fit_decimal_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str, str], table: str, connector_id: str) -> None:
+    """Decimal numbers (Float64), exact decimals and true/false values that a SQL Server column can't
+    take: the driver's text named no column (a text about the TDS protocol, or a driver text in the
+    language of Windows). A column of dates, times, ids, binary values, xml or a type such as
+    geography takes no numbers; a decimal, numeric, money or smallmoney column takes decimal numbers
+    that fit after the driver rounds them to its decimal places, half away from zero from the digits
+    they show (0.145 is 0.15 in a decimal(4,2), and 99.995 is 100.00, too long); a column of whole
+    numbers those of its range (``_check_whole_numbers`` refused decimal places before)."""
+    if connector_id != "sqlserver":
+        return
+    kinds = {name.lower(): kind for name, kind in types.items()}
+    for source, dtype in df.schema.items():
+        if not (dtype.is_float() or dtype == pl.Boolean or isinstance(dtype, pl.Decimal)):
+            continue
+        target = names[source]
+        kind = kinds.get(target.lower(), "")
+        base, size, scale = _kind(kind)
+        values = df[source].alias("value").drop_nulls()  # a fixed name, as in _round_half_away
+        if dtype.is_float():
+            values = values.filter(values.is_finite())  # NaN is empty there; infinity: prepare_frame says so
+        if not values.len():
+            continue
+        if base in _NO_NUMBER_KINDS:
+            what = "true/false values" if dtype == pl.Boolean else "numbers"
+            raise ActionError(f"The column {target} of {table} ({kind}) can't take {what}, and {source} has some (e.g. {_value_text(values)}).")
+        if not dtype.is_float():
+            continue
+        low, high = values.min(), values.max()
+        if base in ("decimal", "numeric", *_MONEY_RANGES):
+            step = decimal.Decimal(1).scaleb(-scale)
+            rounded = {v: decimal.Decimal(repr(v)).quantize(step, context=_ROUNDING) for v in (low, high)}
+            if base in _MONEY_RANGES:
+                least, most = _MONEY_RANGES[base]
+                beyond = [v for v, r in rounded.items() if not least <= r <= most]
+                if beyond:
+                    raise ActionError(_money_message(target, table, kind, source, _value_text(values.filter(values == beyond[0]))))
+                continue
+            digits = size - scale  # before the point
+            beyond = [v for v, r in rounded.items() if _digits_before_point(r) > digits]
+            if beyond:
+                held = f"numbers of up to {digits} digit{'s' if digits != 1 else ''} before the decimal point" if digits else "numbers between -1 and 1"
+                needed = max(_digits_before_point(r) for r in rounded.values())
+                raise ActionError(
+                    f"The column {target} of {table} holds {held} ({kind}), but {source} has {'longer ones' if digits else 'others'} "
+                    f"(e.g. {_value_text(values.filter(values == beyond[0]))}). {_wider_decimal(needed, scale)}"
+                )
+        elif base in _WHOLE_RANGES:
+            least, most = _WHOLE_RANGES[base]
+            if low < least or high > most:
+                example = high if high > most else low
+                held = "0 and 1" if base == "bit" else f"whole numbers from {least:,} to {most:,}"
+                raise ActionError(
+                    f"The column {target} of {table} holds {held} ({kind}), but {source} has others (e.g. "
+                    f"{_value_text(values.filter(values == example))}). Change the column's type in the database, e.g. to "
+                    f"{_fitting_whole_type(int(low), int(high), pl.Int64)}."
+                )
+
+
+_ROUNDING = decimal.Context(prec=400, rounding=decimal.ROUND_HALF_UP)  # half away from zero; a decimal number has up to 309 digits
 
 
 def _fit_decimals(df: pl.DataFrame, names: dict[str, str], types: dict[str, str], table: str, connector_id: str) -> pl.DataFrame:
@@ -2184,10 +2292,7 @@ def _fit_decimals(df: pl.DataFrame, names: dict[str, str], types: dict[str, str]
                 if least <= low and high <= most:
                     continue
                 example = _value_text(column.slice(rounded.arg_max() if high > most else rounded.arg_min(), 1))
-                raise ActionError(
-                    f"The column {target} of {table} holds numbers from {least:,} to {most:,} ({kind}), but {source} has "
-                    f"others (e.g. {example}). Change the column's type in the database, e.g. to decimal(38, 4)."
-                )
+                raise ActionError(_money_message(target, table, kind, source, example))
             digits = size - scale  # before the point
             if max(_digits_before_point(low), _digits_before_point(high)) <= digits:
                 continue
