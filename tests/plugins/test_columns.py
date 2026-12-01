@@ -1,5 +1,6 @@
 import datetime as dt
 import math
+import re
 import subprocess
 import sys
 from decimal import Decimal as D
@@ -376,6 +377,40 @@ def test_numbers_with_an_exponent_keep_their_digits_or_say_so(act):
         f"T: 5 value(s) were rounded, e.g. '1e-400', '1,2345e2', '{tiny}': a whole number has no decimal places "
         "(Decimal number and Text keep them)"
     ]
+
+
+def test_a_whole_number_with_an_exponent_beyond_2_to_the_53_says_why_it_fails(act):
+    """Whole number reads a text with an exponent as a decimal number, so 4503599627370497e1
+    (45035996273704970, inside Int64) became empty with the wrong reason, "Whole numbers go up to
+    9,223,372,036,854,775,807". Now the hint says what is true; numbers beyond Int64 keep theirs."""
+    exponent = (
+        "A number with an exponent is read as a decimal number, which keeps about 15 digits: Whole number takes it only "
+        "below 9,007,199,254,740,992 (Decimal number takes it)"
+    )
+    longer = "Whole numbers go up to 9,223,372,036,854,775,807: keep longer IDs as text"
+    df = pl.DataFrame({"T": ["9007199254740991e0", "-9,007199254740991e15", "9007199254740992e0", "4503599627370497e1", "-4,5036E+16"]})
+    ctx = StubContext()
+    assert change(act, df, "T", "integer", ctx=ctx).to_list() == [2**53 - 1, -(2**53 - 1), None, None, None]
+    assert ctx.warnings == [
+        "T: 3 value(s) could not be converted to Whole number, e.g. '9007199254740992e0', '4503599627370497e1', "
+        f"'-4,5036E+16' (now empty). {exponent}"
+    ]
+    with pytest.raises(ActionError, match=rf"^T: 1 value\(s\) could not be converted to Whole number, e\.g\. '4503599627370497e1'\. {re.escape(exponent)}$"):
+        change(act, df.slice(3, 1), "T", "integer", on_error="fail")
+    both = pl.DataFrame({"T": ["1e19", "4503599627370497e1", "99999999999999999999", "x"]})  # beyond Int64 too
+    ctx = StubContext()
+    assert change(act, both, "T", "integer", ctx=ctx).to_list() == [None, None, None, None]
+    assert ctx.warnings == [
+        "T: 4 value(s) could not be converted to Whole number, e.g. '1e19', '4503599627370497e1', '99999999999999999999' "
+        f"(now empty). {longer}. {exponent}"
+    ]
+    for values in (["1e19", "x"], [1e19, 1.0]):  # beyond Int64 only, as text or as decimal numbers
+        ctx = StubContext()
+        change(act, pl.DataFrame({"T": values}), "T", "integer", ctx=ctx)
+        assert ctx.warnings[0].endswith(f"(now empty). {longer}")
+    ctx = StubContext()  # no number: no hint
+    change(act, pl.DataFrame({"T": ["x", "inf"]}), "T", "integer", ctx=ctx)
+    assert ctx.warnings == ["T: 2 value(s) could not be converted to Whole number, e.g. 'x', 'inf' (now empty)"]
 
 
 def test_decimals_with_more_than_15_digits_to_decimal_numbers_warn(act):

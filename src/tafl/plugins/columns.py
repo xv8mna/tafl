@@ -120,8 +120,8 @@ def change_type(df, p, ctx):
             examples = _examples(source.filter(failed))
             message = f"{c.column}: {count:,} value(s) could not be converted to {_TYPE_LABELS[c.type]}, e.g. {examples}"
             hint = ""
-            if c.type == "integer" and _numbers(source, p.decimal).filter(failed).is_finite().any():
-                hint = ". Whole numbers go up to 9,223,372,036,854,775,807: keep longer IDs as text"
+            if c.type == "integer":
+                hint = _whole_number_hint(source.filter(failed), p.decimal)
             elif _beyond_day_numbers(source, failed, c):
                 hint = ". Numbers are Excel day numbers, up to 2,958,465 (31.12.9999): for a number such as 20260131, give the format yyyymmdd"
             if p.on_error == "fail":
@@ -133,6 +133,28 @@ def change_type(df, p, ctx):
             _warn_whole(c.column, source, converted, p.decimal, ctx, rounded)
         df = df.with_columns(converted.alias(c.column))
     return df
+
+
+def _whole_number_hint(values: pl.Series, decimal: str) -> str:
+    """Why ``values`` (named "value"), numbers that became no whole number, failed: beyond
+    9,223,372,036,854,775,807, or, as text with an exponent, beyond 2^53: such a text is read as a
+    decimal number (see ``dtypes.parse_integers``), which keeps about 15 digits, so
+    4503599627370497e1 can't become 45035996273704970. Empty for values that are no number (x, inf)."""
+    numbers = _numbers(values, decimal).abs()
+    finite = numbers.is_finite().fill_null(False)
+    if values.dtype == pl.String:
+        exponent = (finite & (numbers < 2**63) & values.str.contains("[eE]")).fill_null(False)
+    else:  # numbers that are no text have no exponent
+        exponent = finite & False
+    hints = []
+    if (finite & ~exponent).any():
+        hints.append("Whole numbers go up to 9,223,372,036,854,775,807: keep longer IDs as text")
+    if exponent.any():
+        hints.append(
+            "A number with an exponent is read as a decimal number, which keeps about 15 digits: Whole number takes "
+            "it only below 9,007,199,254,740,992 (Decimal number takes it)"
+        )
+    return "".join(f". {hint}" for hint in hints)
 
 
 def _beyond_day_numbers(source: pl.Series, failed: pl.Series, c) -> bool:
