@@ -2654,6 +2654,39 @@ def test_sqlserver_a_query_that_changes_the_user_leaves_no_broken_connection(reg
 
 
 @pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_real_columns_keep_the_digits_they_show(registry):
+    """A real column (a decimal number of 32 bits) gave the digits of its binary values: 0.1 was
+    0.10000000149011612, and so it compared, calculated and was exported. Its values are the decimal
+    numbers of the digits they show, as a Parquet file's Float32 values; a float column is as before."""
+    connector = registry.connectors["sqlserver"]
+    settings = {"server": os.environ["TAFL_TEST_SQLSERVER"], "database": "tempdb"}
+    ctx = StubContext(mode="run", connections={"server": (connector, settings)})
+    name = f"dbo.tafl_test_{uuid.uuid4().hex[:8]}"
+    shown = [0.1, 2.675, 0.33333334, 16_777_216.0, -3.4028235e38, 1.1754944e-38, None]
+    try:
+        with ctx.database("server") as db:
+            db.execute(f"CREATE TABLE {name} (n int, r real, f float, f24 float(24))")
+            for n, value in enumerate(["0.1", "2.675", "1e0/3", "16777216", "-3.4028235e38", "1.1754944e-38", "NULL"]):
+                db.execute(f"INSERT INTO {name} VALUES ({n}, {value}, {value}, {value})")
+
+        def read(**params):
+            return registry.actions["db.import"](None, {"connection": "server"} | params, ctx).sort("n")
+
+        df = read(mode="table", table=name)
+        assert df.schema == {"n": pl.Int64, "r": pl.Float64, "f": pl.Float64, "f24": pl.Float64}
+        assert df["r"].to_list() == df["f24"].to_list() == shown
+        assert df["f"].to_list()[:2] == [0.1, 2.675] and df["f"][2] == 1 / 3  # 64 bits: as before
+        query = read(mode="query", query=f"SELECT n, r, IIF(n = 0, r * 2, NULL) AS twice, CAST(r AS float) AS wide FROM {name}")
+        assert query["r"].to_list() == shown and query["twice"][0] == 0.2
+        assert query["wide"][0] == 0.10000000149011612  # a float made of it: its binary value, as SQL Server has it
+        kept = registry.actions["rows.filter"](df, {"conditions": [{"column": "r", "operator": "=", "value": "0,1"}]}, ctx)
+        assert kept["n"].to_list() == [0]
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
 def test_sqlserver_reads_sql_variant_and_clr_columns(registry):
     """pyodbc can't read them: a whole table gets them as text, a query stops with a hint."""
     connector = registry.connectors["sqlserver"]

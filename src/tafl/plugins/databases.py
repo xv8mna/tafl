@@ -848,6 +848,7 @@ _FIXED_SIZES = {
 _FRACTION_SIZES = {"datetime2": 19, "time": 8, "datetimeoffset": 26}
 _SQL_SS_TIMESTAMPOFFSET = -155  # the driver's own type for datetimeoffset (pyodbc has no name for it)
 _DATETIMEOFFSET_SIZE = 26  # the size of a datetimeoffset(0) in cursor.description (1 + n more with n digits)
+_REAL_PRECISION = 24  # of a real column in cursor.description (bits of its mantissa); a float column has 53
 _KIND = re.compile(r"\s*([a-z0-9]+)\s*(?:\(\s*(\d+|max)\s*(?:,\s*(\d+)\s*)?\))?", re.IGNORECASE)
 
 
@@ -1783,7 +1784,9 @@ def _as_described(
     scale, one of 0 is described as a text of 26 characters (``offsets``, by position, as the
     server tells). A column of 7 digits of a second (datetime2(7), time(7), datetimeoffset(7))
     gets a warning when its values have parts of a second: the driver reads them only to the
-    microsecond, so a 7th digit, if any, is cut."""
+    microsecond, so a 7th digit, if any, is cut. A real column (a decimal number of 32 bits, as
+    float(24)) has the decimal numbers of the digits its values show (0.1): the driver gives them
+    with the digits of their binary value (0.10000000149011612), as a Parquet file's Float32."""
     names, schema = _described_names(description), df.schema  # once: each call builds the types of all columns again
     changes, seven = [], []  # the columns of 7 digits of a second
     for index, (name, described) in enumerate(zip(names, description)):
@@ -1795,6 +1798,8 @@ def _as_described(
             changes.append(col(name).cast(pl.Datetime("us", "UTC") if moment else pl.String))
         elif scale == 7 and (isinstance(dtype, pl.Datetime) or dtype == pl.Time):
             seven.append(name)
+        elif type_code is float and described[4] == _REAL_PRECISION and dtype == pl.Float64:  # through their shortest text
+            changes.append(col(name).cast(pl.Float32).cast(pl.String).cast(pl.Float64))
     listed = []
     if seven:  # which of them have parts of a second, in one pass
         found = df.select((col(name).dt.nanosecond() != 0).any() for name in seven).row(0)
