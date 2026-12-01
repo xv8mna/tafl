@@ -801,14 +801,23 @@ def test_a_quote_out_of_place_that_mixes_lines_stops_the_import(act, tmp_path, d
         (b'h0;h1\ntab\there;"two\nlines"\nPad;24 inch\na"Pad;"two\nlines"\n', [("tab\there", "two\nlines"), ("Pad", "24 inch"), ('a"Pad', "two\nlines")]),
         (b'Name;Size;Note\nMonitor;24";"two\nlines"\nTV;55";x\n', [("Monitor", '24"', "two\nlines"), ("TV", '55"', "x")]),
         (b'h0;h1;"h2";h3\r\nMouse;"24 inch";tab\there;"a;b"\r\n;12,"50;;"two\nlines"\r\n', [("Mouse", "24 inch", "tab\there", "a;b"), (None, '12,"50', None, "two\nlines")]),
+        # beside a quote out of place: a value with a byte that is no UTF-8, one with doubled quotes, values in two columns
+        (
+            'h0;h1\nKöln;Köln Köln\nB;"x'.encode() + b'\xff\ny"\na"Pad;"two\nlines"\n',
+            [("Köln", "Köln Köln"), ("B", "x�\ny"), ('a"Pad', "two\nlines")],
+        ),
+        (b'h0;h1\nB;"say ""hi""\nthere"\na"Pad;"two\nlines"\n', [("B", 'say "hi"\nthere'), ('a"Pad', "two\nlines")]),
+        (b'A;B;Size\n"a\n1";"b\n1";24"\n"a\n2";"b\n2";5\n', [("a\n1", "b\n1", '24"'), ("a\n2", "b\n2", "5")]),
     ],
-    ids=["LF", "CRLF", "delimiter in it", "comma", "doubled quotes", "column name", "CR", "stray 1", "stray 2", "stray 3"],
+    ids=["LF", "CRLF", "delimiter in it", "comma", "doubled quotes", "column name", "CR", "stray 1", "stray 2", "stray 3", "invalid byte", "stray 4", "two columns"],
 )
 def test_values_of_several_lines_in_quotes_are_read_as_before(act, tmp_path, data, rows):
+    """Values of several lines in quotes, also beside a quote out of place that mixes no lines, are read
+    as before, without a message (only the warning about a byte that is no UTF-8)."""
     (tmp_path / "m.csv").write_bytes(data)
     ctx = StubContext()
     assert act("csv.import", None, {"file": str(tmp_path / "m.csv"), "detect_types": False}, ctx).rows() == rows
-    assert ctx.warnings == []
+    assert ctx.warnings == (["m.csv: 1 character is not UTF-8, shown as �"] if b"\xff" in data else [])
 
 
 def test_the_check_of_values_of_several_lines_looks_at_them_in_parts(monkeypatch):
