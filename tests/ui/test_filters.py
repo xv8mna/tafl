@@ -1874,3 +1874,40 @@ def test_a_cell_with_nanoseconds_from_the_grid_is_stored_with_them(window, settl
     assert session.filters(session.table.id) == [{"column": "When", "values": ["2025-01-01T08:30:00.000000001"]}]
     assert panel.model.frame["Nr"].to_list() == [2]
     panel.filter_button.setChecked(False)
+
+
+def test_the_cards_show_binary_values_and_time_spans_as_the_grid_does(session, qtbot):
+    """As Change type writes them as text: 0x00FF and 2d 3h 4m. They showed Python's texts:
+    b'\\x00\\xff' and -1 day, 23:59:59.980000, and 1 ns and 2 ns were two entries 0:00:00."""
+    nanoseconds = [1, 2, -20_000_000, (2 * 86_400 + 3 * 3_600 + 4 * 60) * 10**9]
+    df = pl.DataFrame(
+        {
+            "B": pl.Series([b"\x00\xff", b"abc", None, b"\x00\xff"], dtype=pl.Binary),
+            "S": pl.Series(nanoseconds, dtype=pl.Int64).cast(pl.Duration("ns")),
+        }
+    )
+    table = session.project.add_table("T")
+    session.set_filters(table.id, [{"column": "B", "values": []}, {"column": "S", "values": ["PT0.000000002S"]}])
+    pane = FilterPane(session)
+    qtbot.addWidget(pane)
+    pane.show_data(table.id, df)
+    binary, spans = pane.cards
+    assert list(listed(binary)) == ["(empty)", "0x00FF", "0x616263"]
+    assert list(listed(spans)) == ["2ns", "-20ms", "1ns", "2d 3h 4m"]  # the applied one first
+    spans.search.setText("ns")
+    assert list(listed(spans)) == ["2ns", "1ns"]
+
+
+def test_the_list_of_a_million_time_spans_is_made_quickly(session, qtbot):
+    """The texts are made by Polars, for all values at once (as the stored values are)."""
+    spans = pl.Series("S", range(1_000_000), dtype=pl.Int64).cast(pl.Duration("ns"))
+    table = session.project.add_table("T")
+    session.set_filters(table.id, [{"column": "S", "values": []}])
+    pane = FilterPane(session)
+    qtbot.addWidget(pane)
+    started = time.perf_counter()
+    pane.show_data(table.id, spans.to_frame())
+    qtbot.waitUntil(lambda: not pane.updating, timeout=60_000)
+    assert time.perf_counter() - started < 20
+    (card,) = pane.cards
+    assert card.status.text() == "1,000,000 values" and card.model.text(card.model.rows[-1]) == "999999ns"

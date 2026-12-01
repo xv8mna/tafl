@@ -1,11 +1,13 @@
 """Showing a Polars DataFrame in a Qt table view, fast even with millions of rows.
 
 Only the rows on screen are read, in blocks; numbers and dates are shown the way Windows'
-regional settings write them (decimal comma, dd.mm.yyyy for German settings).
+regional settings write them (decimal comma, dd.mm.yyyy for German settings). Binary values and
+time spans are written as Change type writes them as text: 0x00FF, 1d 2h 3m, -20ms, 1ns.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 import re
 import struct
@@ -16,15 +18,18 @@ from typing import Any
 import polars as pl
 from PySide6.QtCore import QAbstractTableModel, QLocale, QModelIndex, QPersistentModelIndex, Qt
 
-from tafl.api.dtypes import type_label
+from tafl.api import col
+from tafl.api.dtypes import text_expr, type_label
 
 from .labels import LONG_TIP_LINES, tooltip_text
 
 BLOCK = 256
 _MAX_BLOCKS = 64
 _MAX_TEXT = 500
+_MAX_BYTES = (_MAX_TEXT - 2) // 2  # of a binary value: as hex digits, after 0x
 _TIP_TEXT = 100 * LONG_TIP_LINES  # tooltip_text shows no more
 _SMALL = 1e-4  # 10 decimal places show at least 7 digits of a bigger number
+_MICROSECOND = dt.timedelta(microseconds=1)
 
 Index = QModelIndex | QPersistentModelIndex
 _ROOT = QModelIndex()
@@ -41,8 +46,10 @@ class DisplayFormat:
     def formatter(self, dtype: pl.DataType) -> Callable[[Any], str]:
         if dtype == pl.String:
             return lambda v: v if len(v) <= _MAX_TEXT else v[:_MAX_TEXT] + "…"
-        if dtype == pl.Binary:  # as text a byte takes up to 4 characters
-            return lambda v: str(v) if len(v) <= _MAX_TEXT else str(v[:_MAX_TEXT]) + "…"
+        if dtype == pl.Binary:  # as hex digits, as Change type writes them: 0x00FF
+            return lambda v: hex_text(v) if len(v) <= _MAX_BYTES else hex_text(v[:_MAX_BYTES]) + "…"
+        if dtype == pl.Duration:  # a time span of Python, which ends at the microsecond (see texts)
+            return span_text
         if dtype.is_nested():  # a list or a record can hold cells of any size
             return _start_of_text
         if dtype == pl.Float32:  # Python gets the value with the digits of a 64-bit number
@@ -82,6 +89,30 @@ class DisplayFormat:
             text += f".{value.microsecond:06d}".rstrip("0").replace(".", self.decimal)
         return text
 
+    def texts(self, values: pl.Series) -> list[str | None]:
+        """The values of a column as the grid shows them; None for an empty cell. Time spans with
+        their nanoseconds, which Python's values don't have (1 ns and 2 ns were both 0:00:00)."""
+        if values.dtype == pl.Duration:
+            return span_texts(values)
+        show = self.formatter(values.dtype)
+        return [None if value is None else show(value) for value in values.to_list()]
+
+
+def hex_text(value: bytes) -> str:
+    """Bytes as Change type writes them as text: 0x00FF (they showed as b'\\x00\\xff')."""
+    return "0x" + value.hex().upper()
+
+
+def span_texts(values: pl.Series) -> list[str | None]:
+    """Time spans as Change type writes them as text, with all their digits: 2d 3h 4m, -20ms,
+    1500ns (they showed as Python writes them: -1 day, 23:59:59.980000)."""
+    return pl.select(text_expr(pl.lit(values.alias("value")), values.dtype)).to_series().to_list()
+
+
+def span_text(value: dt.timedelta) -> str:
+    """``span_texts`` of one time span of Python (to the microsecond)."""
+    return span_texts(pl.Series([value // _MICROSECOND], dtype=pl.Int64).cast(pl.Duration("us")))[0]
+
 
 class FrameModel(QAbstractTableModel):
     def __init__(self, parent: Any = None) -> None:
@@ -93,6 +124,7 @@ class FrameModel(QAbstractTableModel):
         self._numeric: list[bool] = []
         self._headers: list[str] = []
         self._tooltips: list[str] = []
+        self._as_text: list[pl.Expr] = []  # time spans: a block has them as text already (see value)
 
     @property
     def frame(self) -> pl.DataFrame | None:
@@ -103,7 +135,10 @@ class FrameModel(QAbstractTableModel):
         self._df = df
         self._blocks.clear()
         schema = df.schema if df is not None else {}
-        self._formatters = [self.display.formatter(t) for t in schema.values()]
+        # Time spans are written by Polars, with their nanoseconds: Python's values end at the microsecond
+        spans = {name for name, t in schema.items() if t == pl.Duration}
+        self._as_text = [text_expr(col(name), schema[name]) for name in spans]
+        self._formatters = [_as_it_is if name in spans else self.display.formatter(t) for name, t in schema.items()]
         self._numeric = [t.is_numeric() for t in schema.values()]
         self._headers = [f"{name}\n{type_label(t)}" for name, t in schema.items()]
         self._tooltips = [f"{name}  ({t})" for name, t in schema.items()]
@@ -150,10 +185,12 @@ class FrameModel(QAbstractTableModel):
         return None
 
     def value(self, row: int, column: int) -> Any:
+        """The cell's value (of a time span its text, see set_frame)."""
         number = row // BLOCK
         block = self._blocks.get(number)
         if block is None:
-            block = self._df.slice(number * BLOCK, BLOCK).rows()
+            part = self._df.slice(number * BLOCK, BLOCK)
+            block = (part.with_columns(self._as_text) if self._as_text else part).rows()
             self._blocks[number] = block
             if len(self._blocks) > _MAX_BLOCKS:
                 self._blocks.popitem(last=False)
@@ -177,11 +214,15 @@ class FrameModel(QAbstractTableModel):
                 return excel_text
             if dtype == pl.Object:  # a plugin's own values: their texts, in quotes as texts are
                 return lambda value: excel_text(_text_of(value))
-            return str if dtype == pl.Binary or dtype.is_nested() else self.display.formatter(dtype)
+            if dtype == pl.Binary:  # all the bytes
+                return hex_text
+            return str if dtype.is_nested() else self.display.formatter(dtype)
 
         full = {name: whole(dtype) for name, dtype in self._df.schema.items()}
 
         def texts(column: pl.Series) -> list[str]:
+            if column.dtype == pl.Duration:  # with their nanoseconds
+                return ["" if text is None else text for text in span_texts(column)]
             show = full[column.name]
             return ["" if value is None else show(value) for value in column.to_list()]
 
@@ -220,6 +261,10 @@ def _shortest(value: float, single: bool) -> str:
 def _single(number: float) -> float:
     """``number`` as a 32-bit number."""
     return struct.unpack("<f", struct.pack("<f", number))[0]
+
+
+def _as_it_is(text: str) -> str:
+    return text
 
 
 def _text_of(value: Any) -> str:

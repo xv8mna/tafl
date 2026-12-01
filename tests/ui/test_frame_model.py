@@ -1,10 +1,12 @@
 import datetime as dt
 import random
+import time
 from decimal import Decimal
 
 import polars as pl
 from PySide6.QtCore import QLocale, Qt
 
+from tafl.api.dtypes import text_expr
 from tafl.ui import frame_model
 from tafl.ui.frame_model import DisplayFormat, FrameModel, _start_of_text
 from tafl.ui.labels import LONG_TIP_LINES, tooltip_text
@@ -108,15 +110,71 @@ def test_empty_cells_headers_and_alignment(qapp):
 
 
 def test_a_big_binary_cell_shows_its_first_bytes(qapp):
-    """As text a byte takes up to 4 characters, and the grid lays out the text at each paint."""
+    """The grid lays out the text at each paint: a cell shows the hex digits of the first bytes."""
     frame = pl.DataFrame({"B": [b"\xff" * 3, b"\xff" * 1_000_000]}, schema={"B": pl.Binary})
     model = FrameModel()
     model.set_frame(frame)
-    assert model.data(model.index(0, 0)) == str(b"\xff" * 3)
+    assert model.data(model.index(0, 0)) == "0xFFFFFF"
     text = model.data(model.index(1, 0))
-    assert text.startswith("b'\\xff") and text.endswith("…") and len(text) < 2_100
+    assert text == "0x" + "FF" * 249 + "…" and len(text) == 501
     tip = model.data(model.index(1, 0), Qt.ItemDataRole.ToolTipRole)
     assert 0 < len(tip) < 3_000 and "…" in tip
+
+
+def test_binary_values_show_and_copy_as_change_type_writes_them(qapp):
+    """0x00FF, as Change type writes them as text; the grid, Ctrl+C and the filter cards showed
+    Python's text: b'\\x00\\xff'. Ctrl+C copies all the bytes."""
+    values = pl.Series("B", [b"\x00\xff", b"", b"abc", None, b"\x01" * 300], dtype=pl.Binary)
+    model = FrameModel()
+    model.set_frame(values.to_frame())
+    assert [model.data(model.index(row, 0)) for row in range(4)] == ["0x00FF", "0x", "0x616263", ""]
+    assert model.data(model.index(4, 0)) == "0x" + "01" * 249 + "…"
+    copied = model.copier()(values)
+    assert copied == ["0x00FF", "0x", "0x616263", "", "0x" + "01" * 300]
+    changed = pl.select(text_expr(pl.lit(values), pl.Binary)).to_series().to_list()  # as Change type writes them
+    assert copied[:3] == changed[:3] and copied[4] == changed[4]
+    assert DisplayFormat().formatter(pl.Binary)(b"\x00\xff") == "0x00FF"  # the filter cards
+
+
+SPANS = [  # nanoseconds, the text (as Change type to Text writes it)
+    (0, "0ns"),
+    (1, "1ns"),
+    (2, "2ns"),
+    (1_500, "1500ns"),
+    (1_000, "1µs"),
+    (-20_000_000, "-20ms"),
+    (-3_600 * 10**9, "-1h"),
+    ((2 * 86_400 + 3 * 3_600 + 4 * 60) * 10**9, "2d 3h 4m"),
+    (86_400 * 10**9 + 1, "1d 1ns"),
+    (59 * 10**9 + 999_999_999, "59s 999999999ns"),
+]
+
+
+def test_time_spans_show_and_copy_as_change_type_writes_them(qapp):
+    """With their nanoseconds: the grid showed Python's text, -20 ms as -1 day, 23:59:59.980000, and
+    1 ns and 2 ns both as 0:00:00."""
+    spans = pl.Series("S", [ns for ns, _ in SPANS] + [None], dtype=pl.Int64).cast(pl.Duration("ns"))
+    model = FrameModel()
+    model.set_frame(pl.DataFrame([spans, pl.Series("n", range(spans.len()))]))
+    expected = [text for _, text in SPANS]
+    assert [model.data(model.index(row, 0)) for row in range(spans.len())] == [*expected, ""]
+    assert model.text(5, 0) == "-20ms" and model.value(len(SPANS), 0) is None  # e.g. for the menu of the cell
+    assert model.copier()(spans) == [*expected, ""]
+    assert pl.select(text_expr(pl.lit(spans), spans.dtype)).to_series().to_list() == [*expected, None]
+    for unit, ms in (("us", -20_000), ("ms", -20)):  # the other units
+        model.set_frame(pl.Series("S", [ms, None], dtype=pl.Int64).cast(pl.Duration(unit)).to_frame())
+        assert model.data(model.index(0, 0)) == "-20ms"
+    assert DisplayFormat().formatter(pl.Duration("us"))(dt.timedelta(milliseconds=-20)) == "-20ms"  # a value of Python
+
+
+def test_time_spans_of_a_million_rows_show_at_once(qapp):
+    """Only the block of rows on screen is written as text."""
+    spans = pl.Series("S", range(1_000_000), dtype=pl.Int64).cast(pl.Duration("ns"))
+    model = FrameModel()
+    model.set_frame(spans.to_frame())
+    started = time.perf_counter()
+    assert model.data(model.index(999_999, 0)) == "999999ns"
+    assert time.perf_counter() - started < 0.5
 
 
 def test_a_big_list_or_record_shows_its_first_characters(qapp):

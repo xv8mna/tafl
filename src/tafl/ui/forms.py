@@ -606,15 +606,15 @@ class ExpressionEditor(Editor):
         if values.len() == 0:
             return f"→ {kind} · no rows to check"
         try:
-            show = DisplayFormat().formatter(values.dtype)
+            first_values = values.head(3)
             shown = []
-            for value in values.head(3).to_list():
+            for value, text in zip(first_values.to_list(), DisplayFormat().texts(first_values), strict=True):
                 if value is None:
                     shown.append("empty")
                 elif values.dtype == pl.String:
                     shown.append("'" + (value if len(value) <= 24 else value[:24] + "…") + "'")
                 else:
-                    shown.append(show(value))
+                    shown.append(text)
             first = ", ".join(shown) + (", …" if values.len() > 3 else "")
         except Exception:  # e.g. a date after the year 9999
             first = "(values out of range)"

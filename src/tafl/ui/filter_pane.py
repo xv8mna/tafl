@@ -9,6 +9,7 @@ possible with the other filters white, excluded ones grey.
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import operator
 import threading
 from collections.abc import Callable
@@ -74,7 +75,7 @@ from .filters import (
     unusable,
     value_key,
 )
-from .frame_model import DisplayFormat
+from .frame_model import DisplayFormat, span_texts
 from .labels import LONG_TIP_LINES, tooltip_text
 from .session import Session
 from .worker import Worker
@@ -120,13 +121,17 @@ def _listing(table: pl.DataFrame, total: int, f: Filter, label: Callable[[Any], 
     table = table.sort([dtypes.text_sort_key(value), value] if dtype == pl.String else value, maintain_order=True)
     column = table.get_column(VALUE)
     stored_forms: list[Any] = []
+    shown: list[str | None] = []  # the texts of time spans, with their nanoseconds (the label's value has none)
     for start in range(0, column.len(), _SLICE):  # (making Python's values holds Python's lock)
         stored_forms += stored_values(column.slice(start, _SLICE))  # with nanoseconds, which Python's values don't have
+        if dtype == pl.Duration:
+            shown += span_texts(column.slice(start, _SLICE))
     applies = f.picker()
     rows = table.select(VALUE, COUNT).iter_rows()
+    texts = shown if dtype == pl.Duration else itertools.repeat(None, len(stored_forms))
     items = [
-        [value, count, stored, None, None, applies(stored), rank]
-        for rank, ((value, count), stored) in enumerate(zip(rows, stored_forms, strict=True))
+        [value, count, stored, text, None, applies(stored), rank]
+        for rank, ((value, count), stored, text) in enumerate(zip(rows, stored_forms, texts, strict=True))
     ]
     return _arranged(items, bool(f.values), total, label, how)
 

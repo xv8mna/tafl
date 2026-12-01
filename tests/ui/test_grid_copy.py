@@ -48,7 +48,7 @@ def test_a_cell_that_the_grid_cuts_is_copied_whole(session, qtbot):
     qtbot.addWidget(panel)
     select(panel, (0, 0, 0, 1))
     panel.copy_selection()
-    assert QApplication.clipboard().text() == f"{value}\t{[value]}"
+    assert QApplication.clipboard().text() == f"0x{value.hex().upper()}\t{[value]}"  # bytes as Change type writes them
 
 
 def test_select_all_and_copy_a_big_grid(session, qtbot):
