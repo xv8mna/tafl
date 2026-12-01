@@ -106,9 +106,9 @@ def enumerate_rows(df, p, ctx):
     partition = group_by if p.mode == "rows" else []
     work = df.with_row_index(_ROW)
     if p.order_by:
-        text = {name for name, dtype in df.schema.items() if dtype == pl.String}  # in the order of Sort
+        text = {name for name, dtype in df.schema.items() if dtype == pl.String or dtype == pl.Categorical}  # as Sort sorts
         work = work.sort(
-            [*cols(partition), *(dtypes.text_sort_key(col(o.column)) if o.column in text else col(o.column) for o in p.order_by)],
+            [*cols(partition), *(dtypes.text_sort_key(col(o.column).cast(pl.String)) if o.column in text else col(o.column) for o in p.order_by)],
             descending=[*([False] * len(partition)), *(o.order == "desc" for o in p.order_by)],
             nulls_last=True,
             maintain_order=True,

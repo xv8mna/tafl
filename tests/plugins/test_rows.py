@@ -182,6 +182,28 @@ def test_sort_text_like_excel(act):
     assert names(descending) == [None, "Zebra", "zebra", "Straße", "Strasse", "Peter", "Özdemir", "apfel", "Äpfel", "Apfel"]
 
 
+def test_sort_categories_like_text_and_an_enum_in_its_order(act):
+    """Filter rows compares a plugin's categories as text, but Sort used Polars' order of them
+    (A, B, Low, a, b, ... with capitals first): the two disagreed. Categories are sorted as text
+    now, in Sort and in the order of Number rows; an Enum keeps its own order in both steps, as
+    is greater or less than does."""
+    values = ["low", "B", "a", "Low", "ä", None, "c", "A", "high", "b"]
+    text = pl.DataFrame({"Name": values})
+    expected = names(act("rows.sort", text, {"by": [{"column": "Name"}]}))
+    categories = text.with_columns(pl.col("Name").cast(pl.Categorical))
+    out = act("rows.sort", categories, {"by": [{"column": "Name"}]})
+    assert names(out) == expected and out.schema == categories.schema
+    assert names(act("rows.sort", categories, {"by": [{"column": "Name", "order": "desc"}]})) == names(
+        act("rows.sort", text, {"by": [{"column": "Name", "order": "desc"}]})
+    )
+    numbered = act("calc.enumerate", categories.with_row_index("Row"), {"order_by": [{"column": "Name"}]})
+    assert names(numbered.sort("No")) == expected
+    enum = pl.DataFrame({"Name": pl.Series(["low", "high", None, "medium"], dtype=pl.Enum(["low", "medium", "high"]))})
+    assert names(act("rows.sort", enum, {"by": [{"column": "Name"}]})) == ["low", "medium", "high", None]
+    numbered = act("calc.enumerate", enum, {"order_by": [{"column": "Name"}]})
+    assert names(numbered.sort("No")) == ["low", "medium", "high", None]
+
+
 def test_two_digit_years_in_typed_values(act):
     df = pl.DataFrame({"Name": ["a", "b", "c"], "Day": [dt.date(2025, 12, 31), dt.date(1975, 1, 1), None]})
     assert names(flt(act, df, ("Day", "=", "31.12.25"))) == ["a"]

@@ -4502,7 +4502,7 @@
    "side_effects": false,
    "version": 1,
    "plugin": "rows",
-   "help": "Sorts the rows. Text is sorted like in Excel: upper and lower case count the same, letters with accents sort with their base letter (\u00e4 with a), \u00df like ss. Rows with equal values keep their order.",
+   "help": "Sorts the rows. Text is sorted like in Excel: upper and lower case count the same, letters with accents sort with their base letter (\u00e4 with a), \u00df like ss. So are categories from a plugin, as Filter rows compares them as text; a fixed list of values (an Enum) is sorted in its own order. Rows with equal values keep their order.",
    "settings": [
     {
      "key": "by",
