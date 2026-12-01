@@ -661,8 +661,8 @@ def _calculate(
             _register(con, frame, _VIEW)
         relation = _query(con, sql, formula)
         result_type = str(relation.types[0])
-        if result_type.startswith("TIMESTAMP WITH TIME ZONE") and zoned:  # the moments, as microseconds since 1970
-            relation = _query(con, f"SELECT epoch_us((\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
+        if result_type.startswith("TIMESTAMP WITH TIME ZONE") and zoned:  # the moments, as UTC's time (infinity stays one)
+            relation = _query(con, f"SELECT timezone('UTC', (\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
             moments = True
         elif result_type.startswith("TIMESTAMP WITH TIME ZONE"):  # local time: the grid shows no zones
             relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
@@ -695,7 +695,7 @@ def _calculate(
             _clear(con, _VIEW)
     values = result.to_series(0)
     if moments:
-        return values.cast(pl.Datetime("us", "UTC"))
+        return values.to_physical().cast(pl.Datetime("us", "UTC"))
     if result_type.startswith("DECIMAL(") and _beyond_its_digits(values, result_type):
         raise _TooLong
     return values

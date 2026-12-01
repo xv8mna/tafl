@@ -871,6 +871,8 @@ def test_a_date_time_formula_beyond_the_year_9999_in_this_pcs_zone_has_an_error(
         ("TIMESTAMP_MS '10000-01-01 00:00:00'", "date-time 10000-01-01 00:00:00"),
         ("TIMESTAMPTZ '294246-12-31 00:00:00+00'", "date-time 294246-12-31 00:00:00 UTC"),
         ("CAST('infinity' AS TIMESTAMP)", "date-time"),  # no such date-time to name
+        ("CAST('infinity' AS TIMESTAMPTZ)", "date-time"),  # not an empty value
+        ("CAST('-infinity' AS TIMESTAMPTZ)", "date-time"),
         ("DATE '9999-12-31' + 1", "date 10000-01-01"),
         ("CAST('infinity' AS DATE)", "date"),
     ],
