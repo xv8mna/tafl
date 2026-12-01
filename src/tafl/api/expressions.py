@@ -1626,34 +1626,61 @@ def _made_fine(formula: str, tokens: list[Token], column: str | None, value: str
     return bool(operands)
 
 
-# DuckDB's names of text (VARCHAR and the names it takes for it)
-_TEXT_TYPES = {"varchar", "text", "string", "char", "bpchar"}
+# DuckDB's names of text (VARCHAR and the names it takes for it, also with a length: VARCHAR(10), and as
+# CHARACTER VARYING, NATIONAL CHARACTER VARYING)
+_TEXT_TYPES = {"varchar", "text", "string", "char", "bpchar", "character", "nvarchar", "nchar"}
 
 
 def _without_text_casts(formula: str, tokens: list[Token], places: list[int]) -> list[int]:
     """The places of a value's tokens without what DuckDB leaves out of a column of text, so that its
-    message names the column: casts to text (CAST([s] AS VARCHAR), TRY_CAST([s] AS TEXT), [s]::VARCHAR),
-    a COALESCE of one value, and parentheses around all of it."""
+    message names the column: casts to text (CAST([s] AS VARCHAR), TRY_CAST([s] AS TEXT), [s]::VARCHAR,
+    also VARCHAR(10) and CHARACTER VARYING), a COALESCE of one value, and parentheses around all of it."""
     while True:
         places = _unwrapped(tokens, places)
-        if len(places) >= 3 and formula[tokens[places[-2]].start : tokens[places[-2]].end] == "::" and _fold(
-            formula[tokens[places[-1]].start : tokens[places[-1]].end]
-        ) in _TEXT_TYPES:
-            places = places[:-2]  # [s]::VARCHAR
+        length = _text_type_length(formula, tokens, places)
+        if length and len(places) > length + 1 and formula[tokens[places[-length - 1]].start : tokens[places[-length - 1]].end] == "::":
+            places = places[: -length - 1]  # [s]::VARCHAR, [s]::VARCHAR(10)
             continue
         if len(places) >= 3 and tokens[places[0]].kind == "word" and tokens[places[-1]].kind == "close" and _is_call(tokens, places[0]):
             values = _call_values(tokens, places[0])
             if _matching_open(tokens, places[-1]) != places[1] or len(values) != 1:
                 return places
             name, inner = _fold(formula[tokens[places[0]].start : tokens[places[0]].end]), values[0]
-            words = [_fold(formula[tokens[i].start : tokens[i].end]) for i in inner[-2:]]
-            if name in ("cast", "try_cast") and len(inner) >= 3 and words[0] == "as" and words[1] in _TEXT_TYPES:
-                places = inner[:-2]  # CAST([s] AS VARCHAR)
+            length = _text_type_length(formula, tokens, inner)
+            if name in ("cast", "try_cast") and length and len(inner) > length + 1 and _fold(
+                formula[tokens[inner[-length - 1]].start : tokens[inner[-length - 1]].end]
+            ) == "as":
+                places = inner[: -length - 1]  # CAST([s] AS VARCHAR), CAST([s] AS CHARACTER VARYING)
                 continue
             if name == "coalesce":
                 places = inner  # COALESCE([s])
                 continue
         return places
+
+
+def _text_type_length(formula: str, tokens: list[Token], places: list[int]) -> int:
+    """How many of the last tokens at ``places`` name a text type of DuckDB (VARCHAR, VARCHAR(10), CHAR(5),
+    CHARACTER VARYING, NATIONAL CHARACTER VARYING); 0 when they name none."""
+    end, length = len(places), 0
+    if end >= 4 and [tokens[i].kind for i in places[-3:]] == ["open", "number", "close"]:
+        end, length = end - 3, 3  # (10)
+    words = [_fold(formula[tokens[i].start : tokens[i].end]) if tokens[i].kind == "word" else "" for i in places[max(0, end - 3) : end]]
+    if words[-2:] in (["character", "varying"], ["char", "varying"]):
+        return length + (3 if words[-3:-2] == ["national"] else 2)
+    return length + 1 if words and words[-1] in _TEXT_TYPES else 0
+
+
+def _cast_suffix(formula: str, tokens: list[Token], last: int) -> int | None:
+    """The :: of the cast with :: that ends with the token at ``last`` (::VARCHAR, ::VARCHAR(10),
+    ::CHARACTER VARYING, ::DECIMAL(10, 2)), or None."""
+    end: int | None = last
+    if tokens[last].kind == "close":  # the length of VARCHAR(10)
+        opening = _matching_open(tokens, last)
+        end = None if opening is None else _previous(tokens, opening)
+    words = 0
+    while end is not None and tokens[end].kind == "word":
+        end, words = _previous(tokens, end), words + 1
+    return end if words and end is not None and formula[tokens[end].start : tokens[end].end] == "::" else None
 
 
 def _fine_operands(formula: str, tokens: list[Token]) -> list[list[int]]:
@@ -1684,12 +1711,9 @@ def _fine_operands(formula: str, tokens: list[Token]) -> list[list[int]]:
 
 def _value_start(formula: str, tokens: list[Token], last: int) -> int | None:
     """The first token of the value that ends with the token at ``last``: a token, a call or a group in
-    parentheses, with the casts by :: after it ([s]::VARCHAR, LOWER('x'), ('x' || ''))."""
-    while tokens[last].kind == "word":
-        colons = _previous(tokens, last)
-        if colons is None or formula[tokens[colons].start : tokens[colons].end] != "::":
-            break
-        before = _previous(tokens, colons)  # [s]::VARCHAR: the value before ::VARCHAR
+    parentheses, with the casts by :: after it ([s]::VARCHAR, [s]::VARCHAR(10), LOWER('x'), ('x' || ''))."""
+    while (colons := _cast_suffix(formula, tokens, last)) is not None:
+        before = _previous(tokens, colons)  # [s]::VARCHAR(10): the value before ::VARCHAR(10)
         if before is None:
             return None
         last = before

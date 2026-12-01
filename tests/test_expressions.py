@@ -1664,6 +1664,17 @@ TEXT_CASTS = pl.DataFrame({"n": [1, 2], "s": ["2025-01-01", "abc"], "t": ["2025-
         "[b] AND ([s])::TIMESTAMP_NS IS NULL",  # AND, NOT, OR before ( are no call
         "NOT ([s])::TIMESTAMP_NS IS NULL",
         "[b] OR ([s])::TIMESTAMP_MS IS NULL",
+        # text types with a length or of more words
+        "CAST(CAST([s] AS VARCHAR(10)) AS TIMESTAMP_NS)",
+        "[s]::VARCHAR(10)::TIMESTAMP_NS",
+        "CAST([s] AS CHARACTER VARYING)::TIMESTAMP_NS",
+        "CAST([s] AS CHAR(5))::TIMESTAMP_MS",
+        "CAST([s] AS NVARCHAR(50))::TIMESTAMP_NS",
+        "[s]::CHARACTER VARYING(20)::TIMESTAMP_NS",
+        "TRY_CAST([s] AS NATIONAL CHARACTER VARYING)::TIMESTAMP_NS",
+        "CAST([s]::VARCHAR (10) AS TIMESTAMP_NS)",
+        "[s]::NCHAR(5)::TIMESTAMP_S",
+        "CAST([s] AS CHAR VARYING(5))::TIMESTAMP_NS",
     ],
 )
 def test_a_column_made_a_fine_date_time_through_a_cast_to_text_keeps_duckdbs_message(formula):
@@ -1680,10 +1691,19 @@ def test_a_column_made_a_fine_date_time_through_a_cast_to_text_keeps_duckdbs_mes
         "[n] = [s] AND COALESCE([s], [t])::TIMESTAMP_NS IS NULL",  # a COALESCE of two values
         "[n] = [s] AND CAST([s] AS INTEGER)::TIMESTAMP_NS IS NULL",  # a cast to no text
         "[n] = [s] AND [s]::VARCHAR IS NULL",
+        "[n] = [s] AND CAST([s] AS DECIMAL(10, 2))::TIMESTAMP_NS IS NULL",  # a type with a length that is no text
+        "[n] = [s] AND [s]::DECIMAL(10, 2)::TIMESTAMP_NS IS NULL",
     ],
 )
 def test_a_column_compared_with_a_number_beside_other_casts_keeps_the_plain_message(formula):
     assert _message(formula, TEXT_CASTS).startswith("[s] holds texts that are not whole numbers, such as '2025-01-01'")
+
+
+@pytest.mark.parametrize("formula", ["[s] LIKE ([Prefix]) + '%'", "[s] ILIKE ([Prefix]) + '%'", "[s] GLOB ([Prefix]) + '*'"])
+def test_a_group_after_like_is_a_value(formula):
+    """LIKE, ILIKE and GLOB before ( are no function: ([Prefix]) is the value of + there."""
+    table = pl.DataFrame({"s": ["ab", "b"], "Prefix": ["a", "b"]})
+    assert _message(formula, table).startswith("[Prefix] holds text: to join text use || or CONCAT()")
 
 
 def test_a_group_after_between_is_a_value():
