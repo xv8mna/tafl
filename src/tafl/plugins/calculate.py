@@ -160,6 +160,7 @@ def aggregate(df, p, ctx):
     """Groups rows with equal values in the group columns and calculates one result row per
     group, like GROUP BY in SQL. Groups appear in the order they first occur. A sum of only
     empty values is empty, as in SQL (and in Pivot), also for a table without rows."""
+    group_by = list(dict.fromkeys(p.group_by))  # a column named twice (in a project file) groups once
     aggregations = []
     wide = []  # sums that might be beyond the type of their values: added up wider, checked below
     for calc in p.calculations:
@@ -176,14 +177,14 @@ def aggregate(df, p, ctx):
             aggregation = _if_values(col(calc.column), _decimal_parts(col(calc.column), dtype))
             wide.append((_result_name(calc), calc.column, dtype))
         aggregations.append(aggregation.alias(_result_name(calc)))
-    names = [*p.group_by, *(a.meta.output_name() for a in aggregations)]
+    names = [*group_by, *(a.meta.output_name() for a in aggregations)]
     if duplicates := sorted({n for n in names if names.count(n) > 1}):
         raise ActionError(f"Result names used twice: {', '.join(duplicates)}")
-    if p.group_by:
-        out = df.group_by(cols(p.group_by), maintain_order=True).agg(aggregations)
+    if group_by:
+        out = df.group_by(cols(group_by), maintain_order=True).agg(aggregations)
     else:
         out = df.select(aggregations)
-    where = " in a group" if p.group_by else ""
+    where = " in a group" if group_by else ""
     for name, column, dtype in wide:
         if isinstance(dtype, pl.Decimal):
             units = _decimal_units(out[name])

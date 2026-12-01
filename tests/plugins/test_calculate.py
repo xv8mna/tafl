@@ -245,6 +245,18 @@ def test_aggregate_totals_and_name_clashes(act, people):
         act("calc.aggregate", people, {"group_by": ["City"], "calculations": [{"function": "min", "column": "Age", "name": "City"}]})
 
 
+def test_aggregate_by_a_column_named_twice_groups_by_it_once(act, people):
+    """A project file can name a group column twice: the step stopped with "Result names used
+    twice: City". It groups by it once now, as the other lists of columns use such a name once."""
+    params = {"calculations": [{"function": "sum", "column": "Age"}]}
+    once = act("calc.aggregate", people, {"group_by": ["City"], **params})
+    twice = act("calc.aggregate", people, {"group_by": ["City", "Name", "City"], **params})
+    assert twice.columns == ["City", "Name", "Sum of Age"] and twice.height == 5
+    assert act("calc.aggregate", people, {"group_by": ["City", "City"], **params}).equals(once)
+    with pytest.raises(ActionError, match="^Result names used twice: City$"):  # a result named like a group column still stops
+        act("calc.aggregate", people, {"group_by": ["City", "City"], "calculations": [{"function": "min", "column": "Age", "name": "City"}]})
+
+
 def test_errors_name_the_new_column(act, people):
     with pytest.raises(ActionError, match=r"Formula error in \[Gross\]: column \[Agee\] not found"):
         act("calc.columns", people, {"columns": [{"name": "Double", "formula": "[Age] * 2"}, {"name": "Gross", "formula": "[Agee] * 2"}]})
