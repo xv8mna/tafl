@@ -136,8 +136,9 @@ def change_type(df, p, ctx):
     digits are read with it (20260131 = 31.01.2026). Whole numbers keep all their digits (up to
     9,223,372,036,854,775,807); decimal numbers keep about 15.
     """
-    for c in p.columns:  # one after the other, so a column can be converted twice
-        source, rounded = df[c.column], None
+    changed: dict[str, pl.Series] = {}  # the new columns, put into the table at the end: one by one took time with
+    for c in p.columns:  # the square of the column count (4,000 columns 4-11 s). One after the other, so a column
+        source, rounded = (changed[c.column] if c.column in changed else df[c.column]), None  # can be converted twice
         if c.type == "integer" and source.dtype == pl.String:  # the numbers and the rounded values from one reading
             converted, rounded = dtypes.parse_whole_numbers(source, p.decimal)
         else:
@@ -162,8 +163,8 @@ def change_type(df, p, ctx):
             _warn_rounded(c.column, source, converted, p.decimal, ctx)
         elif c.type == "integer":
             _warn_whole(c.column, source, converted, p.decimal, ctx, rounded)
-        df = df.with_columns(converted.alias(c.column))
-    return df
+        changed[c.column] = converted.alias(c.column)
+    return df.with_columns(list(changed.values())) if changed else df
 
 
 def _whole_number_hint(values: pl.Series, decimal: str) -> str:

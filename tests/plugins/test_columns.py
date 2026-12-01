@@ -156,6 +156,23 @@ def test_same_column_converted_twice(act):
     assert act("columns.change_type", df, params)["n"].to_list() == ["1.234,50"]
 
 
+def test_change_type_of_thousands_of_columns_puts_them_into_the_table_once(act, monkeypatch):
+    """Each converted column went into the table on its own, which made the table anew each time:
+    the time grew with the square of the column count (4,000 columns of 100 rows took 4-11 s). The
+    column converted twice gets its second type from the first, the columns keep their places."""
+    made = []
+    with_columns = pl.DataFrame.with_columns
+    monkeypatch.setattr(pl.DataFrame, "with_columns", lambda self, *a, **k: made.append(1) or with_columns(self, *a, **k))
+    df = pl.DataFrame({f"c{k}": [k, None] for k in range(4000)} | {"n": ["1234,5", None]})
+    columns = [{"column": c, "type": "text", "format": ""} for c in df.columns[:-1]]
+    columns += [{"column": "n", "type": "number"}, {"column": "n", "type": "text", "format": "#,##0.00"}]
+    made.clear()
+    out = act("columns.change_type", df, {"columns": columns})
+    assert made == [1]
+    assert out.columns == df.columns and out.row(0) == (*(str(k) for k in range(4000)), "1.234,50")
+    assert out.schema["c0"] == pl.String and out["c1"].to_list() == ["1", None]
+
+
 def test_excel_day_numbers_to_dates(act):
     df = pl.DataFrame({"serial": [45658, 45659]})
     assert change(act, df, "serial", "date").to_list() == [dt.date(2025, 1, 1), dt.date(2025, 1, 2)]
