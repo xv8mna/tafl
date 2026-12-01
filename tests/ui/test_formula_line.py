@@ -99,9 +99,9 @@ def test_while_typing_the_line_is_greyed_until_it_is_checked(window, session, se
 
 def test_unusual_results_and_formulas(window, session, settle, demo, qtbot):
     gross = _calculate(window, session, settle, demo)[0]
-    gross._edit.setPlainText("'infinity'::DATE")
+    gross._edit.setPlainText("'infinity'::DATE")  # beyond the years 1 to 9999: the step stops (up to 0.7.0 it went on)
     qtbot.waitUntil(lambda: not gross.checking and "date" in gross.line.text(), timeout=10_000)
-    assert gross.line.text() == "→ date: (values out of range) · no errors in all 156 rows"
+    assert gross.line.text() == "156 values are outside the dates that Tafl takes in, the years 1 to 9999: e.g. 5881580-07-11"
     gross._edit.setPlainText("-- later")
     qtbot.waitUntil(lambda: not gross.checking and "empty" in gross.line.text(), timeout=10_000)
     assert gross.line.text() == "The formula is empty: it has only comments."
