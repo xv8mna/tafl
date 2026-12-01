@@ -134,6 +134,21 @@ def test_number_the_groups_into_a_group_column(act):
     assert other.columns == ["Region", "Amount", "No"] and other["No"].to_list() == [1, 2, 1, 3]
 
 
+@pytest.mark.parametrize("mode", ["groups", "rows"])
+def test_number_groups_by_a_column_named_twice_uses_it_once(act, mode):
+    """A project file can name a group column twice: Number the groups stopped with Polars' words
+    ("DuplicateError: projections contained duplicate output name 'Region'")."""
+    df = pl.DataFrame({"Region": ["N", "S", "N", None], "Amount": [5, 1, 9, 7]})
+    once = act("calc.enumerate", df, {"mode": mode, "group_by": ["Region"]})
+    for twice in (["Region", "Region"], ["Region", "Amount", "Region"]):
+        out = act("calc.enumerate", df, {"mode": mode, "group_by": twice})
+        expected = act("calc.enumerate", df, {"mode": mode, "group_by": list(dict.fromkeys(twice))})
+        assert out.equals(expected)
+    assert act("calc.enumerate", df, {"mode": mode, "group_by": ["Region", "Region"]}).equals(once)
+    named = act("calc.enumerate", df, {"name": "Region", "mode": mode, "group_by": ["Region", "Region"]})
+    assert named.columns == ["Region", "Amount"]
+
+
 def test_join_texts_of_time_spans_and_binary_values(act):
     """They have no cast to text: a raw error of Polars stopped the step."""
     df = pl.DataFrame(

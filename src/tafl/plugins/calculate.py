@@ -102,7 +102,8 @@ def enumerate_rows(df, p, ctx):
     """
     if p.mode == "groups" and not p.group_by:
         raise ActionError("Choose the columns that form the groups")
-    partition = p.group_by if p.mode == "rows" else []
+    group_by = list(dict.fromkeys(p.group_by))  # a column named twice (in a project file) counts once
+    partition = group_by if p.mode == "rows" else []
     work = df.with_row_index(_ROW)
     if p.order_by:
         text = {name for name, dtype in df.schema.items() if dtype == pl.String}  # in the order of Sort
@@ -121,10 +122,10 @@ def enumerate_rows(df, p, ctx):
         number = _NUMBER
         while number in work.columns:
             number += "_"
-        groups = work.select(cols(p.group_by)).unique(maintain_order=True)
+        groups = work.select(cols(group_by)).unique(maintain_order=True)
         groups = groups.with_columns((pl.int_range(pl.len(), dtype=pl.Int64) * p.step + p.start).alias(number))
-        work = work.join(groups, on=cols(p.group_by), how="left", nulls_equal=True, maintain_order="left")
-        if p.name in p.group_by:  # the numbers replace that group column, in its place (as with "rows")
+        work = work.join(groups, on=cols(group_by), how="left", nulls_equal=True, maintain_order="left")
+        if p.name in group_by:  # the numbers replace that group column, in its place (as with "rows")
             work = work.with_columns(col(number).alias(p.name)).drop(col(number))
         else:  # they replace a column of that name, after the other columns
             if p.name in work.columns:
