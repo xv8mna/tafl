@@ -970,6 +970,80 @@ def type_label(dtype: pl.DataType) -> str:
     return str(dtype).lower()
 
 
+# --- local times of a time zone -----------------------------------------------------------------
+
+# Nanoseconds since 1970 that Int64 holds: 1677-09-21 00:12:43.145224192 to 2262-04-11 23:47:16.854775807 (UTC)
+_NANOSECOND_ENDS = (-(2**63), 2**63 - 1)
+
+
+def _shifted(moment: pl.Expr, shift: pl.Expr) -> pl.Expr:
+    """Nanoseconds (Int64) moved by ``shift`` nanoseconds (an offset of a time zone, less than a day):
+    empty where the result is beyond Int64, which Polars' addition would wrap to the other end."""
+    fits = pl.when(shift >= 0).then(moment <= _NANOSECOND_ENDS[1] - shift).otherwise(moment >= _NANOSECOND_ENDS[0] - shift)
+    return pl.when(fits).then(moment + shift)
+
+
+def local_datetimes(expr: pl.Expr, dtype: pl.Datetime, unit: str | None = None) -> pl.Expr:
+    """Date-times (``expr``, of type ``dtype``) as local times without a time zone, as the grid
+    shows them: those of a column with a time zone as that zone's local time (by Polars' rules),
+    others as they are; in their own unit, or in ``unit`` ("us" or "ns"). Never another value:
+    for a local time that nanoseconds can't hold (before 1677-09-21 00:12:43 or after 2262-04-11
+    23:47:16; only a moment within a day of the ends has one), Polars' replace_time_zone(None),
+    dt.date(), dt.time() and dt.truncate() give a value of the other end, without an error. Here
+    such a local time is empty in nanoseconds; in microseconds every local time fits (digits below
+    a microsecond are cut, toward the earlier time), so its date is
+    ``local_datetimes(expr, dtype, "us").dt.date()``."""
+    unit = unit or dtype.time_unit
+    if dtype.time_unit == "ns" and (dtype.time_zone is not None or unit == "us"):
+        moment = expr.to_physical()  # nanoseconds since 1970 (in UTC for a time zone)
+        micros = moment // 1000  # the microsecond it is in, also before 1970
+        stamp = micros.cast(pl.Datetime("us", dtype.time_zone))
+        local = stamp.dt.replace_time_zone(None) if dtype.time_zone is not None else stamp  # microseconds: no wrap
+        if unit == "us":
+            return local
+        offset = (local.to_physical() - micros) * 1000  # the zone's offset at that moment, in nanoseconds
+        return _shifted(moment, offset).cast(pl.Datetime("ns"))
+    local = expr.dt.replace_time_zone(None) if dtype.time_zone is not None else expr  # milliseconds and microseconds
+    return local if unit == dtype.time_unit else local.cast(pl.Datetime(unit), strict=False)  # reach beyond 1 to 9999
+
+
+_A_DAY = 86_400 * 10**9  # nanoseconds: more than a time zone's offset from UTC
+
+
+def local_datetimes_series(s: pl.Series, unit: str | None = None) -> pl.Series:
+    """``local_datetimes`` of the date-times ``s`` as a Series of the same name. Only a moment within
+    a day of the ends of nanoseconds can have a local time beyond them: without one, Polars' own
+    replace_time_zone(None) is right (a wide table of short columns takes the time of the check),
+    with one, the values go through ``local_datetimes`` (lazily: Polars works out its parts once)."""
+    dtype, unit = s.dtype, unit or s.dtype.time_unit
+    values = s.alias("value")  # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
+    if dtype.time_unit == "ns" and dtype.time_zone is not None and unit == "ns" and s.null_count() < s.len():
+        moments = values.to_physical()
+        if moments.min() < _NANOSECOND_ENDS[0] + _A_DAY or moments.max() > _NANOSECOND_ENDS[1] - _A_DAY:
+            frame = values.to_frame().lazy()
+            return frame.select(local_datetimes(pl.col("value"), dtype)).collect().to_series().alias(s.name)
+    if dtype.time_unit == "ns" and unit == "us":  # to the microsecond first (Polars cuts toward the earlier time): no wrap
+        micros = values.dt.cast_time_unit("us")
+        return (micros.dt.replace_time_zone(None) if dtype.time_zone is not None else micros).alias(s.name)
+    local = values.dt.replace_time_zone(None) if dtype.time_zone is not None else values
+    return (local if unit == dtype.time_unit else local.cast(pl.Datetime(unit), strict=False)).alias(s.name)
+
+
+def zoned_datetimes(expr: pl.Expr, unit: str, zone: str) -> pl.Expr:
+    """Local times without a time zone (``expr``, date-times in ``unit``) as the moments of
+    ``zone``: empty for a local time that a clock change there skips or repeats (no moment or two),
+    and for one whose moment nanoseconds can't hold (before 1677-09-21 00:12:43 or after 2262-04-11
+    23:47:16 in UTC), where Polars' replace_time_zone gives a moment of the other end, without an
+    error."""
+    if unit != "ns":
+        return expr.dt.replace_time_zone(zone, ambiguous="null", non_existent="null")
+    local = expr.to_physical()
+    micros = local // 1000
+    moment = micros.cast(pl.Datetime("us")).dt.replace_time_zone(zone, ambiguous="null", non_existent="null")  # no wrap
+    offset = (micros - moment.to_physical()) * 1000  # the zone's offset at that local time, in nanoseconds
+    return _shifted(local, -offset).cast(pl.Datetime("ns", zone))
+
+
 def text_expr(expr: pl.Expr, dtype: pl.DataType) -> pl.Expr:
     """The values of ``expr`` (of type ``dtype``) as text that is the same on every PC: text as it
     is, 1234, 1.5 and 2 (not 2.0), 5.00 for an exact decimal, 2025-12-31, 2025-12-31 08:30:00

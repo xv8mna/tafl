@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from tafl.api import ActionError
+from tafl.api import ActionError, dtypes
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Project
 
@@ -1238,3 +1238,52 @@ def test_a_full_join_of_dates_beyond_nanoseconds_with_keys_of_nanoseconds_takes_
     finer = pl.Series(["2026-01-01 00:00:00", "2026-01-02 08:30:00.000000001"]).str.to_datetime(time_unit="ns")
     with pytest.raises(ActionError, match="don't fit in one column: date-times in nanoseconds reach only from 1677 to 2262$"):
         _full(act, dates, finer)
+
+
+def _zoned_ns(utc_texts, zone):
+    utc = pl.Series([dt.datetime.fromisoformat(t) for t in utc_texts], dtype=pl.Datetime("us")).cast(pl.Datetime("ns"))
+    return utc.dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
+
+
+def _shown(s):
+    return pl.select(dtypes.text_expr(pl.lit(s), s.dtype)).to_series().to_list()
+
+
+def test_a_full_join_key_without_a_zone_near_the_end_of_nanoseconds_keeps_its_value(act):
+    """The other table's 1677-09-21 00:30 is no moment in Tokyo that nanoseconds hold (it is
+    1677-09-20 15:30 in UTC): the key column holds the local times, without a zone, and keeps it.
+    Before, Polars made it 2262-04-11 23:45:34.709551616."""
+    this = _zoned_ns(["2262-04-11 12:00:00", "2026-01-01 00:00:00"], "Asia/Tokyo")
+    other = pl.Series([dt.datetime(1677, 9, 21, 0, 30), dt.datetime(2026, 1, 1, 9, 0)], dtype=pl.Datetime("us")).cast(pl.Datetime("ns"))
+    out = _full(act, this, other)
+    assert _shown(out["k"]) == ["2262-04-11 21:00:00", "2026-01-01 09:00:00", "1677-09-21 00:30:00"]
+    assert out.schema["k"] == pl.Datetime("ns")
+
+
+@pytest.mark.parametrize("how", ["lookup", "inner", "full"])
+def test_keys_whose_local_time_is_beyond_nanoseconds_match_no_other_key(act, how):
+    """pandas' Timestamp.max in Berlin is 2262-04-12 00:47:16.854775807 there, beyond nanoseconds: no
+    key of a table without a zone equals it. Before, Polars made its local time 1677-09-21
+    01:12:43.145224191, and a key of that value matched it."""
+    end = pl.Series([2**63 - 1], dtype=pl.Int64).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC")
+    this = pl.concat([end, _zoned_ns(["2026-01-01 00:00:00"], "UTC")]).dt.convert_time_zone("Europe/Berlin")
+    wrapped = pl.Series(["1677-09-21 01:12:43.145224191", "2026-01-01 01:00:00"]).str.to_datetime(time_unit="ns")
+    params = {"other": "R", "match": [{"column": "k", "other_column": "t"}], "how": how}
+    ctx = StubContext(tables={"R": pl.DataFrame({"t": wrapped, "v": [1, 2]})})
+    out = act("table.merge", pl.DataFrame({"k": this}), params, ctx)
+    assert out.filter(pl.col("k") == this[1])["v"].to_list() == [2] and this[0] not in out.filter(pl.col("v") == 1)["k"].to_list()
+    if how == "full":  # the other table's key is its own moment in Berlin, which nanoseconds hold
+        assert out.schema["k"] == this.dtype
+        assert _shown(out["k"]) == ["2262-04-12 00:47:16.854775807", "2026-01-01 01:00:00", "1677-09-21 01:12:43.145224191"]
+
+
+
+def test_a_full_join_key_whose_moment_is_beyond_nanoseconds_keeps_its_value(act):
+    """2262-04-11 12:00 at UTC-12 is 2262-04-12 00:00 in UTC, a moment that nanoseconds don't hold,
+    though its local time is one: the key column holds the local times, without a zone, and no cell
+    becomes empty (a moment beyond nanoseconds would have been)."""
+    this = pl.Series([dt.datetime(2262, 4, 12), dt.datetime(2026, 1, 1, 12)], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
+    other = pl.Series(["2026-01-01 00:00:00", "2026-01-02 00:00:00.000000001"]).str.to_datetime(time_unit="ns")
+    out = _full(act, this.dt.convert_time_zone("Etc/GMT+12"), other)
+    assert out["k"].null_count() == 0
+    assert _shown(out["k"]) == ["2262-04-11 12:00:00", "2026-01-01 00:00:00", "2026-01-02 00:00:00.000000001"]

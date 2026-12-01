@@ -183,10 +183,11 @@ def merge(df, p, ctx):
                 continue
             back = _cast_fitting(col(key), out.schema[key], dtype)
             same = (_cast_key(back, dtype, out.schema[key], as_hex) == col(key)).fill_null(False)
-            if out.select((col(name).is_not_null() | col(key).is_null() | same).all()).item():
-                out = out.with_columns(pl.coalesce(col(name), back).alias(name))
+            if out.lazy().select((col(name).is_not_null() | col(key).is_null() | same).all()).collect().item():
+                out = out.lazy().with_columns(pl.coalesce(col(name), back).alias(name)).collect()
             else:
-                out = out.with_columns(_full_join_key(out, df, other, name, other_name, key, dtype, as_hex).alias(name))
+                full = _full_join_key(out, df, other, name, other_name, key, dtype, as_hex)
+                out = out.lazy().with_columns(full.alias(name)).collect()
     if df.height or added:  # a full join of an empty table: the rows of the other table
         ctx.log(_feedback(p.how, df.height, unmatched, _bytes_as_text(df, missed), other.height, added))
     return out.drop([*(key for *_, key in compared), *kept.values()])
@@ -322,8 +323,9 @@ def _compared_keys(left, right, left_on, right_on, ctx):
         if target is None:  # by the types, also for a key column without values: Polars' cast stops only for values
             raise ActionError(cant)
         try:
-            left = left.with_columns(_cast_key(col(left_name), left_type, target, left_hex).alias(key))
-            right = right.with_columns(_cast_key(col(right_name), right_type, target, right_hex).alias(key))
+            # lazily: Polars works out the parts of a date-time's local time once (see dtypes.local_datetimes)
+            left = left.lazy().with_columns(_cast_key(col(left_name), left_type, target, left_hex).alias(key)).collect()
+            right = right.lazy().with_columns(_cast_key(col(right_name), right_type, target, right_hex).alias(key)).collect()
         except pl.exceptions.InvalidOperationError:  # another cast that Polars doesn't have
             raise ActionError(cant) from None
         if target == pl.String and not left_label == right_label == "text":  # categories and text: both are called text
@@ -343,7 +345,7 @@ def _full_join_key(out, df, other, name, other_name, key, dtype, as_hex) -> pl.E
     (before 1677, after 2262) and no key has digits below a microsecond. Else the step stops."""
     compared = out.schema[key]
     wide = _cast_key(col(name), dtype, compared, as_hex)
-    if out.select((col(name).is_not_null() & wide.is_null()).any()).item():
+    if out.lazy().select((col(name).is_not_null() & wide.is_null()).any()).collect().item():
         nanoseconds = compared == pl.Datetime and compared.time_unit == "ns"
         if not nanoseconds or out.select((col(key).dt.nanosecond() % 1000 != 0).any()).item():
             raise ActionError(_no_common_type(df, name, other, other_name, compared))
@@ -354,10 +356,12 @@ def _full_join_key(out, df, other, name, other_name, key, dtype, as_hex) -> pl.E
         return pl.coalesce(wide, keys)
     if compared.time_zone is not None:  # moments of two zones, compared in UTC: in this column's zone, as the grid showed them
         return pl.coalesce(wide, keys).dt.convert_time_zone(dtype.time_zone)
-    zoned = keys.dt.replace_time_zone(dtype.time_zone, ambiguous="null", non_existent="null")  # local times there
-    if out.select((col(name).is_null() & col(key).is_not_null() & zoned.is_null()).any()).item():
-        return pl.coalesce(wide, keys)  # a time that a clock change repeats or skips: the local times, without a zone
-    return pl.coalesce(col(name).cast(pl.Datetime(compared.time_unit, dtype.time_zone)), zoned)
+    zoned = dtypes.zoned_datetimes(keys, compared.time_unit, dtype.time_zone)  # local times there (none beyond nanoseconds)
+    this = col(name).cast(pl.Datetime(compared.time_unit, dtype.time_zone), strict=False)  # its moments, in that unit
+    unclear = (col(name).is_null() & col(key).is_not_null() & zoned.is_null()) | (col(name).is_not_null() & this.is_null())
+    if out.lazy().select(unclear.any()).collect().item():  # a time that a clock change repeats or skips, or a moment
+        return pl.coalesce(wide, keys)  # beyond nanoseconds: the local times, without a zone
+    return pl.coalesce(this, zoned)
 
 
 def _check_lists(left_name: str, left_type: pl.DataType, right_name: str, right_type: pl.DataType) -> None:
@@ -410,7 +414,7 @@ def _cast_key(column: pl.Expr, dtype: pl.DataType, target: pl.DataType, as_hex: 
     if target == pl.String and dtype not in (pl.String, pl.Duration) and (dtype != pl.Binary or as_hex):
         return dtypes.text_expr(column, dtype)
     if dtype == pl.Datetime and dtype.time_zone is not None and target == pl.Datetime and target.time_zone is None:
-        column = column.dt.replace_time_zone(None)
+        column = dtypes.local_datetimes(column, dtype)  # empty where nanoseconds don't hold it: it matches no key
     return column.cast(target, strict=False)
 
 
@@ -439,7 +443,7 @@ def _cast_fitting(column: pl.Expr, dtype: pl.DataType, target: pl.DataType) -> p
         if isinstance(target, pl.Datetime):
             moment = column.str.to_datetime("%Y-%m-%d %H:%M:%S%.f", time_unit=target.time_unit, strict=False)
             if target.time_zone:
-                moment = moment.dt.replace_time_zone(target.time_zone, ambiguous="null", non_existent="null")
+                moment = dtypes.zoned_datetimes(moment, target.time_unit, target.time_zone)
             return moment
         if target == pl.Time:
             return column.str.to_time("%H:%M:%S%.f", strict=False)
@@ -447,7 +451,7 @@ def _cast_fitting(column: pl.Expr, dtype: pl.DataType, target: pl.DataType) -> p
             return column.replace_strict({"true": True, "false": False}, default=None, return_dtype=pl.Boolean)
     if dtype == pl.Datetime and dtype.time_zone is None and target == pl.Datetime and target.time_zone is not None:
         local = column.cast(pl.Datetime(target.time_unit), strict=False)
-        return local.dt.replace_time_zone(target.time_zone, ambiguous="null", non_existent="null")
+        return dtypes.zoned_datetimes(local, target.time_unit, target.time_zone)
     return column.cast(target, strict=False)
 
 

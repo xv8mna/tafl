@@ -845,3 +845,50 @@ def test_day_numbers_beyond_the_years_1_to_9999_become_empty():
     assert out.to_list() == [last, None, first, None, None, None, None, None, None, None, dt.datetime(1899, 12, 31, 12)]
     whole = dtypes.excel_serial_to_datetime(pl.Series([2**63 - 1, 2958465, None], dtype=pl.Int64))
     assert whole.to_list() == [None, dt.datetime(9999, 12, 31), None]
+
+
+_ENDS = [2**63 - 1, 2**63 - 1 - 3600 * 10**9, 2**63 - 1 - 2 * 86_400 * 10**9, -(2**63) + 1, -(2**63) + 7200 * 10**9, 0, -1500, -(10**18) - 7, 10**18 + 999]
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Europe/Berlin", "Asia/Tokyo", "Etc/GMT+12", "Etc/GMT-14", "America/New_York", "Australia/Lord_Howe"])
+def test_local_datetimes_are_never_another_value(zone):
+    """The local times of nanoseconds with a time zone near both ends of them, as the grid shows them
+    (Polars' own text is right there): in nanoseconds empty where they don't hold the local time; in
+    microseconds always, cut toward the earlier time, and so their dates. Polars' replace_time_zone(None)
+    and dt.date() give values of the other end there. The local times are the moments again."""
+    s = pl.Series([*_ENDS, None], dtype=pl.Int64).cast(pl.Datetime("ns", zone))
+    shown = s.dt.to_string("%Y-%m-%d %H:%M:%S%.9f").to_list()
+    frame = s.alias("v").to_frame()
+    local = frame.select(dtypes.local_datetimes(pl.col("v"), s.dtype)).to_series()
+    micros = frame.select(dtypes.local_datetimes(pl.col("v"), s.dtype, "us")).to_series()
+    assert local.dtype == pl.Datetime("ns") and micros.dtype == pl.Datetime("us")
+    inside = [text is not None and "1677-09-21 00:12:43.145224192" <= text <= "2262-04-11 23:47:16.854775807" for text in shown]
+    assert local.dt.to_string("%Y-%m-%d %H:%M:%S%.9f").to_list() == [t if ok else None for t, ok in zip(shown, inside, strict=True)]
+    assert micros.dt.to_string("%Y-%m-%d %H:%M:%S%.6f").to_list() == [t and t[:26] for t in shown]
+    assert micros.dt.date().to_list() == [t and dt.date.fromisoformat(t[:10]) for t in shown]
+    for values in (s, s.slice(5, 5)):  # near the ends, and with no moment near them (Polars' own conversion)
+        series = dtypes.local_datetimes_series(values.alias("^a.*$"))
+        assert series.name == "^a.*$" and series.alias("x").dt.to_string("%Y-%m-%d %H:%M:%S%.9f").to_list() == [
+            t if ok else None for t, ok in zip(shown, inside, strict=True)
+        ][(5 if values.len() == 5 else 0) :]
+        assert dtypes.local_datetimes_series(values, "us").to_list() == micros.to_list()[(5 if values.len() == 5 else 0) :]
+    assert zone == "UTC" or not all(inside[:-1])  # some local times are beyond nanoseconds in each zone but UTC
+    back = local.to_frame("l").select(dtypes.zoned_datetimes(pl.col("l"), "ns", zone)).to_series()
+    assert [b for b, ok in zip(back.to_physical().to_list(), inside, strict=True) if ok] == [e for e, ok in zip(_ENDS, inside, strict=False) if ok]
+
+
+def test_zoned_datetimes_are_empty_beyond_nanoseconds_and_for_unclear_local_times():
+    """1677-09-21 00:30 in Tokyo is 1677-09-20 15:30 in UTC, beyond nanoseconds (Polars gave one of
+    2262); 02:30 on 2026-03-29 doesn't happen in Berlin, 02:30 on 2026-10-25 happens twice."""
+    local = pl.Series(
+        [dt.datetime(1677, 9, 21, 0, 30), dt.datetime(2262, 4, 11, 23, 0), dt.datetime(2026, 3, 29, 2, 30), dt.datetime(2026, 10, 25, 2, 30), None],
+        dtype=pl.Datetime("us"),
+    )
+    for unit in ("us", "ns"):
+        values = local.cast(pl.Datetime(unit))
+        tokyo = values.to_frame("l").select(dtypes.zoned_datetimes(pl.col("l"), unit, "Asia/Tokyo")).to_series()
+        berlin = values.to_frame("l").select(dtypes.zoned_datetimes(pl.col("l"), unit, "Europe/Berlin")).to_series()
+        assert tokyo.dtype == pl.Datetime(unit, "Asia/Tokyo") and tokyo.dt.to_string("%Y-%m-%d %H:%M").to_list() == [
+            None if unit == "ns" else "1677-09-21 00:30", "2262-04-11 23:00", "2026-03-29 02:30", "2026-10-25 02:30", None
+        ]
+        assert berlin.is_null().to_list() == [unit == "ns", False, True, True, True]  # 1677-09-20 23:36:32 in UTC

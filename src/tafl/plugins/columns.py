@@ -295,7 +295,7 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
         elif source == pl.Date:
             parsed = s.cast(pl.Datetime("us"))
         elif source == pl.Datetime:  # the local time of a time zone, as the grid shows it, with all its digits
-            parsed = _local_times(s)
+            parsed = _local_times(s, dates=target == "date")
         elif source.is_numeric():  # Excel day numbers; with a format of digits such as yyyymmdd, the digits
             parsed = dtypes.numbers_to_datetimes(s, fmt)
         else:
@@ -314,16 +314,34 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
     raise ActionError(f"Unknown type '{target}'")
 
 
-def _local_times(s: pl.Series) -> pl.Series:
+def _local_times(s: pl.Series, *, dates: bool = False) -> pl.Series:
     """Date-times as Date and time: those of a column with a time zone as the local time of that
     zone, without the zone, as the grid shows them (not the time in UTC); in microseconds, or in
-    nanoseconds for a column of them, so that no digit is lost."""
+    nanoseconds for a column of them, so that no digit is lost. A local time that nanoseconds don't
+    hold (before 1677, after 2262: a moment within a day of their ends can have one) makes the
+    column microseconds, as Fill empty values does; the step stops when that would cut digits below
+    a microsecond. With ``dates`` (for Date) in microseconds: a date needs none of them."""
+    local = dtypes.local_datetimes_series(s, "us" if dates or s.dtype.time_unit == "ms" else None)
+    if local.null_count() > s.null_count():  # empty only where nanoseconds don't hold the local time
+        if (s.alias("value").dt.nanosecond() % 1000 != 0).any():  # a fixed name, as in change_type
+            raise ActionError(_beyond_nanoseconds(s, local))
+        local = dtypes.local_datetimes_series(s, "us")
+    return local
+
+
+def _beyond_nanoseconds(s: pl.Series, local: pl.Series) -> str:
+    """The message of Change type to Date and time for a column of nanoseconds with a time zone
+    (``s``, its local times ``local``) that has a local time beyond them and digits below a
+    microsecond, which microseconds would cut."""
     values = s.alias("value")  # a fixed name, as in change_type
-    if s.dtype.time_zone is not None:
-        values = values.dt.replace_time_zone(None)
-    if s.dtype.time_unit == "ms":
-        values = values.cast(pl.Datetime("us"))
-    return values.alias(s.name)
+    beyond = values.filter(local.is_null() & values.is_not_null()).head(1)
+    cut = values.filter(values.dt.nanosecond() % 1000 != 0).head(1)
+    shown = [pl.select(dtypes.text_expr(pl.lit(one), one.dtype)).item() for one in (beyond, cut)]
+    rounded = pl.select(dtypes.text_expr(dtypes.local_datetimes(pl.lit(cut), cut.dtype, "us"), pl.Datetime("us"))).item()
+    return (
+        f"{s.name}: its local time {shown[0]} is beyond nanoseconds, which reach only from 1677 to 2262, so as Date and "
+        f"time the column holds microseconds, but it has values with nanoseconds (e.g. {shown[1]} would become {rounded})"
+    )
 
 
 def _whole_of_decimals(s: pl.Series) -> pl.Series:

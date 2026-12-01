@@ -8,7 +8,7 @@ from decimal import Decimal as D
 import polars as pl
 import pytest
 
-from tafl.api import ActionError, ValidationContext
+from tafl.api import ActionError, ValidationContext, dtypes
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Project
 
@@ -809,6 +809,49 @@ def test_date_times_with_a_time_zone_become_their_local_time(act, unit, zone):
     assert change(act, df, "At", "date").to_list() == local.dt.date().to_list()
     if zone == "Europe/Berlin":
         assert out[0] == dt.datetime(2026, 1, 1, 0, 30) and change(act, df, "At", "date")[0] == dt.date(2026, 1, 1)
+
+
+def _zoned_ns(utc_texts: list[str], zone: str) -> pl.Series:
+    utc = pl.Series([dt.datetime.fromisoformat(t) for t in utc_texts], dtype=pl.Datetime("us")).cast(pl.Datetime("ns"))
+    return utc.dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
+
+
+def _shown(s: pl.Series) -> list[str]:
+    return pl.select(dtypes.text_expr(pl.lit(s), s.dtype)).to_series().to_list()
+
+
+@pytest.mark.parametrize(
+    ("zone", "utc", "local"),
+    [
+        ("Asia/Tokyo", "2262-04-11 20:00:00", "2262-04-12 05:00:00"),
+        ("Europe/Berlin", "2262-04-11 23:00:00", "2262-04-12 00:00:00"),  # Polars: no summer time after 2099
+        ("Etc/GMT+12", "1677-09-21 06:00:00", "1677-09-20 18:00:00"),
+    ],
+)
+def test_change_type_of_a_zoned_column_beyond_nanoseconds_keeps_the_local_time(act, zone, utc, local):
+    """A local time that nanoseconds don't hold (a moment within a day of their ends can have one):
+    Date and time in microseconds, as Fill makes them, and its Date. Before, Polars gave a local time
+    of the other end of nanoseconds (2262-04-12 05:00 in Tokyo became 1677-09-21 05:25:26.290448384)."""
+    df = pl.DataFrame({"At": _zoned_ns([utc, "2026-01-01 00:00:00"], zone)})
+    assert _shown(df["At"])[0] == local
+    out = change(act, df, "At", "datetime")
+    assert out.dtype == pl.Datetime("us") and _shown(out) == [local, _shown(df["At"])[1]]
+    assert change(act, df, "At", "date").to_list() == [dt.date.fromisoformat(local[:10]), dt.date.fromisoformat(_shown(df["At"])[1][:10])]
+
+
+def test_change_type_beyond_nanoseconds_with_digits_below_a_microsecond_stops(act):
+    """pandas' Timestamp.max as an open end, in Berlin (2262-04-12 00:47:16.854775807 there): as
+    microseconds it would lose its digits, no value may change without a message. Its Date is right."""
+    end = pl.Series([2**63 - 1, None], dtype=pl.Int64).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC").dt.convert_time_zone("Europe/Berlin")
+    df = pl.DataFrame({"At": end})
+    message = (
+        "At: its local time 2262-04-12 00:47:16.854775807 is beyond nanoseconds, which reach only from 1677 to 2262, so as "
+        "Date and time the column holds microseconds, but it has values with nanoseconds (e.g. 2262-04-12 00:47:16.854775807 "
+        "would become 2262-04-12 00:47:16.854775)"
+    )
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        change(act, df, "At", "datetime")
+    assert change(act, df, "At", "date").to_list() == [dt.date(2262, 4, 12), None]
 
 
 def test_date_times_in_nanoseconds_keep_them(act):
