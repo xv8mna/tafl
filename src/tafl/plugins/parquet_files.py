@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import polars as pl
@@ -14,6 +15,7 @@ from tafl.api import (
     col,
     combine,
     dtypes,
+    expressions,
     files,
     source_columns,
     source_endpoints,
@@ -83,6 +85,28 @@ def _shown_digits(data: pl.DataFrame) -> pl.DataFrame:
     return data.with_columns(col(name).cast(pl.String).cast(pl.Float64) for name in floats) if floats else data
 
 
+# A time zone that is an offset of hours and minutes, such as +05:30: Polars takes whole hours only
+_OFFSET_ZONE = re.compile(r"[+-][0-9]{2}:?(?!00)[0-9]{2}")
+
+
+def _unreadable(path: Path) -> str:
+    """The message for a file that Polars stopped on while reading it (a crash, not an error): a
+    column of date-times with a time zone that is an offset of hours and minutes (+05:30), or else
+    one in general words."""
+    try:
+        fields = list(pq.read_schema(path))
+    except Exception:
+        fields = []
+    for field in fields:
+        if pa.types.is_timestamp(field.type) and field.type.tz and _OFFSET_ZONE.fullmatch(field.type.tz):
+            return (
+                f"Could not read {path.name}: column '{field.name}' has the time zone {field.type.tz}, an offset "
+                "with minutes, which Tafl can't read. Write the file with the name of a time zone (such as "
+                "Asia/Kolkata) or in UTC"
+            )
+    return f"Could not read {path.name}: it has a type of values that Tafl can't read"
+
+
 def _too_long(name: str, longest: str) -> str:
     return f"{name} becomes text: its numbers are too long to be kept exactly, e.g. '{longest}'"
 
@@ -94,6 +118,10 @@ def _read(path: Path, warn) -> pl.DataFrame:
         if isinstance(e, OSError) or "(os error " in str(e):  # e.g. open in a program that doesn't let others read it
             raise files.read_error(e, path) from None
         error = ActionError(f"Could not read {path.name}: {str(e).splitlines()[0]}")
+    except BaseException as e:  # a crash inside Polars (Rust) is not an Exception
+        if not expressions.is_panic(e):
+            raise
+        raise ActionError(_unreadable(path)) from None
     try:  # Polars can't read decimals of more than 38 digits: pyarrow can
         wide = [f.name for f in pq.read_schema(path) if pa.types.is_decimal(f.type) and f.type.precision > _MAX_DIGITS]
         table = pq.read_table(path) if wide else None

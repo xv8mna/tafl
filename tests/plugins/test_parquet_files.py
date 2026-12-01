@@ -203,3 +203,29 @@ def test_a_file_that_isnt_parquet(act, tmp_path):
     (tmp_path / "broken.parquet").write_text("no parquet", encoding="utf-8")
     with pytest.raises(ActionError, match=r"^Could not read broken\.parquet: "):
         act("parquet.import", None, {"file": str(tmp_path / "broken.parquet")})
+
+
+@pytest.mark.parametrize("zone", ["+05:30", "-03:30", "+0545"])
+def test_a_time_zone_that_is_an_offset_with_minutes_stops_with_a_message(act, tmp_path, zone):
+    """Polars can't read such a zone: the step stopped with a technical crash ("unable to parse time
+    zone"). Now it names the column. A folder of files names the file too."""
+    table = pa.table({"N": [1, 2], "At": pa.array([0, 3_600_000_000], type=pa.timestamp("us", tz=zone))})
+    pq.write_table(table, tmp_path / "times.parquet")
+    message = (
+        f"Could not read times.parquet: column 'At' has the time zone {zone}, an offset with minutes, which Tafl "
+        "can't read. Write the file with the name of a time zone (such as Asia/Kolkata) or in UTC"
+    )
+    with pytest.raises(ActionError) as raised:
+        act("parquet.import", None, {"file": str(tmp_path / "times.parquet")})
+    assert str(raised.value) == message
+    pq.write_table(pa.table({"N": [3]}), tmp_path / "other.parquet")
+    with pytest.raises(ActionError) as raised:
+        act("parquet.import", None, {"source": "folder", "folder": str(tmp_path), "pattern": "*.parquet"})
+    assert str(raised.value) == message
+
+
+@pytest.mark.parametrize(("zone", "read"), [("+00:00", "UTC"), ("-08:00", "Etc/GMT+8"), ("+05:00", "Etc/GMT-5"), ("Asia/Kolkata", "Asia/Kolkata")])
+def test_a_time_zone_of_whole_hours_is_read_as_before(act, tmp_path, zone, read):
+    pq.write_table(pa.table({"At": pa.array([0], type=pa.timestamp("us", tz=zone))}), tmp_path / "times.parquet")
+    df = act("parquet.import", None, {"file": str(tmp_path / "times.parquet")})
+    assert df.schema["At"] == pl.Datetime("us", read) and df["At"].dt.epoch("us").to_list() == [0]
