@@ -2482,6 +2482,25 @@ def test_sqlserver_messages_keep_their_values_and_say_things_once(registry):
     assert error_message(Exception("42000", raised)) == "check (1) failed; really"
 
 
+def test_sqlserver_a_value_its_net_routine_cant_read_keeps_only_sql_servers_own_text(registry):
+    """A text that is no geography, or a binary value that is none, stops SQL Server's .NET routine:
+    its message is shown without the call stack. SQL Server's own texts have a number (24114: …);
+    those of .NET have none and were shown in the language of Windows: they are left out."""
+    error_message = registry.connectors["sqlserver"].error_message
+    routine = (
+        f'{_SERVER}A .NET Framework error occurred during execution of user-defined routine or aggregate "geography": \r\n'
+        "System.FormatException: {text}\r\nSystem.FormatException: \r\n   at Microsoft.SqlServer.Types.GeographyTypes.Read()\r\n. "
+        f"(6522) (SQLExecDirectW); {_SERVER}The statement has been terminated. (3621)"
+    )
+    numbered = routine.format(text="24114: The label abc in the input well-known text (WKT) is not valid.")
+    assert error_message(Exception("42000", numbered)) == (
+        "SQL Server can't read a value as geography: The label abc in the input well-known text (WKT) is not valid."
+    )
+    assert error_message(Exception("42000", routine.format(text="Input string was not in a correct format."))) == (
+        "SQL Server can't read a value as geography."
+    )
+
+
 def test_sqlserver_uses_windows_own_driver_only_when_chosen(registry, monkeypatch):
     """The driver "SQL Server" that comes with Windows reads dates and times as text."""
     pyodbc = pytest.importorskip("pyodbc")

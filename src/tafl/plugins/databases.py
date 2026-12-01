@@ -1249,9 +1249,15 @@ _NUMBER = re.compile(r"\s*\((-?\d+)\)(?:\s*\(SQL\w+\))?\s*$")
 _TERMINATED = 3621  # "The statement has been terminated."
 # An error in a .NET routine of SQL Server, e.g. a text that is no geography or hierarchyid: the name
 # of the type in quotes, then a line with the exception, its number and its message, then the call
-# stack (in the language of Windows)
+# stack (in the language of Windows). SQL Server's own messages have a number (24114: The label abc
+# in the input well-known text (WKT) is not valid); those of .NET have none, and are in the language
+# of Windows too.
 _CLR_ERROR = 6522
-_CLR_MESSAGE = re.compile(r'"(?P<kind>[^"]+)":\s*\r?\n\s*[\w.]+:\s*(?:\d+:\s*)?(?P<text>[^\r\n]+)')
+_CLR_MESSAGE = re.compile(r'"(?P<kind>[^"]+)":\s*\r?\n\s*[\w.]+:\s*(?:(?P<code>\d+):\s*)?(?P<text>[^\r\n]+)')
+# A binary value for such a column that is none of its values, as a parameter of an INSERT
+_NO_INSTANCE = re.compile(
+    r'Parameter (?P<number>\d+) \("[^"]*"\): The supplied value is not a valid instance of data type (?P<kind>\w+)\.'
+)
 # How SQL Server names a #temporary table in tempdb: its name, underscores and a number
 _TEMPORARY_NAME = re.compile(r"(#[^\s'\"\]]*?)_{8,}[0-9A-F]{12}(?![0-9A-Za-z_])")
 
@@ -1271,7 +1277,7 @@ def _diagnostics(text: str) -> str:
         number = _NUMBER.search(record)
         native = int(number[1]) if number else 0
         if native == _CLR_ERROR and (clr := _CLR_MESSAGE.search(record)) and clr["kind"] in _CLR_KINDS:
-            record = f"SQL Server can't read a value as {clr['kind']}: {clr['text'].strip()}"  # without the call stack
+            record = f"SQL Server can't read a value as {clr['kind']}" + (f": {clr['text'].strip()}" if clr["code"] else ".")
             number = None
         record = re.sub(r"\s+", " ", record[: number.start()] if number else record).strip()
         if not record or native == _TERMINATED or record in shown:
@@ -2034,11 +2040,14 @@ def export_database(df, p, ctx):
                 _check_seventh_digits(db, table, stage, row, fitted_data, names, key_columns, types, p.table)
             others = [n for n in names.values() if n not in keys]
             if others:
-                updated = db.execute(db.connector.update_sql(table, stage, others, keys, **by_type))
+                with _naming_unreadable(data.columns, names, types, p.table):
+                    updated = db.execute(db.connector.update_sql(table, stage, others, keys, **by_type))
             if p.mode == "upsert":
-                added = db.execute(db.connector.insert_missing_sql(table, stage, list(names.values()), keys, **by_type))
+                with _naming_unreadable(data.columns, names, types, p.table):
+                    added = db.execute(db.connector.insert_missing_sql(table, stage, list(names.values()), keys, **by_type))
         if p.mode in ("insert", "replace", "replace_keys", "replace_where"):
-            added = _insert(db, table, data, list(names.values()), ctx, fitted)
+            with _naming_unreadable(data.columns, names, types, p.table):
+                added = _insert(db, table, data, list(names.values()), ctx, fitted)
     if created:  # only now: a failed export creates no table
         ctx.log(f"Created table {p.table}")
     parts = [f"{what} {count:,} row{'s' if count != 1 else ''}" for what, count in (
@@ -2971,6 +2980,47 @@ def _insert(
     sizes = db.connector.input_sizes(data, types, temporary=temporary)
     sql = f"INSERT INTO {table} ({columns}) VALUES ({marks})"
     return db.execute_many(sql, data.iter_rows(), between=ctx.check_cancelled, sizes=sizes)
+
+
+@contextlib.contextmanager
+def _naming_unreadable(columns: list[str], names: dict[str, str], types: dict[str, str], table: str):
+    """A statement of the export that stops on a value SQL Server can't read as hierarchyid,
+    geography or geometry stops with a message that names the column (``_unreadable``)."""
+    try:
+        yield
+    except ActionError as error:
+        message = _unreadable(error.__cause__, columns, names, types, table)
+        if message is None:
+            raise
+        raise ActionError(message) from error
+
+
+def _unreadable(cause: BaseException | None, columns: list[str], names: dict[str, str], types: dict[str, str], table: str) -> str | None:
+    """The message for a value of ``columns`` (an INSERT's parameters in this order) that SQL Server
+    can't read as hierarchyid, geography or geometry, which names its column: SQL Server's texts named
+    none (the error of its .NET routine, or for a binary value "Parameter 2 (""): The supplied value
+    is not a valid instance of data type geography"). Of several columns of that type, the one of the
+    parameter, else all of them. SQL Server's own text about the value follows when it has a number
+    (24001: SqlHierarchyId.Parse failed because the input string 'x' is not a valid string
+    representation of a SqlHierarchyId node.); a .NET text without one is in the language of Windows.
+    None for other errors."""
+    text = " ".join(str(arg) for arg in getattr(cause, "args", ()))
+    clr, tds = _CLR_MESSAGE.search(text), _NO_INSTANCE.search(text)
+    found = clr or tds
+    if found is None or found["kind"] not in _CLR_KINDS:
+        return None
+    kinds = {name.lower(): kind for name, kind in types.items()}
+    sources = [c for c in columns if _kind(kinds.get(names[c].lower(), ""))[0] == found["kind"]]
+    if clr is None and 0 < (number := int(tds["number"])) <= len(columns) and columns[number - 1] in sources:
+        sources = [columns[number - 1]]
+    if not sources:
+        return None
+    kind = found["kind"]
+    message = (
+        f"The column {' or '.join(names[c] for c in sources)} of {table} ({kind}) can't take a value of {' or '.join(sources)}, "
+        f"which SQL Server can't read as {kind}"
+    )
+    return message + (f": {clr['text'].strip()}" if clr and clr["code"] else ".")
 
 
 def _command_endpoints(p) -> list[Endpoint]:

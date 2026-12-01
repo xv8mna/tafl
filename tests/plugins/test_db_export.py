@@ -976,14 +976,15 @@ def test_sqlserver_every_mode_writes_texts_into_geography_geometry_and_hierarchy
     """Add the rows refused texts for such columns ("a value can't be turned into the column's type"),
     and wrote '/' for a text that is no hierarchyid, without a message; Update and Upsert wrote them,
     as SQL Server reads them. Every mode writes them so, and a text that SQL Server can't read stops
-    with its message, without the call stack of SQL Server's .NET routine."""
+    with a message that names its column and gives SQL Server's text, without the call stack of
+    SQL Server's .NET routine."""
     ctx, name = _sqlserver()
     data = pl.DataFrame({"K": [1, 2], "g": ["POINT(8.5 47.4)", None], "m": ["LINESTRING(1 1, 2 2)", None], "h": ["/1/2/", None]})
     bad = {
-        "h": "^SQL Server can't read a value as hierarchyid: SqlHierarchyId.Parse failed because the input string 'x' is not a valid "
-        "string representation of a SqlHierarchyId node.$",
-        "g": r"^SQL Server can't read a value as geography: The label nonsense in the input well-known text \(WKT\) is not valid\. "
-        r"Valid labels are POINT, .* \(geography Data Type only\)\.$",
+        "h": rf"^The column h of {name} \(hierarchyid\) can't take a value of h, which SQL Server can't read as hierarchyid: "
+        r"SqlHierarchyId\.Parse failed because the input string 'x' is not a valid string representation of a SqlHierarchyId node\.$",
+        "g": rf"^The column g of {name} \(geography\) can't take a value of g, which SQL Server can't read as geography: The label "
+        r"nonsense in the input well-known text \(WKT\) is not valid\. Valid labels are POINT, .* \(geography Data Type only\)\.$",
     }
     try:
         for mode in ("insert", "upsert", "replace"):
@@ -999,6 +1000,42 @@ def test_sqlserver_every_mode_writes_texts_into_geography_geometry_and_hierarchy
                 wrong = data.with_columns(pl.lit("x" if column == "h" else "nonsense").alias(column))
                 with pytest.raises(ActionError, match=message):
                     registry.actions["db.export"](wrong, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_values_that_are_no_geography_name_their_column_in_every_mode(registry):
+    """A binary value that is no geography or geometry stopped Add the rows with a text about the TDS
+    protocol ("Parameter 3 (""): The supplied value is not a valid instance of data type geography"),
+    and Update with a .NET text in the language of Windows; neither named the column. The message
+    names it in every mode, with SQL Server's own text only where it has one (also for a new row of
+    Update and add). Of two columns of the type, the one of the value when SQL Server tells it (a
+    parameter of Add the rows), else both."""
+    ctx, name = _sqlserver()
+    modes = {"insert": {}, "replace": {}, "replace_keys": {"key_columns": ["K"]}, "update": {"key_columns": ["K"]}, "upsert": {"key_columns": ["K"]}}
+    good = {"geography": b"", "geometry": b""}
+    try:
+        with ctx.database("server") as db:
+            db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, a geography, b geography, m geometry)")
+            db.execute(f"INSERT INTO {name} (K, a, b, m) VALUES (1, 'POINT(1 2)', 'POINT(3 4)', 'POINT(5 6)')")
+            good["geography"], good["geometry"] = db.read(f"SELECT CAST(a AS varbinary(100)) AS a, CAST(m AS varbinary(100)) AS m FROM {name}").row(0)
+        for mode, keys in modes.items():
+            key = [1] if mode == "update" else [2]  # Update and add: a new row
+            for column, kind in (("b", "geography"), ("m", "geometry")):
+                values = {"a": [good["geography"]], "b": [good["geography"]], "m": [good["geometry"]]} | {column: [b"\x01\x02"]}
+                data = pl.DataFrame({"K": key, **values})
+                both = "b" if mode in ("insert", "replace", "replace_keys") else "a or b"  # Add the rows: the parameter tells it
+                shown = both if kind == "geography" else "m"
+                message = rf"^The column {shown} of {name} \({kind}\) can't take a value of {shown}, which SQL Server can't read as {kind}\.$"
+                with pytest.raises(ActionError, match=message):
+                    registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+            text = pl.DataFrame({"K": key, "a": ["POINT(1 2)"], "b": ["nonsense"], "m": ["POINT(5 6)"]})
+            with pytest.raises(ActionError, match=rf"^The column a or b of {name} \(geography\) can't take a value of a or b, which SQL Server can't read as geography: The label nonsense"):
+                registry.actions["db.export"](text, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+        with ctx.database("server") as db:
+            assert db.read(f"SELECT K, a.ToString() AS a, b.ToString() AS b FROM {name}").rows() == [(1, "POINT (1 2)", "POINT (3 4)")]
     finally:
         with ctx.database("server") as db:
             db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
