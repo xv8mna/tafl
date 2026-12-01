@@ -1911,3 +1911,46 @@ def test_the_list_of_a_million_time_spans_is_made_quickly(session, qtbot):
     assert time.perf_counter() - started < 20
     (card,) = pane.cards
     assert card.status.text() == "1,000,000 values" and card.model.text(card.model.rows[-1]) == "999999ns"
+
+
+QUARTERS = [(-1, 5), (0, 1), (1, 2), (50, 5), (999, 12), (1000, 1), (2025, 7), (9999, 12)]
+QUARTER_KEYS = ["-001 Q2", "0000 Q1", "0001 Q1", "0050 Q2", "0999 Q4", "1000 Q1", "2025 Q3", "9999 Q4"]
+
+
+def quarter_dates() -> pl.DataFrame:
+    return pl.DataFrame({"id": range(len(QUARTERS)), "d": pl.Series([_days(y, m, 1) for y, m in QUARTERS], dtype=pl.Int32).cast(pl.Date)})
+
+
+def test_quarters_of_years_before_1000_have_4_digits(act):
+    """As weeks: 50 Q2 sorted between 1000 Q1 and 9999 Q4. Card and step keep the same rows."""
+    df = quarter_dates()
+    periods, _ = facet(df, [Filter("d", [], "period", {"by": "quarter"})], 0)
+    assert sorted(periods["value"].to_list()) == QUARTER_KEYS
+    for number, key in enumerate(QUARTER_KEYS):
+        assert same_rows(act, df, Filter("d", [key], "period", {"by": "quarter"})) == [number], key
+    assert same_rows(act, df, Filter("d", ["0050 Q2", "2025 Q3"], "period", {"by": "quarter"}, excluded=True)) == [0, 1, 2, 4, 5, 7]
+    moments = df.slice(2).with_columns(pl.col("d").cast(pl.Datetime("us")).dt.replace_time_zone("Europe/Berlin"))  # by the local day
+    assert same_rows(act, moments, Filter("d", ["0050 Q2", "0999 Q4"], "period", {"by": "quarter"})) == [3, 4]
+
+
+def test_quarters_stored_with_fewer_digits_are_read_with_4(act):
+    """A project file of 0.7.0 holds 50 Q2: it is 0050 Q2, as weeks stored as 24-W18 are 0024-W18."""
+    stored = {"column": "d", "facet": "period", "options": {"by": "quarter"}, "values": ["50 Q2", "-1 Q2", "0 Q1", "999 Q4", "2025 Q3", None, 7]}
+    assert Filter.from_dict(stored).values == ["0050 Q2", "-001 Q2", "0000 Q1", "0999 Q4", "2025 Q3", None, 7]
+    week = {"column": "d", "facet": "period", "options": {"by": "week"}, "values": ["24-W18", "-1-W52", "2025-W05"]}
+    assert Filter.from_dict(week).values == ["0024-W18", "-001-W52", "2025-W05"]
+    month = {"column": "d", "facet": "period", "options": {"by": "month"}, "values": ["50 Q2"]}
+    assert Filter.from_dict(month).values == ["50 Q2"]  # another grouping: as it is
+    assert same_rows(act, quarter_dates(), Filter.from_dict(stored)) == [0, 1, 3, 4, 6]
+
+
+def test_reading_many_stored_quarters_takes_little_time():
+    """from_dict runs at each change of the window: 4,000 quarters in a fraction of a millisecond each."""
+    stored = {"column": "d", "facet": "period", "options": {"by": "quarter"}, "values": [f"{y} Q{q}" for y in range(1, 2001) for q in (1, 4)]}
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        values = Filter.from_dict(stored).values
+        times.append(time.perf_counter() - started)
+    assert len(values) == 4_000 and values[0] == "0001 Q1" and values[-1] == "2000 Q4"
+    assert sorted(times)[1] < 0.05

@@ -77,6 +77,9 @@ _PERIOD_TEXTS = {  # the periods of the card (Polars): a year before 0 has a -, 
     "week": re.compile(r"([-+]?[0-9]+)-W([0-9]{2})"),
     "date": re.compile(r"([-+]?[0-9]+)-([0-9]{2})-([0-9]{2})"),
 }
+# Periods stored with a year of fewer than 4 digits (before 0.6.3 for weeks, 0.7.1 for quarters), and
+# the length from which a period has 4 digits: 2025-W05, 2025 Q3
+_SHORT_YEARS = {"week": (re.compile(r"^-?\d{1,3}(?=-W)"), 8), "quarter": (re.compile(r"^-?\d{1,3}(?= Q)"), 7)}
 _NANOSECONDS = re.compile(r"(:\d{2}\.\d{6})(\d{1,3})(?!\d)")  # the digits of a fraction after the 6th
 _SPAN = re.compile(r"(-)?P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d{1,9}))?S)?)?")  # PT1H, P2DT0.000000001S
 # Polars' \w, \d and \s are those of Unicode, RE2's (in DuckDB) those of ASCII: what to write for
@@ -138,8 +141,9 @@ class Filter:
             {k: v for k, v in options.items() if isinstance(v, _OPTIONS.get(k, object))} if isinstance(options, dict) else {},
             data.get("except") is True,
         )
-        if f.facet == "period" and f.options.get("by") == "week":  # stored before the year had 4 digits: 24-W18
-            f.values = [re.sub(r"^-?\d{1,3}(?=-W)", lambda m: m[0].zfill(4), v) if isinstance(v, str) else v for v in f.values]
+        if f.facet == "period" and f.options.get("by") in _SHORT_YEARS:  # stored before the year had 4 digits: 24-W18, 50 Q2
+            short, longest = _SHORT_YEARS[f.options["by"]]
+            f.values = [short.sub(_four_digits, v) if isinstance(v, str) and len(v) < longest else v for v in f.values]
         return f
 
     def picker(self) -> Callable[[Any], bool]:
@@ -153,6 +157,10 @@ class Filter:
         if self.excluded:
             return lambda stored: stored not in chosen
         return lambda stored: stored in chosen
+
+
+def _four_digits(year: re.Match) -> str:
+    return year[0].zfill(4)  # (-1 is -001, as Polars' zfill writes it)
 
 
 def fingerprint(f: Filter) -> tuple[Any, ...]:
@@ -229,8 +237,8 @@ def keys(f: Filter, schema: pl.Schema) -> pl.Expr | None:
     column = col(f.column)
     if f.facet == "period":
         by = f.options.get("by", "month")
-        if by == "quarter":
-            return pl.format("{} Q{}", column.dt.year(), column.dt.quarter())
+        if by == "quarter":  # the year with 4 digits, as for weeks: 0050 Q2 sorts before 1000 Q1 (50 Q2 after it)
+            return pl.format("{} Q{}", column.dt.year().cast(pl.String).str.zfill(4), column.dt.quarter())
         if by == "week":  # the year with 4 digits, as the step's strftime writes it: 0001-W01
             year = column.dt.iso_year().cast(pl.String).str.zfill(4)
             return pl.format("{}-W{}", year, column.dt.week().cast(pl.String).str.zfill(2))
@@ -791,8 +799,8 @@ def _formula(f: Filter, dtype: pl.DataType, data: pl.Series | None) -> str:
 def _picked_sql(f: Filter, name: str) -> str:
     if f.facet == "period":  # a column without a time zone: its own time
         by = f.options.get("by", "month")
-        if by == "quarter":
-            return f"year({name}) || ' Q' || quarter({name})"
+        if by == "quarter":  # the year as the card writes it, with 4 digits (-001 for -1)
+            return f"format('{{:04d}}', year({name})) || ' Q' || quarter({name})"
         return f"strftime({name}, '{_PERIOD_FORMATS.get(by, '%Y-%m')}')"
     if f.facet == "length":
         return f"length({name})"
@@ -1014,10 +1022,10 @@ def _calendar_days(period: str, by: str) -> tuple[int, int] | None:
 
 
 def _period_text(by: str, year: int, *more: int) -> str:
-    """A period as the card writes it (Polars): the year 2026, 0026, -0001, +10000; 2026 Q4, 26 Q1;
-    2026-W05, -001-W52; 2026-11; 2026-11-30."""
+    """A period as the card writes it (Polars): the year 2026, 0026, -0001, +10000; 2026 Q4, 0026 Q1,
+    -001 Q2; 2026-W05, -001-W52; 2026-11; 2026-11-30."""
     if by == "quarter":
-        return f"{year} Q{more[0]}"
+        return f"{str(year).zfill(4)} Q{more[0]}"
     if by == "week":
         return f"{str(year).zfill(4)}-W{more[0]:02d}"
     text = f"{year:04d}" if 0 <= year <= 9999 else (f"+{year}" if year > 9999 else f"-{-year:04d}")
