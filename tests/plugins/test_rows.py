@@ -1771,3 +1771,19 @@ def test_a_typed_date_with_t_and_without_seconds_on_a_date_column(act):
     ctx = StubContext()  # on a text column: the warning that it compares texts, not dates
     out = act("rows.filter", pl.DataFrame({"Name": ["a"], "Text": ["2025"]}), {"conditions": [{"column": "Text", "operator": ">", "value": "2025-01-01T08:30"}]}, ctx)
     assert out.height == 0 and ctx.warnings and "not as dates" in ctx.warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("zone", "local", "start"),
+    [("Europe/Berlin", dt.datetime(2026, 10, 25, 2, 45), dt.datetime(2026, 10, 25, 0, 0)), ("America/New_York", dt.datetime(2026, 11, 1, 1, 45), dt.datetime(2026, 11, 1, 5, 0))],
+)
+def test_two_date_time_parameters_of_one_local_time_are_two_moments_in_one_step(act, pc_zone, zone, local, start):
+    """{From} (=NOW() - INTERVAL 1 HOUR) and {To} (=NOW()) in the second pass of the hour that the clock
+    change repeats have the same local time: the first and the second of its two moments. Before, one
+    step read both as the moment of the first it met: >= {From} and < {To} kept no row."""
+    pc_zone(zone)
+    first, second = (DateTimeText(local.isoformat(sep=" "), local.replace(fold=fold)) for fold in (0, 1))
+    at = pl.Series([start + dt.timedelta(minutes=15 * k) for k in range(12)], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"Name": [str(k) for k in range(12)], "At": at.dt.convert_time_zone(zone)})
+    assert names(flt(act, df, ("At", ">=", first), ("At", "<", second))) == ["3", "4", "5", "6"]
+    assert names(flt(act, df, ("At", "=", second), ("At", "=", first), match="any")) == ["3", "7"]

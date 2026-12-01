@@ -637,7 +637,10 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
     Polars a millisecond or more, and a step can have thousands of columns."""
     if typed is None:
         return _literal(text, dtype, column)
-    key = (type(text), text, dtype)  # a date-time parameter (DateTimeText) is a moment: not the same as its text
+    # a date-time parameter (DateTimeText) is a moment: not the same as its text, and the first of two moments
+    # with one local time (its fold, in the hour that a clock change repeats) not the same as the second
+    fold = text.value.fold if isinstance(text, parameters.DateTimeText) else None
+    key = (type(text), text, fold, dtype)
     if key not in typed:
         typed[key] = _literal(text, dtype, column)
     return typed[key]
