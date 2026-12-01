@@ -1534,14 +1534,16 @@ def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.
 def _made_fine(formula: str, tokens: list[Token], column: str | None, value: str) -> bool:
     """Whether the formula makes the text of DuckDB's message a date-time in nanoseconds, milliseconds
     or seconds, which stops with DuckDB's INT64 message too (see _fine_operands): the message's column,
-    when it is all of such a value (CAST([s] AS TIMESTAMP_NS), ([s])::TIMESTAMP_S); a text that the
-    formula writes, when it is part of one (LOWER('x')::TIMESTAMP_NS, CAST(COALESCE([s], 'x') AS
-    TIMESTAMP_NS)), not when it is only compared with a number ([n] = 'abc'); or, for a text that
-    the formula doesn't write (a function makes it: UPPER('x')::TIMESTAMP_NS), any such value."""
+    when it is all of such a value, also through what DuckDB leaves out of it (CAST([s] AS TIMESTAMP_NS),
+    ([s])::TIMESTAMP_S, CAST([s] AS VARCHAR)::TIMESTAMP_NS, COALESCE([s])::TIMESTAMP_NS; see
+    _without_text_casts); a text that the formula writes, when it is part of one (LOWER('x')::TIMESTAMP_NS,
+    CAST(COALESCE([s], 'x') AS TIMESTAMP_NS)), not when it is only compared with a number ([n] = 'abc');
+    or, for a text that the formula doesn't write (a function makes it: UPPER('x')::TIMESTAMP_NS), any such
+    value."""
     operands = _fine_operands(formula, tokens)
     if column is not None:
         by_name = {_fold(column): column}
-        return any(_whole_value(formula, tokens, places, by_name) == ("column", column) for places in operands)
+        return any(_whole_value(formula, tokens, _without_text_casts(formula, tokens, places), by_name) == ("column", column) for places in operands)
     written = [i for i, t in enumerate(tokens) if t.kind == "string" and formula[t.start + 1 : t.end - 1].replace("''", "'") == value]
     if written:
         inside = {index for places in operands for index in places}  # once: 4,000 texts beside 4,000 casts
@@ -1549,11 +1551,42 @@ def _made_fine(formula: str, tokens: list[Token], column: str | None, value: str
     return bool(operands)
 
 
+# DuckDB's names of text (VARCHAR and the names it takes for it)
+_TEXT_TYPES = {"varchar", "text", "string", "char", "bpchar"}
+
+
+def _without_text_casts(formula: str, tokens: list[Token], places: list[int]) -> list[int]:
+    """The places of a value's tokens without what DuckDB leaves out of a column of text, so that its
+    message names the column: casts to text (CAST([s] AS VARCHAR), TRY_CAST([s] AS TEXT), [s]::VARCHAR),
+    a COALESCE of one value, and parentheses around all of it."""
+    while True:
+        places = _unwrapped(tokens, places)
+        if len(places) >= 3 and formula[tokens[places[-2]].start : tokens[places[-2]].end] == "::" and _fold(
+            formula[tokens[places[-1]].start : tokens[places[-1]].end]
+        ) in _TEXT_TYPES:
+            places = places[:-2]  # [s]::VARCHAR
+            continue
+        if len(places) >= 3 and tokens[places[0]].kind == "word" and tokens[places[-1]].kind == "close" and _is_call(tokens, places[0]):
+            values = _call_values(tokens, places[0])
+            if _matching_open(tokens, places[-1]) != places[1] or len(values) != 1:
+                return places
+            name, inner = _fold(formula[tokens[places[0]].start : tokens[places[0]].end]), values[0]
+            words = [_fold(formula[tokens[i].start : tokens[i].end]) for i in inner[-2:]]
+            if name in ("cast", "try_cast") and len(inner) >= 3 and words[0] == "as" and words[1] in _TEXT_TYPES:
+                places = inner[:-2]  # CAST([s] AS VARCHAR)
+                continue
+            if name == "coalesce":
+                places = inner  # COALESCE([s])
+                continue
+        return places
+
+
 def _fine_operands(formula: str, tokens: list[Token]) -> list[list[int]]:
     """The places of the tokens of each value that the formula makes a date-time in nanoseconds,
     milliseconds or seconds: the value of CAST(... AS TIMESTAMP_NS) (TRY_CAST makes no error) and the
-    one before ::TIMESTAMP_MS, a call or a group in parentheses with it (LOWER('x')::TIMESTAMP_NS,
-    ('x' || '')::TIMESTAMP_S). A CASE before :: without parentheses is not seen."""
+    one before ::TIMESTAMP_MS, a call or a group in parentheses with it, also with casts by :: before it
+    (LOWER('x')::TIMESTAMP_NS, ('x' || '')::TIMESTAMP_S, [s]::VARCHAR::TIMESTAMP_NS). A CASE before ::
+    without parentheses is not seen."""
     found: list[list[int]] = []
     for index, token in enumerate(tokens):
         word = _fold(formula[token.start : token.end])
@@ -1567,15 +1600,31 @@ def _fine_operands(formula: str, tokens: list[Token]) -> list[list[int]]:
                 continue  # TRY_CAST(... AS TIMESTAMP_NS) makes no error
             first, last = _next_index(tokens, opening), _previous(tokens, index)
         else:
-            first = last = _previous(tokens, index)
-            if last is not None and tokens[last].kind == "close":
-                first = _matching_open(tokens, last)
-                call = None if first is None else _previous(tokens, first)
-                if call is not None and tokens[call].kind == "word" and _is_call(tokens, call) and _fold(formula[tokens[call].start : tokens[call].end]) not in _BESIDE:
-                    first = call  # LOWER('x')::TIMESTAMP_NS
+            last = _previous(tokens, index)
+            first = None if last is None else _value_start(formula, tokens, last)
         if first is not None and last is not None and first <= last:
             found.append([i for i in range(first, last + 1) if tokens[i].kind not in ("space", "comment")])
     return found
+
+
+def _value_start(formula: str, tokens: list[Token], last: int) -> int | None:
+    """The first token of the value that ends with the token at ``last``: a token, a call or a group in
+    parentheses, with the casts by :: after it ([s]::VARCHAR, LOWER('x'), ('x' || ''))."""
+    while tokens[last].kind == "word":
+        colons = _previous(tokens, last)
+        if colons is None or formula[tokens[colons].start : tokens[colons].end] != "::":
+            break
+        before = _previous(tokens, colons)  # [s]::VARCHAR: the value before ::VARCHAR
+        if before is None:
+            return None
+        last = before
+    if tokens[last].kind != "close":
+        return last
+    first = _matching_open(tokens, last)
+    call = None if first is None else _previous(tokens, first)
+    if call is not None and tokens[call].kind == "word" and _is_call(tokens, call) and _fold(formula[tokens[call].start : tokens[call].end]) not in _NO_CALLS:
+        return call  # LOWER('x')::TIMESTAMP_NS
+    return first
 
 
 def _enclosing_open(tokens: list[Token], index: int) -> int | None:
@@ -2318,6 +2367,8 @@ def _not_comparable(kinds: list[str], formula: str, schema: Mapping[str, pl.Data
 
 _COMPARISONS = ("=", "==", "<>", "!=", "<", ">", "<=", ">=")
 _BESIDE = {"and", "or", "not", "when", "then", "else", "end", "case"}  # words beside a whole value of a comparison
+# Words before ( that make no call: [b] AND ([s])::TIMESTAMP_NS, [When] BETWEEN ([s])::TIMESTAMP_NS AND ...
+_NO_CALLS = _BESIDE | {"between", "like", "ilike", "glob", "similar"}
 _TYPED_FAMILIES = {"date": "date", "timestamp": "date-time", "timestamptz": "date-time", "time": "time"}
 
 
@@ -2650,7 +2701,7 @@ def _group_before(formula: str, tokens: list[Token], index: int) -> int | None:
     (YEAR([Day])) and for a ) without its (."""
     opening = _matching_open(tokens, index)
     word = None if opening is None else _previous(tokens, opening)
-    if opening is None or (word is not None and tokens[word].kind == "word" and _fold(formula[tokens[word].start : tokens[word].end]) not in _BESIDE):
+    if opening is None or (word is not None and tokens[word].kind == "word" and _fold(formula[tokens[word].start : tokens[word].end]) not in _NO_CALLS):
         return None
     return opening
 

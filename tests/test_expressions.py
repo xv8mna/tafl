@@ -1641,6 +1641,54 @@ def test_a_text_before_a_time_span_elsewhere_stays_a_date_time(formula, column):
     assert _message(formula, IN_FINE).endswith(f"write CAST([{column}] AS TIMESTAMP)")
 
 
+TEXT_CASTS = pl.DataFrame({"n": [1, 2], "s": ["2025-01-01", "abc"], "t": ["2025-01-02", None], "b": [True, False], "When": [_WHEN, None]})
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "CAST(CAST([s] AS VARCHAR) AS TIMESTAMP_NS)",
+        "[s]::VARCHAR::TIMESTAMP_NS",
+        "CAST([s]::VARCHAR AS TIMESTAMP_NS)",
+        "CAST([s] AS TEXT)::TIMESTAMP_MS",
+        "TRY_CAST([s] AS VARCHAR)::TIMESTAMP_NS",
+        "COALESCE([s])::TIMESTAMP_NS",
+        "CAST(COALESCE([s]) AS TIMESTAMP_NS)",
+        "[When] BETWEEN ([s])::TIMESTAMP_NS AND [When]",  # BETWEEN before ( is no call
+        "[s]::TEXT::VARCHAR::TIMESTAMP_NS",
+        "(([s])::VARCHAR)::TIMESTAMP_NS",
+        "CAST(COALESCE(CAST([s] AS VARCHAR)) AS TIMESTAMP_MS)",
+        "[s]::STRING::TIMESTAMP_S",
+        "[b] AND ([s])::TIMESTAMP_NS IS NULL",  # AND, NOT, OR before ( are no call
+        "NOT ([s])::TIMESTAMP_NS IS NULL",
+        "[b] OR ([s])::TIMESTAMP_MS IS NULL",
+    ],
+)
+def test_a_column_made_a_fine_date_time_through_a_cast_to_text_keeps_duckdbs_message(formula):
+    """CAST(CAST([s] AS VARCHAR) AS TIMESTAMP_NS) said "write TRY_CAST([s] AS BIGINT)", which empties all
+    values: DuckDB leaves out a cast of a text to text and a COALESCE of one value, so its message names
+    the source column [s], which the formula makes such a date-time."""
+    assert _message(formula, TEXT_CASTS) == "Could not convert string 'abc' to INT64 when casting from source column s"
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "[n] = [s] AND UPPER([s])::TIMESTAMP_NS IS NULL",  # the value made a date-time is UPPER([s])
+        "[n] = [s] AND COALESCE([s], [t])::TIMESTAMP_NS IS NULL",  # a COALESCE of two values
+        "[n] = [s] AND CAST([s] AS INTEGER)::TIMESTAMP_NS IS NULL",  # a cast to no text
+        "[n] = [s] AND [s]::VARCHAR IS NULL",
+    ],
+)
+def test_a_column_compared_with_a_number_beside_other_casts_keeps_the_plain_message(formula):
+    assert _message(formula, TEXT_CASTS).startswith("[s] holds texts that are not whole numbers, such as '2025-01-01'")
+
+
+def test_a_group_after_between_is_a_value():
+    """BETWEEN before ( is no function: ([s]) is the value of + there."""
+    assert _message("[n] BETWEEN ([s]) + 1 AND 5", TEXT_CASTS).startswith("[s] holds text: to join text use || or CONCAT()")
+
+
 def test_the_texts_in_values_made_fine_date_times_are_found_quickly():
     """The check of a written text against the values made a date-time in ns, ms or s looked at each
     pair: 8,000 texts beside 8,000 casts took 3.3 seconds (0.2 now), in a formula that fails."""
