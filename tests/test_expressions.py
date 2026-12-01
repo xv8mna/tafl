@@ -1604,6 +1604,43 @@ def test_a_cast_of_another_column_to_a_fine_date_time_keeps_the_plain_message(fo
     assert _message(formula, IN_FINE).startswith("[s] holds texts that are not whole numbers, such as '2025-01-01'")
 
 
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "([SpanTxt] - [Span]) > INTERVAL 0 HOUR",
+        "[SpanTxt] - INTERVAL 1 HOUR > INTERVAL 0 HOUR",
+        "[SpanTxt] + INTERVAL '1 hour' >= [Span]",
+        "[SpanTxt] - [Span] > -INTERVAL 1 HOUR",
+        "[SpanTxt] - [Span] > (INTERVAL 1 HOUR)",
+        "((INTERVAL 1 HOUR)) < (([SpanTxt] - [Span]))",
+        "[n] > 0 AND INTERVAL 0 HOUR < [SpanTxt] - [Span]",
+        "[n] > 0 OR INTERVAL 0 HOUR < [SpanTxt] - [Span]",
+    ],
+)
+def test_a_text_before_a_time_span_compared_with_a_time_span_is_a_time_span(formula):
+    """The advice was CAST([SpanTxt] AS TIMESTAMP); followed: "a date-time and a time span can't be
+    compared". The time span before a comparison begins after AND or OR."""
+    assert _message(formula, IN_FINE) == "[SpanTxt] holds text, not a time span: write CAST([SpanTxt] AS INTERVAL)"
+    assert len(expressions.evaluate(IN_FINE, formula.replace("[SpanTxt]", "CAST([SpanTxt] AS INTERVAL)"))) == 2
+
+
+@pytest.mark.parametrize(
+    ("formula", "column"),
+    [
+        ("[SpanTxt] + [Span] > [When]", "SpanTxt"),
+        ("[SpanTxt] - INTERVAL 1 DAY > TIMESTAMP '2025-01-01'", "SpanTxt"),
+        ("ABS([SpanTxt] - [Span]) > [When]", "SpanTxt"),
+        ("[SpanTxt] + INTERVAL 1 HOUR", "SpanTxt"),
+        ("[DayTxt] + [Span] > NOW()", "DayTxt"),  # only a value that begins with INTERVAL is a time span
+        ("[DayTxt] + [Span] > MAKE_TIMESTAMP(2025, 1, 1, 0, 0, 0)", "DayTxt"),
+        ("[DayTxt] + INTERVAL 1 DAY > [When] OR [Span] + [Span] > INTERVAL 1 HOUR", "DayTxt"),  # another sum is not it
+        ("[DayTxt] - [Span] > [When] AND [Span] - [Span] < INTERVAL 1 HOUR", "DayTxt"),
+    ],
+)
+def test_a_text_before_a_time_span_elsewhere_stays_a_date_time(formula, column):
+    assert _message(formula, IN_FINE).endswith(f"write CAST([{column}] AS TIMESTAMP)")
+
+
 def test_a_typed_date_is_not_the_column_date():
     """DATE '2025-01-01' is a date written in the formula, also beside a column named Date."""
     numbers = PARTS.with_columns(pl.Series("Date", [20250101, 20250201]))

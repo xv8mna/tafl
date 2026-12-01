@@ -1755,8 +1755,10 @@ def _temporal_need(wanted: list[str], other: str | None, first: bool, spans: boo
 
 def _compared_with_span(formula: str, name: str, column: str, schema: Mapping[str, pl.DataType]) -> bool:
     """Whether the formula compares [column] + or - (``name``) a value with a time span: a time span
-    written in it (INTERVAL 0 HOUR) or a column of time spans, on either side: [SpanTxt] - [Span] >
-    INTERVAL 0 HOUR. A value of more parts than [column] and the other one is not looked at."""
+    written in it (INTERVAL 0 HOUR, INTERVAL '1 hour', also with a minus or in parentheses) or a
+    column of time spans, on either side, also with the sum in parentheses: [SpanTxt] - [Span] >
+    INTERVAL 0 HOUR, ([SpanTxt] - INTERVAL 1 HOUR) > [Span]. A value of more parts than [column] and
+    the other one, BETWEEN, IN and functions that give time spans are not looked at."""
     tokens = tokenize(formula)
     by_name = {_fold(each): each for each in schema}
     for index, token in enumerate(tokens):
@@ -1765,16 +1767,37 @@ def _compared_with_span(formula: str, name: str, column: str, schema: Mapping[st
         left, right = _operand(formula, tokens, index, before=True), _operand(formula, tokens, index, before=False)
         if not left or not right or _whole_value(formula, tokens, left, by_name) != ("column", column):
             continue
-        for near, step in ((_next_index(tokens, right[-1]), 1), (_previous(tokens, left[0]), -1)):
+        start, end = left[0], _interval_end(formula, tokens, right[-1])  # [SpanTxt] - INTERVAL 1 HOUR > ...
+        while True:  # ([SpanTxt] - [Span]) > INTERVAL 0 HOUR
+            before, after = _previous(tokens, start), _next_index(tokens, end)
+            if before is None or after is None or tokens[after].kind != "close" or _group_before(formula, tokens, after) != before:
+                break
+            start, end = before, after
+        for near, step in ((_next_index(tokens, end), 1), (_previous(tokens, start), -1)):
             if near is not None and tokens[near].kind == "operator" and formula[tokens[near].start : tokens[near].end] in _COMPARISONS:
                 if _span_side(formula, tokens, near, step, by_name, schema):
                     return True
     return False
 
 
+def _interval_end(formula: str, tokens: list[Token], index: int) -> int:
+    """The last token of the time span INTERVAL 1 HOUR or INTERVAL '1 hour' whose word INTERVAL is at
+    ``index``; else ``index``."""
+    if tokens[index].kind != "word" or _fold(formula[tokens[index].start : tokens[index].end]) != "interval":
+        return index
+    amount = _next_index(tokens, index)
+    if amount is None or tokens[amount].kind not in ("number", "string"):
+        return index
+    unit = _next_index(tokens, amount)
+    if unit is not None and tokens[unit].kind == "word" and not _is_call(tokens, unit):
+        return unit  # HOUR (a word such as AND after INTERVAL '1 hour' too: no comparison follows it)
+    return amount
+
+
 def _span_side(formula: str, tokens: list[Token], comparison: int, step: int, by_name: dict[str, str], schema: Mapping[str, pl.DataType]) -> bool:
     """Whether the value after (``step`` 1) or before (-1) the comparison at ``comparison`` is a time
-    span: a column of time spans, or a value that begins with the word INTERVAL (INTERVAL 1 HOUR)."""
+    span: a column of time spans, or a value that begins with the word INTERVAL (INTERVAL 1 HOUR), also
+    after ( or a minus: (INTERVAL 1 HOUR), -INTERVAL 1 HOUR."""
     side = _side(formula, tokens, comparison, step, by_name)
     if side is not None:
         return side[0] == "column" and _polars_family(schema[side[1]]) == "span"
@@ -1790,6 +1813,8 @@ def _span_side(formula: str, tokens: list[Token], comparison: int, step: int, by
                 break
             if kind not in ("space", "comment"):
                 start = before
+    while start is not None and (tokens[start].kind == "open" or (tokens[start].kind == "operator" and formula[tokens[start].start : tokens[start].end] in ("-", "+"))):
+        start = _next_index(tokens, start)
     return start is not None and tokens[start].kind == "word" and _fold(formula[tokens[start].start : tokens[start].end]) == "interval"
 
 
