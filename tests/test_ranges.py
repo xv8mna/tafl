@@ -77,7 +77,8 @@ def test_a_time_zone_counts_with_its_local_time():
     warnings = []
     out = ranges.check_frame(tokyo, cuttable=True, cut=True, warn=warnings.append)
     local = out["At"].dt.replace_time_zone(None).to_list()
-    assert local == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999)] * 2 and warnings == ["1 value of [At] was cut to 9999-12-31 23:59:59.999999"]
+    assert local == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999)] * 2
+    assert warnings == ["1 value of [At] was cut to 9999-12-31 23:59:59.999999 in Asia/Tokyo"]
     new_york = _times([FIRST_DAY * US + 3600 * 1_000_000, FIRST_DAY * US + 5 * 3600 * 1_000_000], zone="America/New_York")
     with pytest.raises(OutsideRange, match="e.g. 0000-12-31 20:03:58 in America/New_York"):
         ranges.check_frame(new_york)
@@ -98,7 +99,7 @@ def test_a_time_zone_counts_by_its_moment_in_utc_too():
     warnings = []
     out = ranges.check_frame(new_york, cuttable=True, cut=True, warn=warnings.append)
     assert out["At"].to_physical().to_list() == [last, last] and out["At"].to_list()[0].year == 9999
-    assert warnings == ["1 value of [At] was cut to 9999-12-31 23:59:59.999999"]
+    assert warnings == ["1 value of [At] was cut to 9999-12-31 18:59:59.999999 in America/New_York"]  # as the grid shows it
     early = _times([FIRST_DAY * US - 1, FIRST_DAY * US], zone="Asia/Kolkata")  # 0001-01-01 05:53:27.999999 there (the local mean time)
     with pytest.raises(OutsideRange, match=r"e\.g\. 0001-01-01 05:53:27\.999999 in Asia/Kolkata \(0000-12-31 23:59:59\.999999 in UTC\)"):
         ranges.check_frame(early)
@@ -234,3 +235,25 @@ def test_wide_frames_are_checked_in_one_query():
     start = time.perf_counter()
     assert ranges.check_frame(df) is df
     assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize(
+    ("zone", "first", "last"),
+    [
+        ("America/New_York", "0001-01-01 00:00:00", "9999-12-31 18:59:59.999999"),
+        ("Etc/GMT+12", "0001-01-01 00:00:00", "9999-12-31 11:59:59.999999"),
+        ("Asia/Tokyo", "0001-01-01 09:18:59", "9999-12-31 23:59:59.999999"),
+    ],
+)
+def test_the_cut_of_a_time_zone_names_the_moments_that_are_inside(zone, first, last):
+    """In UTC and in the local time: the stop's advice and the cut's warning name the first and last
+    moment that are inside in both, in the zone's local time, as the grid shows them."""
+    beyond = _times([(LAST_DAY + 1) * US + 13 * 3600 * 1_000_000, FIRST_DAY * US - 13 * 3600 * 1_000_000, 0], zone=zone)
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(beyond, cuttable=True)
+    assert str(stop.value).endswith(f"can cut them to {first} in {zone} and {last} in {zone}")
+    warnings = []
+    out = ranges.check_frame(beyond, cuttable=True, cut=True, warn=warnings.append)
+    assert warnings == [f"2 values of [At] were cut: 1 to {first} in {zone} and 1 to {last} in {zone}"]
+    lowest, highest = ranges._ends(pl.Datetime("us", zone))
+    assert out["At"].to_physical().to_list() == [highest, lowest, 0]

@@ -2079,7 +2079,7 @@
      "label": "Values outside Tafl's ranges",
      "required": false,
      "default": "stop",
-     "help": "Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become 0001-01-01 or 9999-12-31 23:59:59.999999, and exact decimals lose decimal places (rounded) until they fit.",
+     "help": "Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become 0001-01-01 or 9999-12-31 23:59:59.999999 (with a time zone: the first or last moment that is inside both in UTC and in the local time), and exact decimals lose decimal places (rounded) until they fit.",
      "visible_if": null,
      "options": [
       {
@@ -3728,7 +3728,7 @@
      "label": "Values outside Tafl's ranges",
      "required": false,
      "default": "stop",
-     "help": "Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become 0001-01-01 or 9999-12-31 23:59:59.999999, and exact decimals lose decimal places (rounded) until they fit.",
+     "help": "Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become 0001-01-01 or 9999-12-31 23:59:59.999999 (with a time zone: the first or last moment that is inside both in UTC and in the local time), and exact decimals lose decimal places (rounded) until they fit.",
      "visible_if": null,
      "options": [
       {

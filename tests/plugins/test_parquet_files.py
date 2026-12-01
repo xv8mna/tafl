@@ -254,7 +254,7 @@ def test_dates_beyond_the_years_1_to_9999_stop_or_are_cut(act, tmp_path):
     assert df["At"].dt.replace_time_zone(None).to_list()[:2] == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999), dt.datetime(1970, 1, 1, 1)]
     assert ctx.warnings == [
         "3 values of [Due] were cut: 1 to 0001-01-01 and 2 to 9999-12-31",
-        "1 value of [At] was cut to 9999-12-31 23:59:59.999999",
+        "1 value of [At] was cut to 9999-12-31 23:59:59.999999 in Europe/Berlin",  # its last moment in UTC and local time
     ]
     contains = act("rows.filter", df, {"conditions": [{"column": "At", "operator": "contains", "value": "9999"}]})
     assert contains.height == 1  # the crash of 0.7.0

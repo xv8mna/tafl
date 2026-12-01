@@ -97,7 +97,8 @@ def outside_param() -> P.Choice:
         "Values outside Tafl's ranges",
         [("stop", "Stop the step"), ("cut", "Cut them to the limit, with a warning")],
         help="Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become "
-        "0001-01-01 or 9999-12-31 23:59:59.999999, and exact decimals lose decimal places (rounded) until they fit.",
+        "0001-01-01 or 9999-12-31 23:59:59.999999 (with a time zone: the first or last moment that is inside both in "
+        "UTC and in the local time), and exact decimals lose decimal places (rounded) until they fit.",
     )
 
 
@@ -208,9 +209,7 @@ def _dates(
         example = physical.filter(below | above)[0]
         message = _dates_message(name, dtype, example, count_below + count_above, cuttable=cuttable)
         raise OutsideRange(message, remedy=CUT if cuttable else None)
-    lowest, highest = first, last
-    if zone:  # the first and the last moment that are inside in UTC and in the zone's local time
-        lowest, highest = max(first, _local_limit(dtype, first)), min(last, _local_limit(dtype, last))
+    lowest, highest = _ends(dtype)
     out = pl.select(
         pl.when(pl.lit(below)).then(pl.lit(lowest, dtype=pl.Int64)).when(pl.lit(above)).then(pl.lit(highest, dtype=pl.Int64))
         .otherwise(pl.lit(physical).cast(pl.Int64))
@@ -268,8 +267,8 @@ def _dates_message(name: str | None, dtype: pl.DataType, example: int, count: in
     message = f"{_subject(name)}{values} outside the {kind} that Tafl takes in, the years {FIRST_YEAR} to {LAST_YEAR}{where}: e.g. {shown}"
     if cuttable:
         message += (
-            f". The step's setting “Values outside Tafl's ranges” can cut them to {_end_text(dtype, False)} and "
-            f"{_end_text(dtype, True)}"
+            f". The step's setting “Values outside Tafl's ranges” can cut them to {_end_texts(dtype)[0]} and "
+            f"{_end_texts(dtype)[1]}"
         )
     return message
 
@@ -294,10 +293,29 @@ def _local_text(physical: int, dtype: pl.DataType) -> str | None:
 
 def _cut_message(name: str, dtype: pl.DataType, below: int, above: int) -> str:
     """The warning when dates or date-times of a column were cut to the years 1 to 9999."""
-    parts = [f"{count:,} to {_end_text(dtype, end)}" for count, end in ((below, False), (above, True)) if count]
+    parts = [f"{count:,} to {_end_texts(dtype)[end]}" for count, end in ((below, False), (above, True)) if count]
     total = below + above
     values = f"{total:,} value{'s' if total != 1 else ''} of [{name}] {'were' if total != 1 else 'was'} cut"
     return f"{values} to {parts[0].partition(' to ')[2]}" if len(parts) == 1 else f"{values}: " + " and ".join(parts)
+
+
+def _ends(dtype: pl.DataType) -> tuple[int, int]:
+    """The first and the last value (physical) of the years 1 to 9999 in a column of ``dtype``, to
+    which the cut takes those beyond; with a time zone the first and the last moment that are
+    inside both in UTC and in the zone's local time (9999-12-31 23:59:59.999999 in UTC is in the
+    year 10000 in Tokyo)."""
+    first, last = _limits(dtype)
+    if isinstance(dtype, pl.Datetime) and dtype.time_zone:
+        return max(first, _local_limit(dtype, first)), min(last, _local_limit(dtype, last))
+    return first, last
+
+
+def _end_texts(dtype: pl.DataType) -> tuple[str, str]:
+    """The texts of ``_ends``: with a time zone the local times there, as the grid shows them."""
+    if not (isinstance(dtype, pl.Datetime) and dtype.time_zone):
+        return _end_text(dtype, False), _end_text(dtype, True)
+    lowest, highest = (f"{_local_text(end, dtype)} in {dtype.time_zone}" for end in _ends(dtype))
+    return lowest, highest
 
 
 def _end_text(dtype: pl.DataType, last: bool) -> str:
