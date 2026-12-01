@@ -1442,6 +1442,10 @@ def _message(formula: str, table: pl.DataFrame = PARTS) -> str:
         ("[Fine] > CAST('2300-01-01' AS TIMESTAMP_NS)", "'2300-01-01' is outside the date-times with nanoseconds (TIMESTAMP_NS), "
          "from 1677-09-21 00:12:43 to 2262-04-11 23:47:16"),
         ("TIMESTAMP_NS '2025-13-01'", "'2025-13-01' is not a date-time, but the formula needs a date-time there"),
+        ("TIMESTAMP_NS '2025-02-30'", "'2025-02-30' is not a date-time, but the formula needs a date-time there"),
+        ("TIMESTAMP_NS '12000-13-01'", "'12000-13-01' is not a date-time, but the formula needs a date-time there"),
+        ("TIMESTAMP_NS '12000-01-01'", "'12000-01-01' is outside the date-times with nanoseconds (TIMESTAMP_NS), from "
+         "1677-09-21 00:12:43 to 2262-04-11 23:47:16"),
         ("timestamp_ms 'x'", "'x' is not a date-time, but the formula needs a date-time there"),
     ],
 )
