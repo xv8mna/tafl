@@ -530,6 +530,9 @@ _SQLITE_CHANGES = [  # the column's type, values that it would change, the messa
     ("FLOAT", pl.Series([decimal.Decimal(2**53 + 1)], dtype=pl.Decimal(20, 0)), _REAL_ROUNDS.format("FLOAT", "exact decimals", 2**53 + 1) + _TO_SQLITE_TEXT, "TEXT"),
     ("REAL", pl.Series([decimal.Decimal("0.1234567890123456"), decimal.Decimal("0.12345678901234567")], dtype=pl.Decimal(20, 17)),
      _REAL_ROUNDS.format("REAL", "exact decimals", r"0\.12345678901234567") + _TO_SQLITE_TEXT, "TEXT"),  # 17 digits, not those of a decimal number
+    ("REAL", pl.Series([decimal.Decimal("99999999999999.99")], dtype=pl.Decimal(38, 2)),  # 16 digits: 99999999999999.98 there
+     _REAL_ROUNDS.format("REAL", "exact decimals", r"99999999999999\.99") + _TO_SQLITE_TEXT, "TEXT"),
+    ("NUMERIC", pl.Series([decimal.Decimal("99999999999999.99")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("NUMERIC", r"99999999999999\.99") + _TO_SQLITE_TEXT, "TEXT"),
     ("NUMERIC", pl.Series([decimal.Decimal("0.12345678901234567890")], dtype=pl.Decimal(38, 20)), _NUMERIC_CHANGES.format("NUMERIC", r"0\.12345678901234567890") + _TO_SQLITE_TEXT, "TEXT"),
     ("INTEGER", pl.Series([decimal.Decimal("1234567890123456789.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("INTEGER", r"1234567890123456789\.00") + _TO_SQLITE_TEXT, "TEXT"),
     ("BIGINT", pl.Series([decimal.Decimal("12345678901234567.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("BIGINT", r"12345678901234567\.00") + _TO_SQLITE_TEXT, "TEXT"),  # with places: through a decimal number
