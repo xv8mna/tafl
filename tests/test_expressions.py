@@ -1426,13 +1426,32 @@ def _message(formula: str, table: pl.DataFrame = PARTS) -> str:
         ("[Fine] > '31.12.2025'", "Could not convert string '31.12.2025' to INT64"),
         ("[Milli] IN ('x')", "Could not convert string 'x' to INT64"),
         ("[Fine] = [Name]", "Could not convert string 'x' to INT64 when casting from source column Name"),
+        ("[Day] IN ('x', [Milli])", "Could not convert string 'x' to INT64"),  # the values of IN become one type
+        ("[n] = 'x' OR [Fine] = 'x'", "Could not convert string 'x' to INT64"),  # which 'x' fails: not told
+        ("YEAR([Milli]) = 'x'", "Could not convert string 'x' to INT64"),  # compared with a value of a type not known here
+        # ... but where the formula tells that the text is compared with another type, the message says it
+        ("[n] = 'abc' AND [Milli] IS NOT NULL", "'abc' is not a whole number, but the formula needs a whole number there"),
+        ("[n] = 'abc' AND [Fine] > '31.12.2025'", "'abc' is not a whole number, but the formula needs a whole number there"),
+        ("[n] IN ('abc') AND [Fine] IS NOT NULL", "'abc' is not a whole number, but the formula needs a whole number there"),
+        ("[n] = [Name] AND [Fine] IS NOT NULL", "[Name] holds texts that are not whole numbers, such as 'x', but the formula uses "
+         "its values as whole numbers: change its type before this step, or write TRY_CAST([Name] AS BIGINT), which makes such "
+         "texts empty"),
+        # a date-time written as one in nanoseconds: DuckDB says INT64 for it too
+        ("TIMESTAMP_NS '1500-01-01 00:00:00.000000001'", "'1500-01-01 00:00:00.000000001' is outside the date-times with "
+         "nanoseconds (TIMESTAMP_NS), from 1677-09-21 00:12:43 to 2262-04-11 23:47:16"),
+        ("[Fine] > CAST('2300-01-01' AS TIMESTAMP_NS)", "'2300-01-01' is outside the date-times with nanoseconds (TIMESTAMP_NS), "
+         "from 1677-09-21 00:12:43 to 2262-04-11 23:47:16"),
+        ("TIMESTAMP_NS '2025-13-01'", "'2025-13-01' is not a date-time, but the formula needs a date-time there"),
+        ("timestamp_ms 'x'", "'x' is not a date-time, but the formula needs a date-time there"),
     ],
 )
 def test_messages_name_only_the_part_that_fails(formula, expected):
     """A message named a column of a comparison or an IN list that is right ([Amount] > 100 AND
     [End] - [Start] > 30 said "[Amount] holds whole numbers, which can't be compared with a time
     span"), and a date-time column in ms or ns compared with a bad text gave "'31.12.2025' is not a
-    whole number, but the formula needs a whole number there"."""
+    whole number, but the formula needs a whole number there". DuckDB's text stays only where the
+    formula doesn't tell which of them it is: [n] = 'abc' AND [Milli] IS NOT NULL is about [n]. A
+    date-time beyond the nanoseconds (1500, 2300) was "not a whole number" too."""
     assert _message(formula) == expected
     assert _message("[n] = 'x'") == "'x' is not a whole number, but the formula needs a whole number there"  # no such column
 

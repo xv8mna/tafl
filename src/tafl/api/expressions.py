@@ -1476,6 +1476,7 @@ def _clean_error(
     if cast and cast.group(1) == "38":  # two exact decimals whose values need more than 38 digits together
         return f"Formula error: {_TOO_LONG}\nFormula: {formula}"
     hint = _nanosecond_hint(formula, nanos) if _TIME_MIX.search(text) else _text_hint(text, raw, formula, texts, schema or {})
+    hint = hint or _fine_literal(text, formula)
     if not hint and not _whole_for_fine_date_times(text, formula, schema or {}):
         hint = _not_convertible(text, schema or {}) or _other_types(text, raw, formula, schema or {})
     if hint:
@@ -1487,14 +1488,103 @@ def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.
     """Whether DuckDB's message is about a text that can't become a whole number (INT64), and the
     formula names a date-time column in milliseconds or nanoseconds: DuckDB writes INT64 for a text
     that doesn't become such a date-time too ([Ordered] > '31.12.2025'), so the message can't say
-    which it is, and DuckDB's text stays."""
+    which it is, and DuckDB's text stays. Not when the formula tells it: each comparison or IN list of
+    that text (the one of the message, or its source column) has a value of another type or a column
+    of other date-times on its other side: [n] = 'abc' AND [Ordered] IS NOT NULL."""
     found = _CONVERT.search(text)
     if found is None or found.group(3) not in ("INT", "UINT"):
         return False
     named = {_fold(name) for name in column_names(formula)}
     tokens = tokenize(formula)
     named |= {_fold(formula[t.start : t.end]) for i, t in enumerate(tokens) if t.kind == "word" and not _is_call(tokens, i)}
-    return any(dtype == pl.Datetime and dtype.time_unit in ("ms", "ns") and _fold(name) in named for name, dtype in schema.items())
+    fine = {_fold(name) for name, dtype in schema.items() if dtype == pl.Datetime and dtype.time_unit in ("ms", "ns")}
+    if not fine & named:
+        return False
+    partners = _partners(formula, tokens, found.group(2), found.group(4), {_fold(name): name for name in schema})
+    return not partners or any(partner is None or (partner[0] == "column" and _fold(partner[1]) in fine) for partner in partners)
+
+
+def _partners(formula: str, tokens: list[Token], value: str, column: str | None, by_name: dict[str, str]) -> list[tuple[str, str] | None]:
+    """What the text ``value`` of DuckDB's message (the values of ``column`` when it names one) is
+    compared with in each comparison and each IN list of the formula where it is all of a value, as
+    _whole_value says it: the other side, or the value before IN and the other values of the list."""
+
+    def is_it(near: int | None, side: tuple[str, str] | None) -> bool:
+        if side is None or near is None:
+            return False
+        if column is not None:
+            return side[0] == "column" and _fold(side[1]) == _fold(column)
+        token = tokens[near]
+        return side == ("value", "text") and token.kind == "string" and formula[token.start + 1 : token.end - 1].replace("''", "'") == value
+
+    found: list[tuple[str, str] | None] = []
+    for index, token in enumerate(tokens):
+        if token.kind == "operator" and formula[token.start : token.end] in _COMPARISONS:
+            before, after = _side(formula, tokens, index, -1, by_name), _side(formula, tokens, index, 1, by_name)
+            found += [after] if is_it(_previous(tokens, index), before) else []
+            found += [before] if is_it(_next_index(tokens, index), after) else []
+        elif token.kind == "word" and _fold(formula[token.start : token.end]) == "in" and getattr(_next(tokens, index), "kind", None) == "open":
+            before = _previous(tokens, index)
+            if before is not None and tokens[before].kind == "word" and _fold(formula[tokens[before].start : tokens[before].end]) == "not":
+                before_side = _side(formula, tokens, before, -1, by_name)
+            else:
+                before_side = _side(formula, tokens, index, -1, by_name)
+            listed = [(places, _whole_value(formula, tokens, places, by_name)) for places in _call_values(tokens, index)]
+            for places, value_side in listed:  # DuckDB makes all of them one type: [Day] IN ('', [Ms]) is one of [Ms]
+                if len(places) == 1 and is_it(places[0], value_side):
+                    found += [before_side, *(other for others, other in listed if others is not places)]
+    return found
+
+
+# Date-times that DuckDB reads as whole numbers of seconds, milliseconds or nanoseconds: a text that
+# doesn't become one stops with "Could not convert string ... to INT64"
+_FINE_TYPES = ("timestamp_ns", "timestamp_ms", "timestamp_s")
+_DATE_TIME_TEXT = re.compile(r"(-?\d+)-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?")
+
+
+def _fine_literal(text: str, formula: str) -> str | None:
+    """For DuckDB's INT64 message about a text that the formula writes as a date-time in nanoseconds,
+    milliseconds or seconds (TIMESTAMP_NS '1500-01-01', CAST('...' AS TIMESTAMP_NS)): that it is
+    no such date-time, and for a date-time beyond the range of nanoseconds that range. None when the
+    text is written another way too."""
+    found = _CONVERT.search(text)
+    if found is None or found.group(3) not in ("INT", "UINT") or found.group(4) is not None:
+        return None
+    value = found.group(2)
+    tokens = tokenize(formula)
+    kinds = set()
+    for index, token in enumerate(tokens):
+        if token.kind != "string" or formula[token.start + 1 : token.end - 1].replace("''", "'") != value:
+            continue
+        before, after = _previous(tokens, index), _next_index(tokens, index)
+        target = _next_index(tokens, after) if after is not None and _fold(formula[tokens[after].start : tokens[after].end]) == "as" else None
+        words = [_fold(formula[tokens[i].start : tokens[i].end]) for i in (before, target) if i is not None and tokens[i].kind == "word"]
+        kind = next((word for word in words if word in _FINE_TYPES), None)
+        if kind is None:
+            return None  # the text is a value of another kind there too
+        kinds.add(kind)
+    if len(kinds) != 1:
+        return None
+    shown = value if len(value) <= 30 else value[:29] + "…"
+    if kinds == {"timestamp_ns"} and _is_date_time(value):
+        return f"'{shown}' is outside the date-times with nanoseconds (TIMESTAMP_NS), from 1677-09-21 00:12:43 to 2262-04-11 23:47:16"
+    return f"'{shown}' is not a date-time, but the formula needs a date-time there"
+
+
+def _is_date_time(text: str) -> bool:
+    """Whether a text is a date, or a date and a time of day, as DuckDB reads them: 1500-01-01 08:30:00."""
+    found = _DATE_TIME_TEXT.fullmatch(text.strip())
+    if found is None:
+        return False
+    year, month, day, hour, minute, second = (int(part or 0) for part in found.groups())
+    if not (1 <= month <= 12 and 1 <= day <= 31 and hour < 24 and minute < 60 and second < 60):
+        return False
+    if 1 <= year <= 9999:  # Python's calendar: 2025-02-30 is no date
+        try:
+            dt.date(year, month, day)
+        except ValueError:
+            return False
+    return True
 
 
 def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str], schema: Mapping[str, pl.DataType]) -> str | None:
