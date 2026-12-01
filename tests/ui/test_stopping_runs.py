@@ -624,6 +624,25 @@ def test_a_table_deleted_during_a_run_leaves_no_old_status(running, settle):
     assert session.table_id == quick.id
 
 
+def test_a_double_click_on_a_table_deleted_since_the_run_finds_no_table_named_like_its_id(running, settle):
+    """Ids are t1, t2, ...: the run results looked the id up by name too. With another table named
+    "T2", a double-click on the deleted t2 selected the id t2, and the window showed that other table
+    with no result ("pending"), for good."""
+    window, session = running, running.session
+    quick, slow, last = session.project.tables
+    session.delete_table(slow.id)
+    session.rename_table(quick.id, slow.id.upper())
+    RELEASE.set()
+    settle(session)
+    session.select_table(last.id)
+    tree = window.run_panel.tree
+    assert [line[0] for line in lines(tree)] == ["Quick", "Slow", "Last"]  # as the run had them
+    tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)  # Slow, deleted
+    assert session.table_id == last.id
+    tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)  # Quick, named T2 now: by its id
+    assert session.table_id == quick.id and session.table is quick
+
+
 def test_a_second_run_during_a_run_changes_nothing(running, settle, tmp_path):
     window, session = running, running.session
     reported = []

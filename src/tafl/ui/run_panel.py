@@ -168,7 +168,8 @@ class RunPanel(QWidget):
         if not target or not self._lines_open:
             return
         table_id, step_id = target
-        if self.session.project.find_table(table_id) is None:  # deleted since the run
+        # Deleted since the run: by its id only, not another table named like it (T3 for t3)
+        if self.session.project.find_table(table_id, by_name=False) is None:
             return
         self.session.select_table(table_id)
         if step_id:
