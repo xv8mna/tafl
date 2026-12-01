@@ -257,8 +257,10 @@ _LONG = "1" * 31
             [f"{_LONG},5", "0.1234567890123456789"],
             [f"V stays text: its numbers are too long to be kept exactly, e.g. '{_LONG},5'"],
         ),
+        # a whole number of 16 digits below 2^53 beside decimals: it was a decimal number, written with 15 digits
+        ("A;-1.234.567.890.123.456\n", "B|1.5\n", pl.Decimal(38, 1), [Decimal("-1234567890123456"), Decimal("1.5")], []),
     ],
-    ids=["exact-decimal", "beyond-2^53", "percentage", "10^16", "too-long"],
+    ids=["exact-decimal", "beyond-2^53", "percentage", "10^16", "too-long", "16-digits"],
 )
 def test_numbers_in_files_with_other_decimal_separators_are_read_as_in_one_file(act, tmp_path, a, b, dtype, values, warnings):
     """A column of numbers in every file gets the numbers that one file of all of them gives, each
@@ -271,6 +273,31 @@ def test_numbers_in_files_with_other_decimal_separators_are_read_as_in_one_file(
     out = act("csv.import", None, folder(tmp_path, file_column=False), ctx)
     assert out.schema["V"] == dtype and out["V"].to_list() == values
     assert ctx.warnings == warnings
+
+
+@pytest.mark.parametrize(
+    "whole, dtype, values",
+    [
+        ("1234567890123456", pl.Decimal(38, 1), [Decimal("1234567890123456"), Decimal("1.5"), Decimal(7)]),
+        ("-1234567890123456", pl.Decimal(38, 1), [Decimal("-1234567890123456"), Decimal("1.5"), Decimal(7)]),
+        ("9007199254740992", pl.Decimal(38, 1), [Decimal(2**53), Decimal("1.5"), Decimal(7)]),  # the last that Append keeps
+        ("1234567890123450", pl.Float64, [1234567890123450.0, 1.5, 7.0]),  # 15 significant digits: a decimal number keeps them
+        ("999999999999999", pl.Float64, [999999999999999.0, 1.5, 7.0]),
+    ],
+)
+def test_whole_numbers_of_16_digits_beside_decimals_in_files_of_two_formats(act, tmp_path, whole, dtype, values):
+    """In files of two formats, a whole number of 16 to 19 digits below 2^53 beside decimals of the
+    other files became a decimal number, and the export wrote 15 digits (1234567890123460); in one
+    file, or in files of one format, such numbers are exact decimals. They are now in both cases."""
+    (tmp_path / "a.csv").write_text(f"V;X\n{whole};1,5\n", encoding="utf-8")
+    (tmp_path / "b.csv").write_text("V,X\n1.5,2.5\n", encoding="utf-8")
+    (tmp_path / "c.csv").write_text("V;X\n7;1\n", encoding="utf-8")
+    ctx = StubContext(project_dir=tmp_path, mode=Mode.RUN)
+    out = act("csv.import", None, folder(tmp_path, file_column=False), ctx)
+    assert out.schema == {"V": dtype, "X": pl.Float64} and not ctx.warnings
+    assert out["V"].to_list() == values
+    act("csv.export", out, {"file": "out.csv", "decimal": "."}, ctx)
+    assert (tmp_path / "out.csv").read_text(encoding="utf-8-sig").splitlines()[1].split(";")[0] in (whole, f"{whole}.0")
 
 
 def test_files_with_more_columns_are_looked_at_with_the_files_of_their_format(act, tmp_path):

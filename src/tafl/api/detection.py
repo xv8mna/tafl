@@ -300,9 +300,11 @@ def _without_blanks(typed: list[pl.DataFrame]) -> None:
 def _numbers_of_files(typed: list[pl.DataFrame], texts: Sequence[pl.DataFrame], mappings: list[dict[str, str]], notes: list[tuple[str, str, bool]]) -> None:
     """For ``detect_files``: a column of numbers in every file (whole numbers, decimal numbers, exact
     decimals) whose types Append can't put together without changing a value (a decimal number
-    beside an exact decimal, a whole number beyond 2^53 beside decimal numbers) gets the numbers
-    that one file of all its values gives (see ``_numbers_together``), and a warning about it goes to
-    ``notes``."""
+    beside an exact decimal, a whole number beyond 2^53 beside decimal numbers), or that Append
+    makes decimal numbers of whole numbers with more than 15 significant digits (which one file of
+    all its values keeps as exact decimals: an export writes a decimal number with 15), gets the
+    numbers that one file of all its values gives (see ``_numbers_together``), and a warning about it
+    goes to ``notes``."""
     schemas = [frame.schema for frame in typed]
     changes: list[list[pl.Series]] = [[] for _ in typed]  # for each file, at once: one by one took long for thousands of columns
     for name, kinds in _kinds(schemas).items():
@@ -311,8 +313,11 @@ def _numbers_of_files(typed: list[pl.DataFrame], texts: Sequence[pl.DataFrame], 
             continue
         where = [i for i, schema in enumerate(schemas) if name in schema and typed[i][name].null_count() < typed[i].height]
         columns = [typed[i][name] for i in where]
-        if any(column.dtype == pl.String for column in columns) or dtypes.common_type(columns).dtype != pl.String:
-            continue  # text in a file (0815, n/a), as in one file; or Append keeps every value
+        if any(column.dtype == pl.String for column in columns):
+            continue  # text in a file (0815, n/a), as in one file
+        common = dtypes.common_type(columns).dtype
+        if common != pl.String and not (common == pl.Float64 and _long_whole_numbers(columns)):
+            continue  # Append keeps every value
         warn = lambda message, name=name: notes.append((name, message, False))  # noqa: E731
         found = _numbers_together(name, columns, [texts[i][name] for i in where], [mappings[i][name] for i in where], warn)
         for i, column in zip(where, found or [], strict=found is not None):
@@ -320,6 +325,22 @@ def _numbers_of_files(typed: list[pl.DataFrame], texts: Sequence[pl.DataFrame], 
     for i, change in enumerate(changes):
         if change:
             typed[i] = typed[i].with_columns(change)
+
+
+def _long_whole_numbers(columns: list[pl.Series]) -> bool:
+    """Whether a column of whole numbers among these has one of more than 15 significant digits
+    (1234567890123456, not 1234567890123450): a decimal number keeps the whole numbers up to 2^53,
+    but writes them with 15 digits, so in one file they are exact decimals (``_beyond_digits``)."""
+    for column in columns:
+        low, high = (column.min(), column.max()) if column.dtype.is_integer() else (None, None)
+        if low is None or max(-low, high) < 10**_FLOAT_DIGITS:  # 15 digits at most: most columns end here
+            continue
+        values = column.alias("value")  # a fixed name, as in guess_decimal
+        long = values.filter(values.abs() >= 10**_FLOAT_DIGITS)  # 16 digits or more (these are within 2^53)
+        digits = long.cast(pl.String).str.strip_chars_start("-").str.strip_chars_end("0").str.len_bytes()
+        if (digits > _FLOAT_DIGITS).any():
+            return True
+    return False
 
 
 def _numbers_together(
