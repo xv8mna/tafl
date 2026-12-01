@@ -6,7 +6,9 @@ time): the other results stay the same. The changes of 0.7.1: in a column of who
 Replace reads a whole number by the column's type, as Filter rows does (beyond 2^63, and with an
 exponent: before, the column became text, "because ... isn't an integer"), and a Replace with that
 the column's type can't hold makes the type wider as Fill empty values does, or stops the step with
-its message (before, Polars' words stopped it, or the column became text).
+its message (before, Polars' words stopped it, or the column became text). A number with decimal
+places that its decimal number loses (1.00000000000000001, 9223372036854775806,5, 1e-400) is no
+whole number, as 1,5 isn't: the column becomes text (before, Replace rounded it).
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""

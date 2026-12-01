@@ -639,16 +639,14 @@ class _Beyond(NamedTuple):
     hold (300 for 0 to 255): no cell has it; as a new value it makes the column's type wider, as
     Fill empty values does (see ``_widened``)."""
 
-    number: int  # its whole number (rounded, when its digits have decimal places)
+    number: int  # its whole number
     decimal: float  # its decimal number
-    whole: bool = True  # its digits have no decimal places (9223372036854775806,5 has some)
 
     @property
     def filled(self) -> int | float:
-        """The value as Fill empty values writes it: the whole number up to 2^63, beyond it, or with
-        decimal places in its digits, the decimal number (the column becomes decimal numbers, if they
-        keep every value)."""
-        return self.number if self.whole and -(2**63) <= self.number < 2**63 else self.decimal
+        """The value as Fill empty values writes it: the whole number up to 2^63, beyond it the
+        decimal number (the column becomes decimal numbers, if they keep every value)."""
+        return self.number if -(2**63) <= self.number < 2**63 else self.decimal
 
 
 def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> dict[str, object]:
@@ -678,20 +676,17 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
 def _whole(number: float | None, whole: int | None, plain: str | None, dtype: pl.DataType) -> int | _Beyond | None:
     """A number typed for a column of whole numbers: its whole number with all its digits (``whole``
     as ``dtypes.parse_integers`` reads it; beyond 2^63 or with an exponent, from the exact digits of
-    ``plain``, as Filter rows reads it), or a ``_Beyond`` when the column's type can't hold it; None
-    for one with decimal places (``number``: its decimal number)."""
+    ``plain``, as Filter rows reads it), or a ``_Beyond`` when the column's type can't hold it. None
+    for one with decimal places in its digits, also when its decimal number ``number`` lost them
+    (1.00000000000000001, 4,9999999999999999): it is no whole number, as 1,5 isn't, and Filter rows
+    finds no cell equal to it. Before, parse_integers rounded it: the cell got 1 or 5."""
     if number is None or not number.is_integer():
         return None
-    exact = None
-    if whole is None:
-        exact = dtypes.exact_decimal(plain)
-        if exact is None or exact != exact.to_integral_value():
-            return None
-        whole = int(exact)
-    if _within(whole, dtype):
-        return whole
-    exact = dtypes.exact_decimal(plain) if exact is None else exact  # Fill reads decimal places as a decimal number
-    return _Beyond(whole, number, exact is not None and exact == exact.to_integral_value())
+    exact = dtypes.exact_decimal(plain)
+    if exact is None or exact != exact.to_integral_value():
+        return None
+    whole = int(exact) if whole is None else whole
+    return whole if _within(whole, dtype) else _Beyond(whole, number)
 
 
 def _within(value: int | float, dtype: pl.DataType) -> bool:

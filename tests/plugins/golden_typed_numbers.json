@@ -5477,6 +5477,14 @@
 "find": "Int64 ",
 "new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
+"9223372036854775806,5": {
+"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
+"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+},
+"1.00000000000000001": {
+"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
+"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+},
 "123456789012345678901234567890123456789": {
 "find": "Int64 ",
 "new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
@@ -5496,6 +5504,10 @@
 "1e308": {
 "find": "Int64 ",
 "new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1e-400": {
+"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
 }
 },
 "UInt8": {
@@ -5546,7 +5558,12 @@
 "new": "Float64 1=0.0 2=1e+40 3=7.0 4=200.0 5=255.0"
 },
 "9223372036854775806,5": {
-"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 9223372036854775808"
+"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
+"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+},
+"1.00000000000000001": {
+"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
+"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
 },
 "123456789012345678901234567890123456789": {
 "find": "UInt8 ",
@@ -5607,6 +5624,10 @@
 "find": "UInt8 ",
 "new": "Float64 1=0.0 2=1e+308 3=7.0 4=200.0 5=255.0"
 },
+"1e-400": {
+"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
+},
 "01067": {
 "new": "UInt16 2=1067"
 }
@@ -5646,6 +5667,14 @@
 "find": "UInt64 ",
 "new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
+"9223372036854775806,5": {
+"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
+"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+},
+"1.00000000000000001": {
+"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
+"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+},
 "123456789012345678901234567890123456789": {
 "find": "UInt64 ",
 "new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
@@ -5680,6 +5709,10 @@
 "1e308": {
 "find": "UInt64 ",
 "new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1e-400": {
+"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
 }
 },
 "Int128": {
@@ -5711,6 +5744,14 @@
 "find": "Int128 ",
 "new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
+"9223372036854775806,5": {
+"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
+"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+},
+"1.00000000000000001": {
+"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
+"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+},
 "123456789012345678901234567890123456789": {
 "find": "Int128 ",
 "new": "Int128 2=123456789012345678901234567890123456789"
@@ -5730,6 +5771,10 @@
 "1e308": {
 "find": "Int128 ",
 "new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1e-400": {
+"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
 }
 }
 }

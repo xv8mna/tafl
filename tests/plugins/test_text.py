@@ -777,6 +777,21 @@ def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):
     assert ctx.warnings == ["'u' was converted to text because '1,5' isn't an integer"]
 
 
+@pytest.mark.parametrize("dtype", [pl.Int64, pl.UInt64, pl.Int128, pl.UInt8])
+@pytest.mark.parametrize("text", ["1.00000000000000001", "4,9999999999999999", "9223372036854775806,5", "1e-400"])
+def test_replace_reads_decimal_places_that_a_decimal_number_loses_as_no_whole_number(act, dtype, text):
+    """In a column of whole numbers Filter rows finds no cell equal to such a number, and Fill empty
+    values stops: Replace rounded it (the cell got 1, 5, 9223372036854775807 or 0, without a word).
+    It is no whole number, as 1,5 isn't: the column becomes text, with the warning, as for 1,5."""
+    df = pl.DataFrame({"V": pl.Series([0, 5, 7], dtype=dtype)})
+    for find, new in ((text, "1"), ("5", text)):
+        ctx = StubContext()
+        out = replace(act, df, ["V"], [(find, new)], ctx, match="whole")
+        assert out["V"].dtype == pl.String and ctx.warnings == [f"'V' was converted to text because '{text}' isn't an integer"]
+        assert out["V"].to_list() == (["0", "5", "7"] if find == text else ["0", text, "7"])
+    assert act("rows.filter", df, {"conditions": [{"column": "V", "operator": "=", "value": text}]}).is_empty()
+
+
 def replaced_rows(out: pl.DataFrame) -> list[int]:
     """The numbers N of the rows whose D Replace made 2000-01-01."""
     return [n for n, d in zip(out["N"], out["D"], strict=True) if d is not None and d.year == 2000]
