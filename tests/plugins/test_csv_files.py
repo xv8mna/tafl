@@ -1226,6 +1226,19 @@ def test_iso_8601_with_the_offset_writes_a_column_with_a_time_zone(act, tmp_path
     assert out["V"].to_list() == ["2025-12-31T08:30:15+01:00"]
 
 
+@pytest.mark.parametrize(("fmt", "text"), [("Q%q", "Q4"), ("%q", "4")])
+def test_the_quarter_alone_is_a_part_of_a_date(act, tmp_path, fmt, text):
+    """%q writes the quarter: the export wrote it in 0.7.0; it stopped as a format that writes no
+    part of a date, as the two dates it was tried on were in one quarter. Change type too."""
+    assert dtypes.format_problem(fmt) is None
+    df = pl.DataFrame({"V": [dt.datetime(2025, 12, 31, 8, 30)]})
+    out = act("columns.change_type", df, {"columns": [{"column": "V", "type": "text", "format": fmt}]})
+    assert out["V"].to_list() == [text]
+    path = tmp_path / "out.csv"
+    act("csv.export", df, {"file": str(path), "datetime_format": fmt})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["V", text]
+
+
 @pytest.mark.parametrize(
     ("fmt", "written"),
     [("%d.%m.%Y %H:%M %Z", "31.12.2025 08:30 CET"), ("%Y-%m-%d %H:%M%z", "2025-12-31 08:30+0100"), ("%H:%M%:z", "08:30+01:00"), ("%+", "2025-12-31T08:30:15+01:00")],

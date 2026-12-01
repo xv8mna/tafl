@@ -719,6 +719,14 @@ def test_dates_to_text_write_letters_of_other_scripts_in_quotes(act, fmt, text):
     assert change(act, moments, "When", "text", fmt).to_list() == [text]
 
 
+def test_the_zone_name_alone_writes_no_part_of_a_date(act):
+    """The two dates that a format is tried on are both in winter time: the name of the zone is the
+    same for both (CET), as for most values of a column."""
+    zoned = pl.DataFrame({"V": [dt.datetime(2025, 12, 31, 8, 30)]}).with_columns(pl.col("V").dt.replace_time_zone("Europe/Berlin"))
+    with pytest.raises(ActionError, match="^V: the format '%Z' writes no part of a date"):
+        change(act, zoned, "V", "text", "%Z")
+
+
 @pytest.mark.parametrize("dtype", [pl.Date, pl.Datetime("us")], ids=["date", "date-time"])
 def test_dates_to_text_with_a_format_that_polars_cant_write_stops_the_step(act, dtype):
     """Fractions of a second have 3, 6 or 9 digits (.000): ss.00 is a date format that can't be

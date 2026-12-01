@@ -161,8 +161,9 @@ def letters_without_codes(fmt: str) -> list[str]:
     return found
 
 
-# Two date-times that differ in every part that a date format writes, also in AM/PM and the weekday
-_FORMAT_SAMPLES = pl.Series(["2001-02-03 04:05:06.789012", "2002-03-04 17:16:17.891234"]).str.to_datetime("%Y-%m-%d %H:%M:%S%.f")
+# Two date-times that differ in every part that a date format writes, also in AM/PM, the weekday and
+# the quarter (%q); both in winter time, so that a zone's name alone (%Z) writes no part of a date
+_FORMAT_SAMPLES = pl.Series(["2001-02-03 04:05:06.789012", "2002-11-04 17:16:17.891234"]).str.to_datetime("%Y-%m-%d %H:%M:%S%.f")
 
 
 def format_problem(fmt: str, dates: bool = False) -> str | None:

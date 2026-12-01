@@ -399,8 +399,9 @@ def _whole_of_decimals(s: pl.Series) -> pl.Series:
     return s.alias("value").to_frame().select(rounded.cast(pl.Int64, strict=False).alias(s.name)).to_series()
 
 
-# Two date-times that differ in every part that a date format writes, also in AM/PM and the weekday
-_SAMPLES = pl.Series(["2001-02-03 04:05:06.789012", "2002-03-04 17:16:17.891234"]).str.to_datetime("%Y-%m-%d %H:%M:%S%.f")
+# Two date-times that differ in every part that a date format writes, also in AM/PM, the weekday and
+# the quarter (%q); both in winter time, so that a zone's name alone (%Z) writes no part of a date
+_SAMPLES = pl.Series(["2001-02-03 04:05:06.789012", "2002-11-04 17:16:17.891234"]).str.to_datetime("%Y-%m-%d %H:%M:%S%.f")
 _FORMATS: dict[tuple[str, bool, str | None], tuple[str, bool]] = {}  # the date formats checked so far: see _format_check
 
 
