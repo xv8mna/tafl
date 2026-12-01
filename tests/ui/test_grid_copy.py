@@ -6,8 +6,9 @@ import polars as pl
 from PySide6.QtCore import QItemSelection, QItemSelectionModel
 from PySide6.QtWidgets import QApplication
 
-from tafl.ui import data_panel
+from tafl.ui import data_panel, frame_model
 from tafl.ui.data_panel import DataPanel
+from tafl.ui.frame_model import FrameModel
 
 
 def grid(session, df: pl.DataFrame) -> DataPanel:
@@ -89,3 +90,26 @@ def test_too_many_cells_are_refused_with_a_message(session, qtbot, monkeypatch):
 def test_the_window_shows_the_message(window, session):
     window.data_panel.status_message.emit("Copied 3 cells")
     assert window.statusBar().currentMessage() == "Copied 3 cells"
+
+
+def test_a_row_of_thousands_of_time_span_columns_is_copied_in_one_go(qapp, monkeypatch):
+    """Polars writes all time spans of the selection at once: a call for each column took a third
+    of a second for a row of 4,000 such columns, in the window's thread. The text is the same as
+    column by column, also for a selection of several ranges."""
+    spans = {f"S{i}": pl.Series([i * 1_000, None, -20_000_000], dtype=pl.Int64).cast(pl.Duration("ns")) for i in range(4_000)}
+    frame = pl.DataFrame({**spans, "B": [b"\x00\xff", None, b""], "T": ["a\tb", "c", None], "N": [1.5, None, 2.0]})
+    model = FrameModel()
+    model.set_frame(frame)
+    texts = model.copier()
+    columns = [texts(frame.to_series(column)) for column in range(frame.width)]  # each column on its own
+    calls = []
+    written = frame_model.span_texts
+    monkeypatch.setattr(frame_model, "span_texts", lambda values: calls.append(values.name) or written(values))
+    started = time.perf_counter()
+    copied = data_panel.selection_text(frame, [(0, 0, 0, frame.width - 1)], texts)
+    assert time.perf_counter() - started < 1 and calls == []
+    assert copied == "\t".join(column[0] for column in columns)
+    ranges = [(0, 0, 0, 1), (2, 2, 3_999, frame.width - 1)]  # rows 0 and 2; columns 0, 1 and 3,999 on
+    tail = columns[3_999:]
+    rows = [[columns[0][0], columns[1][0], *[""] * len(tail)], ["", "", *(column[2] for column in tail)]]
+    assert data_panel.selection_text(frame, ranges, texts) == "\r\n".join("\t".join(row) for row in rows) and calls == []

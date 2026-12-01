@@ -12,13 +12,13 @@ import math
 import re
 import struct
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import polars as pl
 from PySide6.QtCore import QAbstractTableModel, QLocale, QModelIndex, QPersistentModelIndex, Qt
 
-from tafl.api import col
+from tafl.api import selector
 from tafl.api.dtypes import text_expr, type_label
 
 from .labels import LONG_TIP_LINES, tooltip_text
@@ -136,9 +136,9 @@ class FrameModel(QAbstractTableModel):
         self._blocks.clear()
         schema = df.schema if df is not None else {}
         # Time spans are written by Polars, with their nanoseconds: Python's values end at the microsecond
-        spans = {name for name, t in schema.items() if t == pl.Duration}
-        self._as_text = [text_expr(col(name), schema[name]) for name in spans]
-        self._formatters = [_as_it_is if name in spans else self.display.formatter(t) for name, t in schema.items()]
+        spans = [name for name, t in schema.items() if t == pl.Duration]
+        self._as_text = [text_expr(selector(spans), pl.Duration)] if spans else []  # one expression: quicker for many
+        self._formatters = [_as_it_is if t == pl.Duration else self.display.formatter(t) for t in schema.values()]
         self._numeric = [t.is_numeric() for t in schema.values()]
         self._headers = [f"{name}\n{type_label(t)}" for name, t in schema.items()]
         self._tooltips = [f"{name}  ({t})" for name, t in schema.items()]
@@ -216,6 +216,8 @@ class FrameModel(QAbstractTableModel):
                 return lambda value: excel_text(_text_of(value))
             if dtype == pl.Binary:  # all the bytes
                 return hex_text
+            if dtype == pl.Duration:  # its texts already (see texts and spans_as_text)
+                return _as_it_is
             return str if dtype.is_nested() else self.display.formatter(dtype)
 
         full = {name: whole(dtype) for name, dtype in self._df.schema.items()}
@@ -227,6 +229,17 @@ class FrameModel(QAbstractTableModel):
             return ["" if value is None else show(value) for value in column.to_list()]
 
         return texts
+
+
+def spans_as_text(block: pl.DataFrame, columns: Iterable[int]) -> pl.DataFrame:
+    """``block`` with its time spans in ``columns`` (by number) as the texts that the grid shows,
+    with one call of Polars, and one expression, for all of them: a call for each column took a
+    third of a second for a row of 4,000 such columns. A copier takes these texts as they are (see
+    FrameModel.copier)."""
+    schema = block.schema
+    wanted = set(columns)
+    spans = [name for number, (name, dtype) in enumerate(schema.items()) if number in wanted and dtype == pl.Duration]
+    return block.with_columns(text_expr(selector(spans), pl.Duration)) if spans else block  # (one expression for all)
 
 
 def _tiny(value: float, single: bool) -> str:

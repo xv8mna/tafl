@@ -30,7 +30,7 @@ from tafl.core import Status
 from . import theme
 from .filter_pane import FilterPane
 from .filters import Filter, apply, fingerprint, stored_values
-from .frame_model import FrameModel
+from .frame_model import FrameModel, spans_as_text
 from .labels import ElidedLabel, WrappedLabel
 from .session import PROTECTED, Session, count, first_error, missing_settings, size_text, waiting_text
 from .worker import Worker
@@ -405,6 +405,7 @@ def selection_text(
         rows = sorted(set().union(*(range(top, bottom + 1) for top, bottom, _, _ in ranges)))
         block = frame.select(pl.all().gather(rows))
         columns = sorted(set().union(*(range(left, right + 1) for _, _, left, right in ranges)))
+    block = spans_as_text(block, columns)  # all time spans at once
     cells = []
     for column in columns:
         if cancel is not None and cancel.is_set():
