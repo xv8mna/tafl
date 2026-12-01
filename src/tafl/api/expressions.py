@@ -172,7 +172,6 @@ _NEEDED = {
 }
 _NO_TABLE = re.compile(r'Table with name "?([^"!]+?)"? does not exist!(?: Did you mean "([^"]+)"\?)?')
 _TYPED_LITERALS = {"date", "timestamp", "timestamptz", "time", "timestamp_ns", "time_ns", "interval"}
-_DATES_NOW = {"today", "now", "getdate", "current_date", "current_timestamp", "current_localtimestamp"}
 _TEMPORAL = re.compile(r"(?:DATE|TIME|TIMESTAMP|INTERVAL)\b|TIME_NS|TIMESTAMP_")
 _NUMERIC = re.compile(r"(?:U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOUBLE|DECIMAL|BIGNUM)\b")
 _ARITHMETIC = {"+", "-", "*", "/", "//", "%", "**", "^"}
@@ -725,8 +724,9 @@ def _wider(
 
 
 def _texts(df: pl.DataFrame) -> list[str]:
-    """The columns of text: _clean_error names them in a hint."""
-    return [name for name, dtype in df.schema.items() if dtype == pl.String]
+    """The columns of text, also of categories (DuckDB gets them as text): _clean_error names them
+    in a hint."""
+    return [name for name, dtype in df.schema.items() if _polars_family(dtype) == "text"]
 
 
 def _holds_times(dtype: pl.DataType) -> bool:
@@ -1475,7 +1475,7 @@ def _clean_error(
     cast = _DECIMAL_CAST.search(text)
     if cast and cast.group(1) == "38":  # two exact decimals whose values need more than 38 digits together
         return f"Formula error: {_TOO_LONG}\nFormula: {formula}"
-    hint = _nanosecond_hint(formula, nanos) if _TIME_MIX.search(text) else _text_hint(text, raw, formula, texts)
+    hint = _nanosecond_hint(formula, nanos) if _TIME_MIX.search(text) else _text_hint(text, raw, formula, texts, schema or {})
     if not hint and not _whole_for_fine_date_times(text, formula, schema or {}):
         hint = _not_convertible(text, schema or {}) or _other_types(text, raw, formula, schema or {})
     if hint:
@@ -1497,20 +1497,24 @@ def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.
     return any(dtype == pl.Datetime and dtype.time_unit in ("ms", "ns") and _fold(name) in named for name, dtype in schema.items())
 
 
-def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str | None:
+def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str], schema: Mapping[str, pl.DataType]) -> str | None:
     """For a function or an operator that gets text where it needs a date or a number: which
     columns hold text, and what to do; for values of two other types that DuckDB doesn't mix, which
-    they are. None when the variants nearest to the values want a value changed that is not a text
-    (see _wrong_argument). ``raw``: DuckDB's whole message, with the variants of the function it lists."""
+    they are. A column is named only when it is all of a value that fails (not [Num] in
+    LEFT([Num], 1) > [n]); else the message says what to write for the value. None where it is not
+    known which value fails, or when the variants nearest to the values want a value changed that is
+    not a text (see _wrong_argument). ``raw``: DuckDB's whole message, with the variants of the
+    function it lists; ``texts``: the columns of text; ``schema``: the types of the columns."""
     compare = _COMPARE.search(text) or _MIX.search(text) or _COMBINE.search(text)
     if compare:  # [Date] > DATE '2025-01-01', [Date] BETWEEN DATE ... AND ..., COALESCE([Date], DATE ...)
         kinds = [compare.group(1), compare.group(2)]
-        if "VARCHAR" in kinds and any(_TEMPORAL.match(kind) for kind in kinds):  # with the type of the other value
-            other = next(kind for kind in kinds if kind != "VARCHAR").strip().upper()
+        where = "compare" if compare.re is _COMPARE else compare.group(3).split()[0].upper() if compare.re is _MIX else ""
+        other = next((kind for kind in kinds if kind != "VARCHAR"), "").strip().upper()
+        if "VARCHAR" in kinds and _TEMPORAL.match(other):  # with the type of the other value
             what, cast = _AS_TEMPORAL.get(other, ("a time" if other.startswith("TIME") else "a date-time", None))
-            return _needs(what, None, _compared_texts(formula, texts) or _only_text(formula, texts), cast=cast)
-        if "VARCHAR" in kinds and any(_NUMERIC.match(kind.removesuffix("_LITERAL")) for kind in kinds):  # [Name] > 5
-            return _needs("numbers", None, _compared_texts(formula, texts, numbers=True) or _only_text(formula, texts))
+            return _needs(what, None, _compared_texts(formula, schema, where, _family(other)), cast=cast)
+        if "VARCHAR" in kinds and _NUMERIC.match(other.removesuffix("_LITERAL")):  # [Name] > 5
+            return _needs("numbers", None, _compared_texts(formula, schema, where, "number"))
         if compare.re is _COMPARE:  # values of two other types: see _other_types
             return None
         return _mixed(kinds, compare.group(3) if compare.re is _MIX else "", formula)
@@ -1525,29 +1529,74 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str |
     listed = raw.partition("Candidate functions:")[2]
     variants = [_types(found) for found in re.findall(r"^\s+\S+?\((.*)\) -> ", listed, re.M)]
     operator = name in _ARITHMETIC
+    if operator and not _operator_written(formula, name):  # DuckDB's ROUND_EVEN([f], [Name]) adds 1 to [Name] itself
+        return None
     function = None if operator else _written_name(formula, name)
     if not operator and function is None:  # a function that the formula doesn't call by this name
         return _in_a_list(formula, name, variants)
-    near = _nearest(kinds, variants)
-    places = sorted(near[0]) if near is not None and all(kinds[place] == "VARCHAR" for place in near[0]) else []
-    if near is not None and any(_family(kinds[place]) != "text" for place in near[0]):  # a value that is no text is wrong:
-        return None  # REPLACE([s], [Day], 'x') needs text for [Day], and [s] is right there
-    columns = _text_at(formula, name, places, len(kinds), operator, texts) or _text_columns(formula, texts, name)
-    if any(_TEMPORAL.match(kind) for kind in kinds if kind != "VARCHAR") or (
-        variants and all(any(_TEMPORAL.match(kind) for kind in variant) for variant in variants)
-    ):
-        return _needs("a date", function, columns, cast="DATE")
+    wanted: list[str] = []  # the types that the variants nearest to the values want where they fail
+    if call.group(2):  # DuckDB can't choose between the variants it lists, which all take these values: the texts
+        places = [place for place, kind in enumerate(kinds) if kind == "VARCHAR"]  # (STRFTIME([s], '%Y'))
+    else:
+        near = _nearest(kinds, variants)
+        if near is None or any(_family(kinds[place]) != "text" for place in near[0]):
+            return None  # it isn't known which value fails, or a value that is no text does (REPLACE([s], [Day], 'x'))
+        places = sorted(place for place in near[0] if kinds[place] == "VARCHAR")
+        wanted = [variant[place] for variant in near[1] for place in sorted(near[0])]
+    columns = _text_at(formula, name, places, len(kinds), operator, texts)
+    other = kinds[1 - places[0]].strip().upper() if name in ("+", "-") and len(kinds) == 2 and len(places) == 1 else None
+    if wanted:
+        temporal = _temporal_need(wanted, other, first=bool(places) and places[0] == 0)
+    elif variants and all(any(_TEMPORAL.match(kind) for kind in variant) for variant in variants):
+        temporal = ("a date", "DATE")
+    else:
+        temporal = None
+    if temporal is not None:
+        return _needs(temporal[0], function, columns, cast=temporal[1])
+    if other is not None and _TEMPORAL.match(other):  # [Day] + [s]: none of a date, a time or a time span
+        return None
     if name == "+":
         return _needs("numbers to add", None, columns)
     if operator or (variants and all(any(_NUMERIC.match(kind) for kind in variant) for variant in variants)) or _for_numbers(variants):
-        wanted = [variant[place] for variant in (near[1] if places else []) for place in places]
-        whole = bool(wanted) and all(_WHOLE.match(kind) for kind in wanted)
+        numbers = [kind for kind in wanted if _NUMERIC.match(kind)]
+        whole = bool(numbers) and all(_WHOLE.match(kind) for kind in numbers)
         if whole:  # LEFT([s], [Name]): CAST AS DOUBLE gives no variant of LEFT; one of the type it takes does
-            cast = wanted[0] if len(set(wanted)) == 1 else "BIGINT" if "BIGINT" in wanted else None
+            cast = numbers[0] if len(set(numbers)) == 1 else "BIGINT" if "BIGINT" in numbers else None
         else:
-            cast = "DOUBLE" if not wanted or "DOUBLE" in wanted else wanted[0] if len(set(wanted)) == 1 else None
+            cast = "DOUBLE" if not numbers or "DOUBLE" in numbers else numbers[0] if len(set(numbers)) == 1 else None
         return _needs("whole numbers" if whole else "numbers", function, columns, cast=cast)
     return None
+
+
+def _temporal_need(wanted: list[str], other: str | None, first: bool) -> tuple[str, str] | None:
+    """What a text must be where the variants nearest to the values want the types ``wanted``, when
+    that is a date, a date-time, a time or a time span, and the type of the CAST that makes it one.
+    ``other``: the type of the other value of + or -, and ``first``: whether the text is the value
+    before it. A text before a time span is a date that moves ([Date] + INTERVAL 1 MONTH); else, where
+    the variants take the kind of the other value, the text gets its type ([Day] - [s]: a date,
+    [Span] + [s]: a time span), else a time span where they take one ([When] + [s]). Without such a
+    value: a date where the variants take dates (YEAR, DATE_DIFF), else times or time spans alone."""
+    types = {kind.strip().upper() for kind in wanted}
+    if other is not None and _TEMPORAL.match(other):
+        if first and _family(other) == "span" and any(_family(kind) in ("date", "date-time") for kind in types):
+            return ("a date", "DATE")
+        if any(_family(kind) == _family(other) for kind in types) and other in _AS_TEMPORAL:
+            return _AS_TEMPORAL[other]
+        return _AS_TEMPORAL["INTERVAL"] if "INTERVAL" in types else None
+    if not types or not all(_TEMPORAL.match(kind) for kind in types):
+        return None
+    families = {_family(kind) for kind in types}
+    if families & {"date", "date-time"}:
+        return ("a date", "DATE")
+    if families == {"span"}:
+        return _AS_TEMPORAL["INTERVAL"]
+    return ("a time", "TIME") if families == {"time"} else None
+
+
+def _operator_written(formula: str, operator: str) -> bool:
+    """Whether the formula writes this operator of DuckDB's message: a function of DuckDB can use one
+    itself (ROUND_EVEN([f], [Name]) adds 1 to [Name])."""
+    return any(t.kind == "operator" and formula[t.start : t.end] == operator for t in tokenize(formula))
 
 
 _WHOLE = re.compile(r"U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)$")  # the types of whole numbers in DuckDB's lists
@@ -1613,24 +1662,17 @@ def _nearest(given: list[str], variants: list[list[str]]) -> tuple[frozenset[int
 
 
 def _text_at(formula: str, name: str, places: list[int], count: int, operator: bool, texts: Sequence[str]) -> list[str]:
-    """The columns of text that are the whole values at these ``places`` of the function or operator
-    ``name`` (of ``count`` values) where the formula writes it: [Name] in LEFT([s], [Name])."""
+    """The columns of text that are all of the value at these ``places`` of the function or operator
+    ``name`` (of ``count`` values) where the formula writes it, also in parentheses: [Name] in
+    LEFT([s], [Name]) and LEFT([s], ([Name])), not in LEFT([s], LEFT([Name], 1))."""
     by_name = {_fold(text): text for text in texts}
     tokens = tokenize(formula)
     found: list[str] = []
     for place in places:
         for indexes in _written_arguments(formula, name, place, count, operator) or []:
-            if len(indexes) != 1:
-                continue
-            token = tokens[indexes[0]]
-            if token.kind in ("column", "quoted") and token.closed:
-                column = by_name.get(_fold(_name(formula, token)))
-            elif token.kind == "word" and not _is_call(tokens, indexes[0]) and getattr(_next(tokens, indexes[0]), "kind", None) != "string":
-                column = by_name.get(_fold(formula[token.start : token.end]))
-            else:
-                continue
-            if column is not None and column not in found:
-                found.append(column)
+            value = _whole_value(formula, tokens, indexes, by_name)
+            if value is not None and value[0] == "column" and value[1] not in found:
+                found.append(value[1])
     return found
 
 
@@ -1827,6 +1869,8 @@ def _wrong_argument(
         return f"{subject} reads dates and times from text, but {held}{already}"
     if _fold(name) in ("strftime", "strptime", "try_strptime") and "text" in families:  # a format: a text written in the formula
         return f"{subject} needs its format as a text in quotes there, such as '%d.%m.%Y', but {held}"
+    if _fold(name) in ("date_diff", "date_trunc", "date_part", "date_sub") and place == 0 and "text" in families:  # 'day'
+        return f"{subject} needs the part of a date as a text in quotes there, such as 'day', but {held}"
     if column is not None:
         hint = f"{subject} needs {wanted}, but {column} holds {have[1]}"
     else:
@@ -1892,8 +1936,10 @@ def _wanted(families: set[str | None], types: Sequence[str] = ()) -> str:
 def _written_arguments(formula: str, name: str, place: int, count: int, operator: bool) -> list[list[int]] | None:
     """The tokens of the value at ``place`` (of ``count`` values) of each call of the function
     ``name`` (also by another name: DATEDIFF for date_diff), or of each use of the operator, as the
-    formula writes them; None when it writes neither. A call with another number of values (EXTRACT(YEAR
-    FROM ...) for date_part) gives no tokens."""
+    formula writes them; None when it writes neither. The value of an operator is the token next to
+    it, or a group in parentheses there (([Left]) // 5); a column that is a part of a wider value would
+    fail at that value's own operator or function first. EXTRACT(YEAR FROM [Day]) has the values of
+    date_part('year', [Day]); another call with another number of values gives no tokens."""
     tokens = tokenize(formula)
     names = {_fold(name), *_ALIASES.get(_fold(name), ())}
     found: list[list[int]] = []
@@ -1902,13 +1948,55 @@ def _written_arguments(formula: str, name: str, place: int, count: int, operator
         text = formula[token.start : token.end]
         if operator and token.kind == "operator" and text == name:
             written = True
-            side = _previous(tokens, index) if count == 2 and place == 0 else _next_index(tokens, index)
-            found.append([] if side is None else [side])
+            found.append(_operand(formula, tokens, index, before=count == 2 and place == 0))
         elif not operator and token.kind == "word" and _fold(text) in names and _is_call(tokens, index):
             written = True
             values = _call_values(tokens, index)
+            if _fold(text) == "extract" and len(values) == 1:
+                values = _extract_values(formula, tokens, values[0])
             found.append(values[place] if len(values) == count else [])
     return found if written else None
+
+
+def _operand(formula: str, tokens: list[Token], index: int, *, before: bool) -> list[int]:
+    """The places of the tokens of the value right before (``before``) or after the operator at
+    ``index``: one token, a typed value (DATE '2025-01-01') or a group in parentheses; none for the )
+    of a call (UPPER([s]) // 5)."""
+    near = _previous(tokens, index) if before else _next_index(tokens, index)
+    if near is None:
+        return []
+    first = last = near
+    kind = tokens[near].kind
+    if before and kind == "close":
+        opening = _group_before(formula, tokens, near)
+        if opening is None:
+            return []
+        first = opening
+    elif not before and kind == "open":
+        closing = _matching_close(tokens, near)
+        if closing is None:
+            return []
+        last = closing
+    elif before and kind == "string":  # DATE '2025-01-01' - [n]
+        word = _previous(tokens, near)
+        if word is not None and tokens[word].kind == "word" and _fold(formula[tokens[word].start : tokens[word].end]) in _TYPED_LITERALS:
+            first = word
+    elif not before and kind == "word":  # [n] * DATE '2025-01-01'
+        following = _next_index(tokens, near)
+        if following is not None and tokens[following].kind == "string":
+            last = following
+    return [i for i in range(first, last + 1) if tokens[i].kind not in ("space", "comment")]
+
+
+def _extract_values(formula: str, tokens: list[Token], places: list[int]) -> list[list[int]]:
+    """The two values of EXTRACT(part FROM value), the tokens at ``places``: before and after FROM."""
+    depth = 0
+    for at, index in enumerate(places):
+        token = tokens[index]
+        depth += {"open": 1, "close": -1}.get(token.kind, 0)
+        if depth == 0 and token.kind == "word" and _fold(formula[token.start : token.end]) == "from":
+            return [places[:at], places[at + 1 :]]
+    return [places]
 
 
 def _call_values(tokens: list[Token], index: int) -> list[list[int]]:
@@ -1929,24 +2017,16 @@ def _call_values(tokens: list[Token], index: int) -> list[list[int]]:
 
 
 def _column_of(found: list[list[int]], formula: str, schema: Mapping[str, pl.DataType], family: str | None) -> str | None:
-    """The column, as a formula writes it ([Day]), that is the whole of one of these values and holds
-    values of ``family``, if there is one such column; None for an expression, a value written in
-    the formula, or several such columns."""
+    """The column, as a formula writes it ([Day]), that is all of one of these values (also in
+    parentheses) and holds values of ``family``, if there is one such column; None for an expression,
+    a value written in the formula, or several such columns."""
     tokens = tokenize(formula)
     by_name = {_fold(name): name for name in schema}
     columns = set()
     for places in found:
-        if len(places) != 1:
-            continue
-        token = tokens[places[0]]
-        if token.kind in ("column", "quoted") and token.closed:
-            name = by_name.get(_fold(_name(formula, token)))
-        elif token.kind == "word" and not _is_call(tokens, places[0]) and getattr(_next(tokens, places[0]), "kind", None) != "string":
-            name = by_name.get(_fold(formula[token.start : token.end]))
-        else:
-            continue
-        if name is not None and _polars_family(schema[name]) == family:
-            columns.add(name)
+        value = _whole_value(formula, tokens, places, by_name)
+        if value is not None and value[0] == "column" and _polars_family(schema[value[1]]) == family:
+            columns.add(value[1])
     return _written(columns.pop()) if len(columns) == 1 else None
 
 
@@ -2002,9 +2082,8 @@ _TYPED_FAMILIES = {"date": "date", "timestamp": "date-time", "timestamptz": "dat
 
 
 def _side(formula: str, tokens: list[Token], operator: int, step: int, by_name: dict[str, str]) -> tuple[str, str] | None:
-    """The whole value before (``step`` -1) or after (+1) the comparison at ``operator``: ("column",
-    its name), or ("value", its family) for a number, a text, TRUE or FALSE and a typed value such as
-    DATE '2025-01-01'; None for an expression or anything else."""
+    """The whole value before (``step`` -1) or after (+1) the comparison at ``operator``, as
+    _whole_value says it (also in parentheses: ([Day]) > 5); None for an expression or anything else."""
     near = _previous(tokens, operator) if step < 0 else _next_index(tokens, operator)
     if near is None:
         return None
@@ -2018,6 +2097,16 @@ def _side(formula: str, tokens: list[Token], operator: int, step: int, by_name: 
         following = _next_index(tokens, near)
         if following is not None and tokens[following].kind == "string":  # DATE '2025-01-01' after it
             last = following
+    elif token.kind == "close" and step < 0:  # ([Day]) > 5, not the ) of YEAR([Day])
+        opening = _group_before(formula, tokens, near)
+        if opening is None:
+            return None
+        first = opening
+    elif token.kind == "open" and step > 0:  # 5 < ([Day])
+        closing = _matching_close(tokens, near)
+        if closing is None:
+            return None
+        last = closing
     outside = _previous(tokens, first) if step < 0 else _next_index(tokens, last)
     if outside is not None:
         kind = tokens[outside].kind
@@ -2026,23 +2115,7 @@ def _side(formula: str, tokens: list[Token], operator: int, step: int, by_name: 
             kind == "word" and text in _BESIDE
         ):
             return None  # the value is an expression: [End] - [Start] > 30, [Day] > [n] + 1
-    first_token = tokens[first]
-    text = _fold(formula[first_token.start : first_token.end])
-    if first != last:  # a typed value
-        return ("value", _TYPED_FAMILIES[text]) if text in _TYPED_FAMILIES else None
-    if first_token.kind in ("column", "quoted") and first_token.closed:
-        name = by_name.get(_fold(_name(formula, first_token)))
-        return None if name is None else ("column", name)
-    if first_token.kind == "number":
-        return ("value", "number")
-    if first_token.kind == "string":
-        return ("value", "text")
-    if first_token.kind == "word" and not _is_call(tokens, first):
-        if text in ("true", "false"):
-            return ("value", "truth")
-        name = by_name.get(text)
-        return None if name is None else ("column", name)
-    return None
+    return _whole_value(formula, tokens, [i for i in range(first, last + 1) if tokens[i].kind not in ("space", "comment")], by_name)
 
 
 # A value of a type as a formula writes it, for the types whose values a message can show so
@@ -2086,23 +2159,11 @@ def _in_list(formula: str, schema: Mapping[str, pl.DataType], family: str | None
 
 def _value_family(formula: str, tokens: list[Token], places: list[int], schema: Mapping[str, pl.DataType], by_name: dict[str, str]) -> str | None:
     """The family of a value of IN (...) written as these tokens: a number, a text, TRUE or FALSE, a typed
-    value (DATE '2025-01-01') or a column; None for anything else."""
-    if len(places) == 2 and tokens[places[0]].kind == "word" and tokens[places[1]].kind == "string":
-        return _TYPED_FAMILIES.get(_fold(formula[tokens[places[0]].start : tokens[places[0]].end]))
-    if len(places) != 1:
+    value (DATE '2025-01-01') or a column (see _whole_value); None for anything else."""
+    value = _whole_value(formula, tokens, places, by_name)
+    if value is None:
         return None
-    token = tokens[places[0]]
-    text = _fold(formula[token.start : token.end])
-    if token.kind == "number":
-        return "number"
-    if token.kind == "string":
-        return "text"
-    if token.kind == "word" and text in ("true", "false"):
-        return "truth"
-    if token.kind in ("column", "quoted") and token.closed:
-        name = by_name.get(_fold(_name(formula, token)))
-        return None if name is None else _polars_family(schema[name])
-    return None
+    return _polars_family(schema[value[1]]) if value[0] == "column" else value[1]
 
 
 def _polars_family(dtype: pl.DataType) -> str | None:
@@ -2183,54 +2244,145 @@ def _needs(what: str, function: str | None, columns: Sequence[str], cast: str | 
     return f"{subject} {holds} text, not {what}" + (f": {change}" if change else "")
 
 
-def _compared_texts(formula: str, texts: Sequence[str], *, numbers: bool = False) -> list[str]:
-    """The columns of text that the formula compares with a date: with a date or time written in it
-    (DATE '2025-01-01'), with TODAY() and such, or with a column that holds no text. With
-    ``numbers``, those that it compares with a number written in it, or with such a column."""
+def _compared_texts(formula: str, schema: Mapping[str, pl.DataType], where: str, family: str | None) -> list[str]:
+    """The columns of text that the formula compares with a value of ``family`` (DuckDB's other
+    type), or mixes with one: in the sides of a comparison (``where`` "compare"), or in the values of
+    BETWEEN, of COALESCE (also as ISNULL and IFNULL), of CASE (also as IIF and IF) or of GREATEST and
+    LEAST (``where`` empty). A column is named only when it is all of such a value, and when no other
+    comparison or clause can be the one that fails; else none, and the message says what to write
+    for the value: in [n] >= REPEAT([Num], 2) and [n] > [Num] || '0' the text is no column."""
     tokens = tokenize(formula)
-    by_name = {_fold(name): name for name in texts}
+    by_name = {_fold(name): name for name in schema}
+    named: set[tuple[str, ...]] = set()
+    for values in _compared_values(formula, tokens, where, by_name):
+        held = [None if value is None else _polars_family(schema[value[1]]) if value[0] == "column" else value[1] for value in values]
+        if None not in held and not ("text" in held and any(_comparable(kind, family) for kind in held)):
+            continue  # values of known types, not a text with one of the other type: not this one
+        texts = [value[1] for value, kind in zip(values, held, strict=True) if kind == "text" and value is not None and value[0] == "column"]
+        if not texts:
+            return []  # it can be the one, and no column is its text: LEFT([Num], 1) < [n]
+        named.add(tuple(dict.fromkeys(texts)))
+    return list(named.pop()) if len(named) == 1 else []
 
-    def text_column(index: int | None) -> str | None:
-        token = None if index is None else tokens[index]
-        if token is not None and token.kind in ("column", "quoted") and token.closed:
-            return by_name.get(_fold(_name(formula, token)))
-        if token is not None and token.kind == "word" and not _is_call(tokens, index):
-            return by_name.get(_fold(formula[token.start : token.end]))
-        return None
 
-    def a_date(index: int | None) -> bool:
-        token = None if index is None else tokens[index]
-        if token is None:
-            return False
-        if numbers:  # 5, or a column that holds no text
-            return token.kind == "number" or (token.kind in ("column", "quoted") and token.closed and _fold(_name(formula, token)) not in by_name)
-        text = _fold(formula[token.start : token.end])
-        if token.kind == "string":  # the text of DATE '2025-01-01'
-            before = _previous(tokens, index)
-            return before is not None and _fold(formula[tokens[before].start : tokens[before].end]) in _TYPED_LITERALS
-        if token.kind == "word" and text in _TYPED_LITERALS:
-            following = _next(tokens, index)
-            return following is not None and following.kind == "string"
-        if token.kind == "word" and text in _DATES_NOW:
-            return True
-        if token.kind == "close":  # TODAY(): the word before its (
-            opening = _matching_open(tokens, index)
-            word = _previous(tokens, opening) if opening is not None else None
-            return word is not None and _fold(formula[tokens[word].start : tokens[word].end]) in _DATES_NOW
-        return token.kind in ("column", "quoted") and token.closed and _fold(_name(formula, token)) not in by_name
+def _comparable(kind: str | None, family: str | None) -> bool:
+    """Whether a value of the family ``kind`` counts as one of ``family`` in a comparison (a date
+    also as one of date-times)."""
+    return kind is not None and (kind == family or {kind, family} == {"date", "date-time"})
 
-    found = []
+
+def _compared_values(formula: str, tokens: list[Token], where: str, by_name: dict[str, str]) -> list[list[tuple[str, str] | None]]:
+    """The values of each comparison of the formula (``where`` "compare"), or of each clause of
+    DuckDB's message (BETWEEN, COALESCE, CASE; empty for GREATEST and LEAST), each as _whole_value
+    says it."""
+    calls = () if where == "compare" else _WRITTEN_AS.get(where, ())
+    groups: list[list[tuple[str, str] | None]] = []
     for index, token in enumerate(tokens):
-        if token.kind == "operator" and formula[token.start : token.end] in ("=", "==", "<>", "!=", "<", ">", "<=", ">="):
-            left, right = _previous(tokens, index), _next_index(tokens, index)
-            found += [name for side, other in ((left, right), (right, left)) if (name := text_column(side)) and a_date(other)]
-    return list(dict.fromkeys(found))
+        text = _fold(formula[token.start : token.end])
+        if where == "compare" and token.kind == "operator" and text in _COMPARISONS:
+            groups.append([_side(formula, tokens, index, -1, by_name), _side(formula, tokens, index, 1, by_name)])
+        elif token.kind != "word":
+            continue
+        elif where == "BETWEEN" and text == "between":
+            groups.append(_between_values(formula, tokens, index, by_name))
+        elif where == "CASE" and text == "case":
+            groups.append([_whole_value(formula, tokens, places, by_name) for places in _case_values(formula, tokens, index)])
+        elif text in calls and _is_call(tokens, index):
+            values = _call_values(tokens, index)
+            if text in ("iif", "if"):  # IIF(condition, value, value)
+                values = values[1:]
+            groups.append([_whole_value(formula, tokens, places, by_name) for places in values])
+    return groups
 
 
-def _only_text(formula: str, texts: Sequence[str]) -> list[str]:
-    """The column of text that the formula names, if it names only one."""
-    named = _text_columns(formula, texts, None)
-    return named if len(named) == 1 else []
+def _between_values(formula: str, tokens: list[Token], index: int, by_name: dict[str, str]) -> list[tuple[str, str] | None]:
+    """The three values of the BETWEEN at ``index``, each as _whole_value says it: the one before it
+    (also before NOT BETWEEN) and its two bounds."""
+    before = _previous(tokens, index)
+    is_not = before is not None and tokens[before].kind == "word" and _fold(formula[tokens[before].start : tokens[before].end]) == "not"
+    first = _side(formula, tokens, before if is_not and before is not None else index, -1, by_name)
+    bounds: list[list[int]] = [[]]
+    depth = 0
+    for inner in range(index + 1, len(tokens)):
+        token = tokens[inner]
+        if token.kind in ("space", "comment"):
+            continue
+        word = _fold(formula[token.start : token.end]) if token.kind == "word" else ""
+        depth += {"open": 1, "close": -1}.get(token.kind, 0)
+        if depth < 0 or (depth == 0 and (token.kind == "comma" or word in ("or", "then", "else", "end", "when"))):
+            break
+        if depth == 0 and word == "and":
+            if len(bounds) == 2:
+                break
+            bounds.append([])
+            continue
+        bounds[-1].append(inner)
+    return [first, *(_whole_value(formula, tokens, places, by_name) for places in bounds)]
+
+
+def _case_values(formula: str, tokens: list[Token], index: int) -> list[list[int]]:
+    """The tokens of each value that the CASE at ``index`` gives: after THEN and after ELSE."""
+    values: list[list[int]] = []
+    current: list[int] | None = None
+    depth = nested = 0
+    for inner in range(index + 1, len(tokens)):
+        token = tokens[inner]
+        if token.kind in ("space", "comment"):
+            continue
+        word = _fold(formula[token.start : token.end]) if token.kind == "word" else ""
+        depth += {"open": 1, "close": -1}.get(token.kind, 0)
+        if depth < 0:
+            break
+        if depth == 0 and word == "case":
+            nested += 1
+        elif depth == 0 and word == "end" and nested:
+            nested -= 1
+        elif depth == 0 and word in ("when", "then", "else", "end"):
+            if current is not None:
+                values.append(current)
+            current = [] if word in ("then", "else") else None
+            if word == "end":
+                break
+            continue
+        if current is not None:
+            current.append(inner)
+    return values
+
+
+def _whole_value(formula: str, tokens: list[Token], places: list[int], by_name: dict[str, str]) -> tuple[str, str] | None:
+    """The value written as the tokens at ``places``, also in parentheses (([Day]) is [Day]):
+    ("column", its name in ``by_name``), or ("value", its family) for a number, a text, TRUE or FALSE
+    and a typed value such as DATE '2025-01-01'; None for an expression or anything else."""
+    places = _unwrapped(tokens, places)
+    if len(places) == 2 and tokens[places[0]].kind == "word" and tokens[places[1]].kind == "string":  # DATE '2025-01-01'
+        family = _TYPED_FAMILIES.get(_fold(formula[tokens[places[0]].start : tokens[places[0]].end]))
+        return None if family is None else ("value", family)
+    if len(places) != 1:
+        return None
+    token = tokens[places[0]]
+    text = _fold(formula[token.start : token.end])
+    if token.kind in ("column", "quoted") and token.closed:
+        name = by_name.get(_fold(_name(formula, token)))
+        return None if name is None else ("column", name)
+    if token.kind == "number":
+        return ("value", "number")
+    if token.kind == "string":
+        return ("value", "text")
+    if token.kind == "word" and not _is_call(tokens, places[0]) and getattr(_next(tokens, places[0]), "kind", None) != "string":
+        if text in ("true", "false"):
+            return ("value", "truth")
+        name = by_name.get(text)  # not DATE of DATE '2025-01-01'
+        return None if name is None else ("column", name)
+    return None
+
+
+def _unwrapped(tokens: list[Token], places: list[int]) -> list[int]:
+    """The places of a value's tokens without the parentheses around all of it: ([Name]) is [Name]."""
+    while len(places) > 2 and tokens[places[0]].kind == "open" and tokens[places[-1]].kind == "close":
+        if _matching_open(tokens, places[-1]) != places[0]:
+            break  # ([a]) + ([b]): two values
+        places = places[1:-1]
+    return places
 
 
 def _matching_open(tokens: list[Token], index: int) -> int | None:
@@ -2243,41 +2395,24 @@ def _matching_open(tokens: list[Token], index: int) -> int | None:
     return None
 
 
-def _text_columns(formula: str, texts: Sequence[str], function: str | None) -> list[str]:
-    """The columns of text that a function (DuckDB's name) or an operator gets in the formula; when
-    there are none, the columns of text that the formula names."""
-    tokens = tokenize(formula)
-    by_name = {_fold(name): name for name in texts}  # DuckDB ignores the case of A-Z in names
+def _matching_close(tokens: list[Token], index: int) -> int | None:
+    """The ) of the ( at ``index``."""
+    depth = 0
+    for after in range(index, len(tokens)):
+        depth += {"open": 1, "close": -1}.get(tokens[after].kind, 0)
+        if depth == 0:
+            return after
+    return None
 
-    def column(index: int | None) -> str | None:
-        if index is None:
-            return None
-        token = tokens[index]
-        if token.kind in ("column", "quoted") and token.closed:
-            return by_name.get(_fold(_name(formula, token)))
-        if token.kind == "word" and not _is_call(tokens, index):
-            following = _next(tokens, index)
-            if following is None or following.kind != "string":  # not DATE '2025-01-01'
-                return by_name.get(_fold(formula[token.start : token.end]))
+
+def _group_before(formula: str, tokens: list[Token], index: int) -> int | None:
+    """The ( of the group in parentheses that ends with the ) at ``index``; None for the ) of a call
+    (YEAR([Day])) and for a ) without its (."""
+    opening = _matching_open(tokens, index)
+    word = None if opening is None else _previous(tokens, opening)
+    if opening is None or (word is not None and tokens[word].kind == "word" and _fold(formula[tokens[word].start : tokens[word].end]) not in _BESIDE):
         return None
-
-    found: list[str | None] = []
-    names = {function, *_ALIASES.get(function, ())} if function else set()
-    for index, token in enumerate(tokens):
-        text = formula[token.start : token.end]
-        if token.kind == "operator" and text == function:
-            found += [column(_previous(tokens, index)), column(_next_index(tokens, index))]
-        elif token.kind == "word" and _fold(text) in names and _is_call(tokens, index):
-            depth = 0
-            for inner in range(_next_index(tokens, index) or index, len(tokens)):
-                depth += {"open": 1, "close": -1}.get(tokens[inner].kind, 0)
-                if depth == 0:
-                    break
-                if depth == 1:
-                    found.append(column(inner))
-    if not any(found):
-        found = [column(index) for index in range(len(tokens))]
-    return list(dict.fromkeys(name for name in found if name is not None))
+    return opening
 
 
 def _types(arguments: str) -> list[str]:

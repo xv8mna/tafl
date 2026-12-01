@@ -1159,8 +1159,11 @@ def test_values_of_two_types_that_cant_be_compared_say_which_they_are(formula, m
         ("CAST([Name] AS DATE)", "[Name] holds texts that are not dates, such as 'x', but the formula uses its values as dates: "
          "change its type before this step, or write TRY_CAST([Name] AS DATE)"),
         ("CAST([Name] AS TIMESTAMP)", "[Name] holds texts that are not date-times, such as 'x'"),
-        ("CAST([Name] AS TIME)", "[Name] holds texts that are not times, such as 'x'"),
-        ("[Day] + CAST([Name] AS INTERVAL)", "[Name] holds texts that are not time spans, such as 'x'"),
+        # Change type makes no times or time spans: only TRY_CAST
+        ("CAST([Name] AS TIME)", "[Name] holds texts that are not times, such as 'x', but the formula uses its values as times: "
+         "write TRY_CAST([Name] AS TIME), which makes such texts empty"),
+        ("[Day] + CAST([Name] AS INTERVAL)", "[Name] holds texts that are not time spans, such as 'x', but the formula uses its "
+         "values as time spans: write TRY_CAST([Name] AS INTERVAL), which makes such texts empty"),
         ("[n] + 'x'", "'x' is not a whole number, but the formula needs a whole number there"),
         ("IIF([n] > 1, [Day], 'x')", "'x' is not a date, but the formula needs a date there"),
         ("[n] = '" + "y" * 40 + "'", "'" + "y" * 29 + "…' is not a whole number"),
@@ -1266,7 +1269,7 @@ OTHER_TYPES = pl.DataFrame(
         ("STRUCT_EXTRACT([n], 'a')", "STRUCT_EXTRACT needs records, but [n] holds whole numbers"),
         ("DATE_DIFF('day', [Day], 5)", "DATE_DIFF gets a whole number where it needs dates"),
         ("datediff('day', [Day], 5)", "datediff gets a whole number where it needs dates"),
-        ("EXTRACT(YEAR FROM [n])", "EXTRACT gets a whole number where it needs dates, times or time spans"),
+        ("EXTRACT(YEAR FROM [n])", "EXTRACT needs dates, times or time spans, but [n] holds whole numbers"),  # the value after FROM
         ("MAX([Day]) OVER () * 2", "* gets a date where it needs numbers or time spans"),
         ("ABS([Day] + 1)", "ABS gets a date where it needs numbers"),
     ],
@@ -1358,6 +1361,11 @@ def test_the_message_of_a_function_names_a_value_only_when_it_is_sure():
         ("ROUND([Name], [n])", "No function matches the given name and argument types 'round(VARCHAR, BIGINT)'"),  # both wrong
         ("[Name] * [Day]", "No function matches the given name and argument types '*(VARCHAR, DATE)'"),
         ("LEFT([Day], [Name])", "No function matches the given name and argument types 'left(DATE, VARCHAR)'"),
+        # DuckDB's ROUND_EVEN adds 1 to its second value: the formula writes no + (it said "to join text use ||")
+        ("ROUND_EVEN([f], [Name])", "No function matches the given name and argument types '+(VARCHAR, INTEGER_LITERAL)'"),
+        # the text or the date can be wrong (it said "CONTAINS needs a date ... write CAST([Name] AS DATE)")
+        ("CONTAINS([Name], [Day])", "No function matches the given name and argument types 'contains(VARCHAR, DATE)'"),
+        ("LEFT([Name])", "No function matches the given name and argument types 'left(VARCHAR)'"),  # no LEFT of one value
     ],
 )
 def test_messages_of_duckdb_that_stay_as_they_are(formula, start):
@@ -1448,6 +1456,13 @@ def test_a_typed_date_is_not_the_column_date():
          "such as DATE '2025-12-31'"),  # a comparison of a column of a third type
         ("[Store] = 1 AND [Day] > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, "
          "such as DATE '2025-12-31'"),  # a right comparison of a column of one of the two types
+        ("NOT [Day] > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, such as "
+         "DATE '2025-12-31'"),  # NOT before a whole value
+        ("([Day]) > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, such as DATE "
+         "'2025-12-31'"),  # a column in parentheses is all of the value
+        ("5 < (([Day]))", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, such as "
+         "DATE '2025-12-31'"),
+        ("YEAR([Day]) > DATE '2025-01-01'", "a whole number and a date can't be compared"),  # the ( ) of a call: no column
     ],
 )
 def test_messages_that_take_the_types_of_columns_into_account(formula, expected):
@@ -1465,6 +1480,11 @@ ADVISED = pl.DataFrame(
         "When": [dt.datetime(2025, 1, 1, 8), None],
         "T": [dt.time(8), None],
         "Ls": [["1", "2"], ["x"]],
+        "Cat": pl.Series(["2", "3"], dtype=pl.Categorical),
+        "En": pl.Series(["2", "3"], dtype=pl.Enum(["2", "3"])),
+        "DayTxt": ["2025-01-31", "2024-12-01"],
+        "Span": [dt.timedelta(hours=1), None],
+        "SpanTxt": ["1 hour", "2 days"],
     }
 )
 
@@ -1490,16 +1510,61 @@ ADVISED = pl.DataFrame(
          "and false 0", "CAST([b] AS INTEGER) & 3"),
         ("REPLACE([s], [Day], 'x')", "REPLACE needs text, but [Day] holds dates: write CAST([Day] AS VARCHAR)",
          "REPLACE([s], CAST([Day] AS VARCHAR), 'x')"),  # it said "REPLACE needs a date, but [s] holds text"
+        # a column of categories is a text, also in its right place: LEFT([s], [Cat]) named [s], whose CAST then failed
+        ("LEFT([s], [Cat])", "LEFT needs whole numbers, but [Cat] holds text: change its type to a whole number before this "
+         "step, or write CAST([Cat] AS BIGINT)", "LEFT([s], CAST([Cat] AS BIGINT))"),
+        ("RIGHT([s], [En])", "RIGHT needs whole numbers, but [En] holds text: change its type to a whole number before this "
+         "step, or write CAST([En] AS BIGINT)", "RIGHT([s], CAST([En] AS BIGINT))"),
+        ("[n] > [Cat]", "[Cat] holds text, not numbers: change its type to a number before this step, or write CAST([Cat] AS "
+         "DOUBLE)", "[n] > CAST([Cat] AS DOUBLE)"),
+        # a column in parentheses is all of the value
+        ("LEFT([s], ([Name]))", "LEFT needs whole numbers, but [Name] holds text: change its type to a whole number before "
+         "this step, or write CAST([Name] AS BIGINT)", "LEFT([s], (CAST([Name] AS BIGINT)))"),
+        ("([Name]) // 5", "[Name] holds text, not numbers: change its type to a number before this step, or write "
+         "CAST([Name] AS DOUBLE)", "(CAST([Name] AS DOUBLE)) // 5"),
+        ("[n] > ([Name])", "[Name] holds text, not numbers: change its type to a number before this step, or write "
+         "CAST([Name] AS DOUBLE)", "[n] > (CAST([Name] AS DOUBLE))"),
+        ("EXTRACT(YEAR FROM ([DayTxt]))", "EXTRACT needs a date, but [DayTxt] holds text: change its type to a date before "
+         "this step, or write CAST([DayTxt] AS DATE)", "EXTRACT(YEAR FROM (CAST([DayTxt] AS DATE)))"),
+        # the values of BETWEEN, GREATEST, COALESCE and CASE
+        ("[n] BETWEEN [Name] AND 20", "[Name] holds text, not numbers: change its type to a number before this step, or write "
+         "CAST([Name] AS DOUBLE)", "[n] BETWEEN CAST([Name] AS DOUBLE) AND 20"),
+        ("GREATEST([n], [Name])", "[Name] holds text, not numbers: change its type to a number before this step, or write "
+         "CAST([Name] AS DOUBLE)", "GREATEST([n], CAST([Name] AS DOUBLE))"),
+        ("COALESCE([Day], [DayTxt])", "[DayTxt] holds text, not a date: change its type to a date before this step, or "
+         "write CAST([DayTxt] AS DATE)", "COALESCE([Day], CAST([DayTxt] AS DATE))"),
+        ("CASE WHEN [n] > 1 THEN [Day] ELSE [DayTxt] END", "[DayTxt] holds text, not a date: change its type to a date "
+         "before this step, or write CAST([DayTxt] AS DATE)", "CASE WHEN [n] > 1 THEN [Day] ELSE CAST([DayTxt] AS DATE) END"),
+        # + and - with a date, a date-time or a time span: what the other value takes there
+        ("[Span] + [SpanTxt] > INTERVAL 1 HOUR", "[SpanTxt] holds text, not a time span: write CAST([SpanTxt] AS INTERVAL)",
+         "[Span] + CAST([SpanTxt] AS INTERVAL) > INTERVAL 1 HOUR"),  # it said CAST AS DATE: a date-time, no time span
+        ("[When] + [SpanTxt]", "[SpanTxt] holds text, not a time span: write CAST([SpanTxt] AS INTERVAL)",
+         "[When] + CAST([SpanTxt] AS INTERVAL)"),  # it said CAST AS DATE: no date-time + date
+        ("[Day] - [DayTxt]", "[DayTxt] holds text, not a date: change its type to a date before this step, or write "
+         "CAST([DayTxt] AS DATE)", "[Day] - CAST([DayTxt] AS DATE)"),
+        ("[DayTxt] + INTERVAL 1 MONTH", "[DayTxt] holds text, not a date: change its type to a date before this step, or "
+         "write CAST([DayTxt] AS DATE)", "CAST([DayTxt] AS DATE) + INTERVAL 1 MONTH"),  # a date that moves
     ],
 )
 def test_the_advice_of_a_message_works(formula, message, advised):
     """LEFT([s], [Name]) named [s] too and said "write CAST([s] AS DOUBLE)"; REPEAT and ROUND said
-    CAST AS DOUBLE, which gives no variant of them. The message names the value that is wrong, and
-    the CAST it names gives a type that the function takes."""
+    CAST AS DOUBLE, which gives no variant of them. The message names the value that is wrong, when
+    a column is all of it, and the CAST it names gives a type that the function takes."""
     with pytest.raises(ActionError) as raised:
         expressions.evaluate(ADVISED, formula)
     assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
     expressions.evaluate(ADVISED, advised)  # works
+
+
+def test_a_time_span_plus_a_text_advises_a_time_span():
+    """[Span] + [s] said "write CAST([s] AS DATE)": a time span plus a date is a date-time. A text after a
+    time span is one too (the result of the advice is a time span), a text before it a date that moves."""
+    for formula in ("[Span] + [SpanTxt]", "[Span] - [SpanTxt]"):
+        with pytest.raises(ActionError, match=r"^Formula error: \[SpanTxt\] holds text, not a time span: write CAST\(\[SpanTxt\] AS INTERVAL\)"):
+            expressions.evaluate(ADVISED, formula)
+    assert expressions.evaluate(ADVISED, "TYPEOF([Span] + CAST([SpanTxt] AS INTERVAL))").to_list() == ["INTERVAL", "INTERVAL"]
+    with pytest.raises(ActionError, match=r"^Formula error: \[SpanTxt\] holds text, not a date: change its type to a date"):
+        expressions.evaluate(ADVISED, "[SpanTxt] + [Span]")
 
 
 @pytest.mark.parametrize(
@@ -1561,6 +1626,28 @@ def test_a_time_with_nanoseconds_minus_a_date_gets_no_hint_that_fails():
         ("(SELECT CAST(x AS DATE) FROM (SELECT 5 AS x))", "a whole number can't become a date"),  # x: no column of the table
         ("(SELECT CAST(y AS INTEGER) FROM (SELECT 'a' AS y))", "'a' is not a whole number, but the formula needs a whole number "
          "there"),
+        # a text made by a function or an operator: no column inside it is named, its CAST would fail
+        ("SUBSTRING([s], LEFT([Name], 1), 2)", "SUBSTRING gets text where whole numbers are needed: write CAST(... AS BIGINT)"),
+        ("LEFT([s], LEFT([Name], 1))", "LEFT gets text where whole numbers are needed: write CAST(... AS BIGINT)"),
+        ("REPEAT([s], UPPER([Name]))", "REPEAT gets text where whole numbers are needed: write CAST(... AS BIGINT)"),
+        ("LPAD([s], CAST([n] AS VARCHAR), '0')", "LPAD gets text where whole numbers are needed: write CAST(... AS INTEGER)"),
+        ("ABS(LEFT([Name], 1))", "ABS gets text where numbers are needed: write CAST(... AS DOUBLE)"),
+        ("UPPER([Name]) // 5", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),
+        ("EXTRACT(YEAR FROM LEFT([DayTxt], 10))", "EXTRACT gets text where a date is needed: write CAST(... AS DATE)"),
+        ("[Day] > LEFT([DayTxt], 10)", "a text is used where a date is needed: write CAST(... AS DATE)"),
+        ("[n] >= REPEAT([Name], 2)", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),
+        ("[n] BETWEEN LEFT([Name], 1) AND 20", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),
+        ("GREATEST([n], LEFT([Name], 1))", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),
+        ("COALESCE([Day], LEFT([DayTxt], 10))", "a text is used where a date is needed: write CAST(... AS DATE)"),
+        ("[n] > [Name] || '0'", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),
+        ("[s] = UPPER([Name]) AND [n] > [Name]", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),  # 2 can be it
+        # the part of a date: CAST([n] AS VARCHAR) gave "extract specifier "1" not recognized"
+        ("DATE_DIFF([n], [Day], [Day])", "DATE_DIFF needs the part of a date as a text in quotes there, such as 'day', but [n] "
+         "holds whole numbers"),
+        ("DATE_TRUNC([n], [Day])", "DATE_TRUNC needs the part of a date as a text in quotes there, such as 'day', but [n] holds "
+         "whole numbers"),
+        ("DATE_PART([Day], [Day])", "DATE_PART needs the part of a date as a text in quotes there, such as 'day', but [Day] "
+         "holds dates"),
     ],
 )
 def test_messages_without_advice_that_fails(formula, message):
@@ -1568,7 +1655,9 @@ def test_messages_without_advice_that_fails(formula, message):
     in another format; the format of STRFTIME and STRPTIME must be written in the formula; a text in
     its place was named for a date elsewhere (LEFT([s], [Day]) said "write CAST([s] AS DATE)");
     LIST_SUM([Ls]) said "SUM gets text ... write CAST(... AS DOUBLE)"; a date out of range kept
-    DuckDB's words; a column of a query in the formula was named as one of the table."""
+    DuckDB's words; a column of a query in the formula was named as one of the table; a column inside
+    a text that a function or an operator makes was named ([n] >= REPEAT([Name], 2) said "write
+    CAST([Name] AS DOUBLE)"); the part of a date got "write CAST([n] AS VARCHAR)"."""
     with pytest.raises(ActionError) as raised:
         expressions.evaluate(ADVISED, formula)
     assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
@@ -1710,8 +1799,10 @@ def test_the_hint_names_the_column_of_text_that_needs_another_type():
         assert str(raised.value) == f"Formula error: {hint}\nFormula: {formula}"
     with pytest.raises(ActionError, match=r"^Formula error: QUARTER needs a date, but \[a\]\]b\] holds text: .* CAST\(\[a\]\]b\] AS DATE\)"):
         expressions.evaluate(df, "QUARTER([a]]b])")
-    with pytest.raises(ActionError, match=r"^Formula error: a text is used where a date is needed: write CAST\(\.\.\. AS DATE\)"):
-        expressions.evaluate(df, "CASE WHEN [Name] = 'x' THEN [TextDate] ELSE DATE '2025-01-01' END")  # which one: not told
+    formula = "CASE WHEN [Name] = 'x' THEN [TextDate] ELSE DATE '2025-01-01' END"  # [TextDate] is all of a value of CASE
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(df, formula)
+    assert str(raised.value) == f"Formula error: {hint}\nFormula: {formula}"
 
 
 def test_plus_on_text_says_how_to_add_numbers():
