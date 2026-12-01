@@ -1505,3 +1505,88 @@ def test_a_formula_on_4000_unsigned_or_exact_decimal_columns():
     end of the process shows as a failed test."""
     done = subprocess.run([sys.executable, "-c", _WIDE_UNSIGNED], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
     assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-800:]}"
+
+
+def _utc(*parts: int) -> dt.datetime:
+    return dt.datetime(*parts, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize(
+    ("zone", "local", "first", "second"),
+    [
+        ("Europe/Berlin", dt.datetime(2026, 10, 25, 2, 30), _utc(2026, 10, 25, 0, 30), _utc(2026, 10, 25, 1, 30)),
+        ("Europe/Berlin", dt.datetime(2026, 10, 25, 2, 0), _utc(2026, 10, 25, 0, 0), _utc(2026, 10, 25, 1, 0)),  # the first minute
+        ("Europe/Berlin", dt.datetime(2026, 10, 25, 2, 59, 59, 999_999), _utc(2026, 10, 25, 0, 59, 59, 999_999), _utc(2026, 10, 25, 1, 59, 59, 999_999)),
+        ("America/New_York", dt.datetime(2026, 11, 1, 1, 30), _utc(2026, 11, 1, 5, 30), _utc(2026, 11, 1, 6, 30)),
+        ("Australia/Lord_Howe", dt.datetime(2026, 4, 5, 1, 45), _utc(2026, 4, 4, 14, 45), _utc(2026, 4, 4, 15, 15)),  # half an hour
+    ],
+)
+def test_moment_by_fold_tells_the_two_moments_of_a_repeated_time_apart(pc_zone, zone, local, first, second):
+    """A time that the clock change repeats is two moments. By default it is the second, as formulas
+    read it; with ``by_fold`` the date-time's fold says which: 0 the first, 1 the second (Python's
+    rule). Date-time parameters keep their moment that way."""
+    pc_zone(zone)
+    assert expressions.moment(local)[0] == second
+    assert expressions.moment(local, by_fold=True)[0] == first
+    assert expressions.moment(local.replace(fold=1), by_fold=True)[0] == second
+    assert expressions.moment(local.replace(fold=1))[0] == second  # without by_fold the fold doesn't count
+    for moment in (first, second):  # a moment of its own: its pass, as Python reads it
+        assert expressions._local_time(moment) == local and expressions._local_time(moment).fold == (moment == second)
+        assert expressions.moment(expressions._local_time(moment), by_fold=True)[0] == moment
+    assert expressions._local_time(local).fold == 1  # a local time alone: as formulas read it, the second
+
+
+@pytest.mark.parametrize(
+    ("zone", "local", "moment"),
+    [
+        ("Europe/Berlin", dt.datetime(2026, 10, 25, 1, 59, 59), _utc(2026, 10, 24, 23, 59, 59)),  # just before the repeated hour
+        ("Europe/Berlin", dt.datetime(2026, 10, 25, 3, 0), _utc(2026, 10, 25, 2, 0)),  # just after it
+        ("Europe/Berlin", dt.datetime(2026, 3, 29, 2, 30), _utc(2026, 3, 29, 1, 30)),  # skipped: moved on by the change, as before
+        ("Europe/Berlin", dt.datetime(2026, 7, 1, 10, 0), _utc(2026, 7, 1, 8, 0)),
+        ("UTC", dt.datetime(2026, 10, 25, 2, 30), _utc(2026, 10, 25, 2, 30)),
+    ],
+)
+def test_moment_by_fold_of_a_time_that_happens_once_is_that_time(pc_zone, zone, local, moment):
+    pc_zone(zone)
+    for fold in (0, 1):
+        assert expressions.moment(local.replace(fold=fold), by_fold=True)[0] == moment == expressions.moment(local)[0]
+    assert expressions._local_time(local).fold == 1  # without a zone: as formulas read it
+    if zone != "Europe/Berlin" or local.month != 3:  # not the skipped time: a moment of its own
+        assert expressions._local_time(moment) == local and expressions._local_time(moment).fold == 1
+
+
+@pytest.mark.parametrize(
+    ("moment", "local"),
+    [
+        (_utc(1960, 1, 1), dt.datetime(1960, 1, 1, 1, 0)),  # before 1970: Python on Windows stops ("Invalid argument")
+        (_utc(1975, 7, 1, 10), dt.datetime(1975, 7, 1, 11, 0)),  # no summer time in Germany then: not 12:00
+        (_utc(1980, 7, 1, 10), dt.datetime(1980, 7, 1, 12, 0)),  # the first summer time
+        (dt.datetime(2026, 7, 1, 10, tzinfo=dt.timezone(dt.timedelta(hours=-5))), dt.datetime(2026, 7, 1, 17, 0)),
+    ],
+)
+def test_the_local_time_of_a_moment_has_the_clock_changes_of_its_year(pc_zone, moment, local):
+    """As formulas read a moment in this PC's zone: with the rules of that year."""
+    pc_zone("Europe/Berlin")
+    assert expressions._local_time(moment) == local
+    found = expressions.evaluate(pl.DataFrame({"x": [0]}), f"CAST(TIMESTAMPTZ '{moment.isoformat(sep=' ')}' AS TIMESTAMP)")
+    assert found[0] == local
+
+
+def test_a_local_time_beyond_the_years_1_to_9999_has_none(pc_zone):
+    pc_zone("Asia/Tokyo")
+    assert expressions._local_time(_utc(9999, 12, 31, 20)) is None  # 10000-01-01 05:00 in Tokyo
+    assert expressions._local_time(_utc(9999, 12, 31, 14, 59)) == dt.datetime(9999, 12, 31, 23, 59)
+    pc_zone("America/New_York")
+    assert expressions._local_time(_utc(1, 1, 1, 1)) is None  # the year 0 in New York
+
+
+def test_a_zoned_result_keeps_its_moment_for_parameters(pc_zone):
+    """Only for a parameter's formula: its result with a time zone in UTC. Elsewhere it is this
+    PC's local time, as before (the grid shows no zones)."""
+    pc_zone("Europe/Berlin")
+    one = pl.DataFrame({"x": [0]})
+    formula = "TIMESTAMPTZ '2026-10-25 00:30:00+00'"
+    assert expressions._evaluate_zoned(one, formula).to_list() == [_utc(2026, 10, 25, 0, 30)]
+    assert expressions.evaluate(one, formula).to_list() == [dt.datetime(2026, 10, 25, 2, 30)]
+    assert expressions._evaluate_zoned(one, "TIMESTAMP '2026-10-25 02:30:00'").to_list() == [dt.datetime(2026, 10, 25, 2, 30)]
+    assert expressions._evaluate_zoned(one, "CAST(NULL AS TIMESTAMPTZ)").to_list() == [None]

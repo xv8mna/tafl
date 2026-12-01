@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import sqlite3
 import struct
+import threading
 from contextlib import closing
 
+import duckdb
 import polars as pl
 import pytest
 
-from tafl.api import Action
+from tafl.api import Action, expressions
 from tafl.api.testing import StubContext
 from tafl.core import Registry
 
@@ -50,6 +52,34 @@ def leave_journal():
         (database.parent / f"{database.name}-journal").write_bytes(header + tail)
 
     return leave
+
+
+@pytest.fixture
+def pc_zone():
+    """Puts the formulas of this thread (its DuckDB connection, which also reads date-time
+    parameters) on the clock of a time zone, as on a PC there: ``pc_zone("Europe/Berlin")``. Tests
+    of clock changes then run the same on every PC, also in UTC (GitHub). The engine calculates on
+    the thread that asks it."""
+    ident = threading.get_ident()
+    own = expressions._connections.get(ident)
+    made: list[duckdb.DuckDBPyConnection] = []
+
+    def use(zone: str) -> None:
+        con = duckdb.connect(":memory:", config={**expressions._SAFE, "temp_directory": expressions._temp_folder()})
+        for macro in expressions._MACROS:
+            con.execute(macro)
+        con.execute(f"SET TimeZone = '{zone}'")
+        con.execute("SET lock_configuration = true")
+        made.append(con)
+        expressions._connections[ident] = con
+
+    yield use
+    if own is None:
+        expressions._connections.pop(ident, None)
+    else:
+        expressions._connections[ident] = own
+    for con in made:
+        con.close()
 
 
 @pytest.fixture

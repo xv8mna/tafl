@@ -89,9 +89,11 @@ class Fixed:
 class DateTimeText(str):
     """A text setting of a step that is only ``{Name}`` of a date-time parameter, filled in (see
     ``fill_setting``): the value as text, as ``as_text`` writes it, with the value itself as
-    ``value``, a date-time of this PC's clock (as NOW() gives it). Filter rows and Fill empty
-    values take it as that moment on a date-time column with a time zone, as formulas do
-    (``expressions.moment``); everywhere else it is the text."""
+    ``value``, a date-time of this PC's clock (as NOW() gives it). In the hour that a clock change
+    repeats, its ``fold`` says which of the two moments it is. Filter rows, Fill empty values and
+    Replace take it as that moment on a date-time column with a time zone
+    (``expressions.moment(value, by_fold=True)``), as formulas read a date-time of this PC's clock
+    (only in that hour they read the second moment); everywhere else it is the text."""
 
     value: dt.datetime
 
@@ -107,7 +109,11 @@ class DateTimeText(str):
 def typed(text: str) -> Any:
     """The value of a fixed parameter: a number, a date, a date-time or the text itself. A
     date-time with a time zone (``2026-10-01 08:30+02:00``) is in local time, without the zone,
-    as NOW() and date-times with a time zone are in formulas."""
+    as NOW() and date-times with a time zone are in formulas, by the same zone rules (they know
+    the clock changes of past years). A date-time's ``fold`` tells the two moments of a time that
+    a clock change repeats apart (see ``expressions.moment``): one with a time zone keeps its
+    moment (0 for the first of the two), one without is the second, as formulas read it (1). A
+    date-time whose local time is before the year 1 or after 9999 stays text."""
     value = text.strip()
     if _INTEGER.fullmatch(value):
         return int(value)
@@ -123,7 +129,10 @@ def typed(text: str) -> Any:
         except ValueError:
             pass
         else:
-            return stamp if stamp.utcoffset() is None else stamp.astimezone().replace(tzinfo=None)
+            from .expressions import _local_time  # this PC's local time, as formulas read it
+
+            local = _local_time(stamp)
+            return text if local is None else local
     return text
 
 

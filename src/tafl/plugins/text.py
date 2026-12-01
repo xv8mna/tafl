@@ -345,7 +345,7 @@ def _typed_pairs(pairs, dtype: pl.DataType):
             elif dtype == pl.Date:
                 value = dtypes.parse_dates(series)[0]
             elif dtype == pl.Datetime and dtype.time_zone and isinstance(text, parameters.DateTimeText):
-                value = _Moment(expressions.moment(text.value).to_physical()[0])  # one moment, as in Filter rows
+                value = _Moment(expressions.moment(text.value, by_fold=True).to_physical()[0])  # one moment, as in Filter rows
             elif dtype == pl.Datetime:
                 value = dtypes.parse_datetimes(series)[0]
             else:

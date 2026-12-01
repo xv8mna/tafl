@@ -205,6 +205,8 @@ class Token:
 
 # Within one evaluate, the tokens of each formula it splits (see tokenize)
 _split: contextvars.ContextVar[dict[str, tuple[Token, ...]] | None] = contextvars.ContextVar("_split", default=None)
+# Within _evaluate_zoned: a result with a time zone stays one, in UTC
+_zoned: contextvars.ContextVar[bool] = contextvars.ContextVar("_zoned", default=False)
 
 
 def tokenize(formula: str) -> list[Token]:
@@ -414,6 +416,17 @@ def evaluate(
         _split.reset(scope)
 
 
+def _evaluate_zoned(df: pl.DataFrame, formula: str) -> pl.Series:
+    """``evaluate``, in which a result with a time zone (NOW()) stays one, in UTC: the moments,
+    which a date-time parameter keeps (see ``_local_time``). Through ``evaluate`` itself, as any
+    formula."""
+    scope = _zoned.set(True)
+    try:
+        return evaluate(df, formula)
+    finally:
+        _zoned.reset(scope)
+
+
 def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable[[str], None] | None = None) -> pl.Series:
     """``evaluate``, in which each formula is split into tokens once."""
     if not formula or all(t.kind in ("space", "comment") for t in tokenize(formula)):
@@ -450,7 +463,7 @@ def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable
     tried: set[str] = set()
     while True:
         try:
-            values = _calculate(con, frame, kinds, beyond, body, formula, table=table, condition=condition)
+            values = _calculate(con, frame, kinds, beyond, body, formula, table=table, condition=condition, zoned=_zoned.get())
             break
         except (duckdb.Error, _TooLong) as e:
             wider = _wider(e, frame, kinds, unsigned, tried)
@@ -522,10 +535,13 @@ def _calculate(
     *,
     table: bool,
     condition: bool,
+    zoned: bool = False,
 ) -> pl.Series:
     """The values of the formula (``body`` as translated) on ``frame``, its columns in the types of
-    ``kinds``. DuckDB's errors, and _TooLong, are passed on: the caller may try again (see _wider)."""
+    ``kinds``; with ``zoned``, a result with a time zone in UTC (see ``_evaluate_zoned``). DuckDB's
+    errors, and _TooLong, are passed on: the caller may try again (see _wider)."""
     order = "rowid" if table else _ROW
+    moments = False  # a result with a time zone that stays one: its moments as numbers (see below)
     columns = _selected(frame.columns, kinds)
     view = not table and columns != "*"  # a view that gives columns their own types back
     # On lines of its own: an error on the line after the formula means it ends too early
@@ -540,7 +556,10 @@ def _calculate(
             _register(con, frame, _VIEW)
         relation = _query(con, sql, formula)
         result_type = str(relation.types[0])
-        if result_type.startswith("TIMESTAMP WITH TIME ZONE"):  # local time: the grid shows no zones
+        if result_type.startswith("TIMESTAMP WITH TIME ZONE") and zoned:  # the moments, as microseconds since 1970
+            relation = _query(con, f"SELECT epoch_us((\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
+            moments = True
+        elif result_type.startswith("TIMESTAMP WITH TIME ZONE"):  # local time: the grid shows no zones
             relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
             result_type = "TIMESTAMP"
         elif result_type == "UHUGEINT":  # Arrow would take it for a signed number: from 2^127 on, a negative one
@@ -570,6 +589,8 @@ def _calculate(
         if table or view:
             _clear(con, _VIEW)
     values = result.to_series(0)
+    if moments:
+        return values.cast(pl.Datetime("us", "UTC"))
     if result_type.startswith("DECIMAL(") and _beyond_its_digits(values, result_type):
         raise _TooLong
     return values
@@ -803,15 +824,77 @@ def filter_rows(df: pl.DataFrame, condition: str, keep: bool = True) -> pl.DataF
     return df.filter(mask if keep else ~mask)
 
 
-def moment(local: dt.datetime) -> pl.Series:
+def moment(local: dt.datetime, *, by_fold: bool = False) -> pl.Series:
     """A date-time of this PC's clock (NOW() and date-time parameters give such values) as the
     moment it is, read as formulas read it: a Series of one date-time in UTC. Of a time that a
-    clock change repeats it is the later one; a time that the change skips is moved on by it."""
+    clock change repeats it is the later one; a time that the change skips is moved on by it.
+
+    With ``by_fold``, a time that a clock change repeats is the pass that its ``fold`` names, as
+    Python's date-times have it: 0 the first, 1 the second. A date-time parameter keeps its moment
+    that way (``=NOW()`` in the first pass of that hour)."""
+    if by_fold and local.tzinfo is None and local.fold == 0:
+        later, earlier = _passes(local)
+        micros = later if earlier is None else earlier
+    else:
+        try:
+            micros = _connection().execute("SELECT epoch_us(CAST(? AS TIMESTAMPTZ))", [local]).fetchone()[0]
+        except duckdb.Error as e:  # e.g. stopped
+            raise ActionError(_first_line(e)) from None
+    return pl.Series([micros], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+
+
+def _local_time(value: dt.datetime) -> dt.datetime | None:
+    """A date-time as this PC's local time, by the zone rules that formulas use (they know the
+    clock changes of past years too): a date-time without a zone whose ``fold`` tells the two
+    moments of a time that a clock change repeats apart (see ``moment``). A date-time with a time
+    zone (or an offset) is that moment: its fold is 0 when it is the first of the two, else 1. One
+    without a zone is read as formulas read it, as the second: its fold is 1 (Python's rule: for a
+    time that happens once it changes nothing). None when the local time is before the year 1 or
+    after 9999, which Python's date-times don't reach."""
+    if value.tzinfo is None:
+        return value.replace(fold=1)
     try:
-        micros = _connection().execute("SELECT epoch_us(CAST(? AS TIMESTAMPTZ))", [local]).fetchone()[0]
+        local, at, read = _connection().execute(_LOCAL, [value]).fetchone()
     except duckdb.Error as e:  # e.g. stopped
         raise ActionError(_first_line(e)) from None
-    return pl.Series([micros], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+    try:
+        shown = _EPOCH + dt.timedelta(microseconds=local)
+    except OverflowError:
+        return None
+    return shown.replace(fold=int(at == read))  # its local time read back is a later moment: the first of two
+
+
+# A moment's local time, the moment, and the moment that formulas read from that local time
+_LOCAL = (
+    "SELECT epoch_us(CAST(m AS TIMESTAMP)), epoch_us(m), epoch_us(CAST(CAST(m AS TIMESTAMP) AS TIMESTAMPTZ)) "
+    "FROM (SELECT CAST(? AS TIMESTAMPTZ) AS m)"
+)
+
+
+_EPOCH = dt.datetime(1970, 1, 1)
+# The two moments of a local time (see _passes): DuckDB's reading, and the one before it whose local
+# time is the same, a clock change earlier (the offset 6 hours before minus the one at that moment)
+_PASSES = """
+WITH reading AS (SELECT CAST(CAST(? AS TIMESTAMP) AS TIMESTAMPTZ) AS later),
+change AS (
+    SELECT later, (epoch_us(CAST(later - INTERVAL 6 HOUR AS TIMESTAMP)) - epoch_us(later - INTERVAL 6 HOUR))
+        - (epoch_us(CAST(later AS TIMESTAMP)) - epoch_us(later)) AS back
+    FROM reading
+)
+SELECT epoch_us(later), back, epoch_us(CAST(later - to_microseconds(back) AS TIMESTAMP)) FROM change
+"""
+
+
+def _passes(local: dt.datetime) -> tuple[int, int | None]:
+    """The moments of a local time of this PC's clock, in microseconds since 1970 (UTC): the one
+    that formulas read (the later of a time that a clock change repeats, see ``moment``), and the
+    first pass of such a time, else None."""
+    try:
+        later, back, shown = _connection().execute(_PASSES, [local.replace(tzinfo=None, fold=0)]).fetchone()
+    except duckdb.Error as e:  # e.g. stopped
+        raise ActionError(_first_line(e)) from None
+    repeated = back > 0 and shown == (local.replace(tzinfo=None, fold=0) - _EPOCH) // dt.timedelta(microseconds=1)
+    return later, later - back if repeated else None
 
 
 def is_panic(error: BaseException) -> bool:

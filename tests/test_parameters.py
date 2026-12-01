@@ -745,6 +745,110 @@ def test_a_date_time_parameter_on_a_column_with_a_time_zone_is_a_moment_of_this_
     assert engine.evaluate("Parameter").df["Name"].to_list() == ["before", "after"]
 
 
+@pytest.mark.parametrize(
+    ("text", "local"),
+    [
+        ("1960-01-01 00:00+00:00", dt.datetime(1960, 1, 1, 1, 0)),
+        ("1969-12-31T23:59:59Z", dt.datetime(1970, 1, 1, 0, 59, 59)),
+        ("1975-07-01 10:00+00:00", dt.datetime(1975, 7, 1, 11, 0)),  # no summer time in Germany in 1975
+        ("1980-07-01 10:00+00:00", dt.datetime(1980, 7, 1, 12, 0)),
+        ("2026-07-01 10:00:00.000001-05:00", dt.datetime(2026, 7, 1, 17, 0, 0, 1)),
+    ],
+)
+def test_a_fixed_value_with_an_offset_is_the_local_time_by_the_rules_of_its_year(pc_zone, registry, tmp_path, text, local):
+    """Before 1970 the parameters couldn't be worked out ("OSError [Errno 22] Invalid argument" on
+    Windows), and a summer of a year without summer time was one hour off (12:00 in 1975). Now the
+    local time is the one formulas give for that moment: they know the clock changes of past years."""
+    pc_zone("Europe/Berlin")
+    assert typed(text) == local and typed(text).tzinfo is None
+    pl.DataFrame({"N": [1]}).write_parquet(tmp_path / "one.parquet")
+    project = Project(name="Old", parameters=[Parameter("At", text)])
+    project.path = tmp_path / "old.tafl"
+    table = project.add_table("T")
+    project.add_step(table, "parquet.import", {"file": "one.parquet"})
+    project.add_step(table, "calc.columns", {"columns": [{"name": "Local", "formula": "{At}"}, {"name": "Shown", "formula": "'{At}'"}]})
+    assert Engine(project, registry).parameter_values()["At"] == Fixed(local, text)
+    result = Engine(project, registry).evaluate("T")
+    assert result.ok, [s.error for s in result.steps]
+    assert result.df.row(0) == (1, local, text)  # in a formula the local time, in a text as it was written
+
+
+def test_a_fixed_value_whose_local_time_is_beyond_the_year_9999_stays_text(pc_zone):
+    pc_zone("Asia/Tokyo")
+    assert typed("9999-12-31 20:00+00:00") == "9999-12-31 20:00+00:00"  # 10000-01-01 05:00 in Tokyo
+    assert typed("9999-12-31 14:00+00:00") == dt.datetime(9999, 12, 31, 23, 0)
+
+
+REPEATED = [dt.datetime(2026, 10, 25, 0, 0), dt.datetime(2026, 10, 25, 0, 30), dt.datetime(2026, 10, 25, 1, 0), dt.datetime(2026, 10, 25, 1, 30)]
+
+
+@pytest.mark.parametrize(
+    ("value", "moment"),
+    [
+        ("=TIMESTAMPTZ '2026-10-25 00:30:00+00'", 1),  # =NOW() at that moment: the first 02:30 in Berlin
+        ("=TIMESTAMPTZ '2026-10-25 01:30:00+00'", 3),  # the second 02:30
+        ("=CAST('2026-10-25 02:30:00+02:00' AS TIMESTAMPTZ)", 1),
+        ("2026-10-25 02:30+02:00", 1),  # a fixed value with its offset
+        ("2026-10-25 02:30+01:00", 3),
+        ("2026-10-25 02:30", 3),  # without a zone: the second, as formulas read it (as before)
+        ("=TIMESTAMP '2026-10-25 02:30:00'", 3),
+    ],
+)
+def test_a_date_time_parameter_in_the_hour_that_the_clock_change_repeats_keeps_its_moment(pc_zone, registry, tmp_path, value, moment):
+    """On a PC in Berlin the clock goes back from 03:00 to 02:00 on 2026-10-25, so 02:30 happens
+    twice. =NOW() in the first of the two passes was read as the second in Filter rows, Fill empty
+    values and Replace (one hour late); it is that moment now. Texts, SQL and formulas get the local
+    time as before: a formula reads it as the second pass."""
+    pc_zone("Europe/Berlin")
+    at = pl.Series([*REPEATED, None], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
+    pl.DataFrame({"N": [0, 1, 2, 3, None], "At": at}).write_parquet(tmp_path / "times.parquet")
+    project = Project(name="Repeated", parameters=[Parameter("Cut", value)])
+    project.path = tmp_path / "repeated.tafl"
+    steps = {
+        "Before": ("rows.filter", {"conditions": [{"column": "At", "operator": "<", "value": "{Cut}"}]}),
+        "Equal": ("rows.filter", {"conditions": [{"column": "At", "operator": "in", "value": "{Cut}"}]}),
+        "Fill": ("rows.fill", {"columns": ["At"], "method": "value", "value": "{Cut}"}),
+        "Find": ("text.replace", {"columns": ["At"], "match": "whole", "replacements": [{"find": "{Cut}", "replace": "2000-01-01"}]}),
+        "Formula": ("rows.filter_formula", {"condition": "[At] < {Cut}"}),
+        "Text": ("calc.columns", {"columns": [{"name": "Label", "formula": "'Cut {Cut}'"}]}),
+    }
+    for name, (action, params) in steps.items():
+        table = project.add_table(name)
+        project.add_step(table, "parquet.import", {"file": "times.parquet"})
+        project.add_step(table, action, params)
+    engine = Engine(project, registry)
+    assert plain(engine.parameter_values()["Cut"]) == dt.datetime(2026, 10, 25, 2, 30)
+    assert engine.evaluate("Before").df["N"].to_list() == list(range(moment))
+    assert engine.evaluate("Equal").df["N"].to_list() == [moment]
+    assert engine.evaluate("Fill").df["At"][4] == REPEATED[moment].replace(tzinfo=dt.UTC)
+    assert engine.evaluate("Find").df["At"].dt.year().to_list() == [2000 if n == moment else 2026 for n in range(4)] + [None]
+    assert engine.evaluate("Formula").df["N"].to_list() == [0, 1, 2]  # TIMESTAMP '2026-10-25 02:30:00': the second
+    shown = "2026-10-25 02:30:00" if value.startswith("=") else value  # a fixed value as it was written
+    assert engine.evaluate("Text").df["Label"][0] == f"Cut {shown}"
+    assert fill_sql("{Cut}", engine.parameter_values()) == "'2026-10-25 02:30:00'"
+    assert fill_formula("{Cut}", engine.parameter_values()) == "TIMESTAMP '2026-10-25 02:30:00'"
+
+
+def test_the_two_moments_of_a_repeated_time_are_two_cache_keys(pc_zone):
+    """A step that reads {Cut} at the first 02:30 doesn't take its result from the cache for the
+    second one."""
+    pc_zone("Europe/Berlin")
+    first, second = (parameters.values(Project(parameters=[Parameter("Cut", f"=TIMESTAMPTZ '2026-10-25 0{h}:30:00+00'")]))["Cut"] for h in (0, 1))
+    keys = [parameters.keyed(parameters.fill([P.Text("value", "Value")], {"value": "{Cut}"}, {"Cut": v})) for v in (first, second)]
+    assert keys[0] != keys[1] and keys[1] == {"value": {"date-time parameter": "2026-10-25 02:30:00"}}  # as before
+    fixed_value = parameters.values(Project(parameters=[Parameter("Cut", "2026-10-25 02:30:00")]))["Cut"]
+    assert parameters.keyed(parameters.fill([P.Text("value", "Value")], {"value": "{Cut}"}, {"Cut": fixed_value})) == keys[1]
+    for value in (first, second):  # a copy keeps its fold
+        filled = parameters.fill([P.Text("value", "Value")], {"value": "{Cut}"}, {"Cut": value})["value"]
+        assert pickle.loads(pickle.dumps(filled)).value.fold == copy.deepcopy(filled).value.fold == value.fold
+
+
+def test_a_date_time_formula_beyond_the_year_9999_in_this_pcs_zone_has_an_error(pc_zone):
+    pc_zone("Asia/Tokyo")
+    found = parameters.values(Project(parameters=[Parameter("Far", "=TIMESTAMPTZ '9999-12-31 20:00:00+00'")]))["Far"]
+    assert found == Failed("the date-time is outside the years 1 to 9999 in this PC's time zone")
+
+
 def test_the_values_stay_the_same_until_a_reload(project, registry):
     """=RANDOM() (or =NOW()) is worked out when the parameters change and on a reload (a run
     reloads), not for every calculation: previews in between agree, also those of snapshots."""

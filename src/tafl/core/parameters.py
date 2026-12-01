@@ -131,8 +131,11 @@ def fill(params: Sequence[Param], raw: Mapping[str, Any], values: Mapping[str, A
 
 def keyed(value: Any) -> Any:
     """Filled-in settings as the cache key of a step takes them: a date-time parameter's value (a
-    ``DateTimeText``) is another value than the same text typed."""
+    ``DateTimeText``) is another value than the same text typed, and the first of two moments with
+    the same local time (its fold is 0, see ``DateTimeText``) another value than the second."""
     if isinstance(value, DateTimeText):
+        if not value.value.fold:
+            return {"date-time parameter": str(value), "fold": 0}
         return {"date-time parameter": str(value)}
     if isinstance(value, dict):
         return {key: keyed(item) for key, item in value.items()}
@@ -317,8 +320,8 @@ def _calculated(formula: str, limit: float) -> Any:
     timer = threading.Timer(limit, interrupt)
     timer.daemon = True
     timer.start()
-    try:
-        result = expressions.evaluate(pl.DataFrame({"__one": [0]}), formula)
+    try:  # a date-time with a time zone (NOW()) as its moment: a local time alone can be two of them
+        result = expressions._evaluate_zoned(pl.DataFrame({"__one": [0]}), formula)
     except Exception as e:
         if stopping():
             raise Cancelled() from None
@@ -331,4 +334,12 @@ def _calculated(formula: str, limit: float) -> Any:
         with lock:
             running = False
     value = result[0]
+    if isinstance(value, dt.datetime):  # this PC's local time, whose fold tells the two moments of a repeated hour apart
+        try:
+            local = expressions._local_time(value)
+        except ActionError as e:  # e.g. stopped
+            if stopping():
+                raise Cancelled() from None
+            return Failed(str(e))
+        return Failed("the date-time is outside the years 1 to 9999 in this PC's time zone") if local is None else local
     return int(value) if isinstance(value, Decimal) else value  # a whole number beyond Int64: an int, as a typed one

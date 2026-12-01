@@ -661,8 +661,8 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
             if parsed is None:
                 raise ActionError(f"'{text}' is not a date (column '{column}'); use e.g. 31.12.2025 or 2025-12-31")
             return parsed
-        if dtype.time_zone is not None and isinstance(text, parameters.DateTimeText):
-            return _moment(expressions.moment(text.value))
+        if dtype.time_zone is not None and isinstance(text, parameters.DateTimeText):  # also in a repeated hour
+            return _moment(expressions.moment(text.value, by_fold=True))
         parsed = dtypes.parse_datetimes(pl.Series([value]))  # microseconds reach from the year 1 to 9999
         if parsed.null_count():
             raise ActionError(

@@ -671,19 +671,25 @@ def replaced_rows(out: pl.DataFrame) -> list[int]:
 
 @pytest.mark.parametrize(
     "local",  # on this PC's clock: winter, summer with microseconds, and the times of Berlin's clock changes
-    [dt.datetime(2026, 1, 1, 8, 30), dt.datetime(2026, 7, 1, 10, 0, 0, 123_457), dt.datetime(2026, 10, 25, 2, 30), dt.datetime(2026, 3, 29, 2, 30)],
+    [
+        dt.datetime(2026, 1, 1, 8, 30),
+        dt.datetime(2026, 7, 1, 10, 0, 0, 123_457),
+        dt.datetime(2026, 10, 25, 2, 30),  # on a PC in Berlin: the first of the two moments (fold 0)
+        dt.datetime(2026, 10, 25, 2, 30, fold=1),  # the second
+        dt.datetime(2026, 3, 29, 2, 30),
+    ],
 )
 @pytest.mark.parametrize("unit", ["us", "ns"])
 @pytest.mark.parametrize("zone", ["UTC", "Europe/Berlin", "America/New_York"])
 def test_replace_of_a_whole_date_time_with_a_date_time_parameter_alone_is_its_moment(act, zone, unit, local):
     """A date-time parameter alone in Find or Replace with, such as {Now}, is the moment that it
-    holds (a time of this PC's clock), as Filter rows and Fill empty values read it, without a
-    check of the clock change: it is one moment. The same digits typed are the local time of the
-    column's zone, as the grid shows it. Before, a Find stopped with a technical message, and
-    Replace with wrote the digits as the local time of the column's zone: in a column whose zone
-    isn't this PC's, another moment."""
+    holds (a time of this PC's clock; of a time that a clock change repeats, the one its fold
+    names), as Filter rows and Fill empty values read it, without a check of the clock change: it
+    is one moment. The same digits typed are the local time of the column's zone, as the grid
+    shows it. Before, a Find stopped with a technical message, and Replace with wrote the digits
+    as the local time of the column's zone: in a column whose zone isn't this PC's, another moment."""
     value = DateTimeText(local.isoformat(sep=" "), local)  # the setting "{Now}", filled in
-    moment = expressions.moment(local).dt.convert_time_zone(zone).dt.cast_time_unit(unit)
+    moment = expressions.moment(local, by_fold=True).dt.convert_time_zone(zone).dt.cast_time_unit(unit)
     as_shown = pl.Series([local]).dt.replace_time_zone(zone, ambiguous="earliest", non_existent="null").dt.cast_time_unit(unit)
     other = pl.Series([dt.datetime(2020, 1, 1)]).dt.replace_time_zone(zone).dt.cast_time_unit(unit)
     df = pl.DataFrame({"D": pl.concat([moment, as_shown, other, pl.Series([None], dtype=moment.dtype)]), "N": [1, 2, 3, 4]})
