@@ -996,7 +996,23 @@ def test_in_protected_view_no_formula_is_worked_out(monkeypatch):
         fill_text("{Day}.csv", found)
 
 
-@pytest.mark.parametrize("text", ["2026-10-25 02:30:00.1234567", "2026-10-25T02:30:00.000000001+02:00", " 2026-10-25 02:30:00.9999999 "])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-10-25 02:30:00.1234567",
+        "2026-10-25T02:30:00.000000001+02:00",
+        " 2026-10-25 02:30:00.9999999 ",
+        "2026-10-25 02:30:00,1234567",  # a comma
+        "20261025T023000.1234567",  # the compact forms
+        "2026-10-25T023000.1234567",
+        "20261025T023000,1234567Z",
+        "2026-10-25T02:30:00.1234567Z",  # before an offset
+        "2026-10-25T02:30:00.1234567+0200",
+        "2026-10-25 02:30:00.1234567 +02:00",
+        "2026-10-25T02:30:00.1234567-02",
+        "2026-W43-7T02:30:00.1234567",  # a week day
+    ],
+)
 def test_a_fixed_date_time_with_digits_below_a_microsecond_has_an_error(registry, tmp_path, text):
     """A date-time parameter keeps microseconds (in formulas, SQL and settings). Before, the digits
     below them were dropped without a message; only its text kept them. A step that uses it stops."""
@@ -1012,7 +1028,17 @@ def test_a_fixed_date_time_with_digits_below_a_microsecond_has_an_error(registry
     assert Engine(project, registry).evaluate("T").steps[1].error == f"The parameter {{At}} has an error: {message}"
 
 
-@pytest.mark.parametrize("text", ["2026-10-25 02:30:00.1234560", "2026-10-25 02:30:00.123456", "2026-10-25 02:30:00.0000000+01:00"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-10-25 02:30:00.1234560",
+        "2026-10-25 02:30:00.123456",
+        "2026-10-25 02:30:00.0000000+01:00",
+        "2026-10-25 02:30:00,123456",
+        "20261025T023000,1234560Z",
+        "2026-10-25 02:30:00+02:00",
+    ],
+)
 def test_a_fixed_date_time_with_zeros_below_a_microsecond_is_its_value(text):
     found = parameters.values(Project(parameters=[Parameter("At", text)]))["At"]
     assert isinstance(found, Fixed) and isinstance(found.value, dt.datetime) and found.text == text

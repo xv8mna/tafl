@@ -37,12 +37,14 @@ TIME_LIMIT = 5.0  # seconds a parameter's formula may take
 NOT_WORKED_OUT = "not worked out in protected view"
 # A date-time parameter is a Python date-time, which keeps microseconds: in formulas, SQL and settings
 _KEEPS = "digits below a microsecond, which a date-time parameter doesn't keep"
-_FRACTION = re.compile(r":[0-9]{2}\.([0-9]+)(?:\s*(?:[zZ]|[+-][0-9:]+))?$")  # the digits of a second, before an offset
+# The digits of a second, before an offset: 02:30:00.1234567, 02:30:00,1234567Z, 20261025T023000.1234567+0200
+_FRACTION = re.compile(r"[0-9]{2}[.,]([0-9]+)(?:\s*(?:[zZ]|[+-][0-9:]+))?$")
 
 
 def _below_microseconds(text: str) -> bool:
     """Whether a date-time typed as a fixed value has digits below a microsecond that aren't 0
-    (2026-10-25 02:30:00.1234567): Python reads it without them."""
+    (2026-10-25 02:30:00.1234567, also with a comma and in the compact form 20261025T023000.1234567):
+    Python reads it without them."""
     fraction = _FRACTION.search(text.strip())
     return fraction is not None and fraction[1][6:].strip("0") != ""
 # The settings that get the values as text (P.Code with a language other than SQL too)
