@@ -259,21 +259,9 @@ def fill(df, p, ctx):
                     f"'{p.value}' has too many decimal places for the values of column '{name}' (e.g. {example}): "
                     f"an exact decimal holds {_DECIMAL_DIGITS} digits, decimal places included"
                 )
-            if isinstance(value, int) and (too_big := _too_big_with(df[name], value)) is not None:
-                raise ActionError(
-                    f"'{p.value}' doesn't fit column '{name}': with numbers below 0 the column holds whole numbers "
-                    f"up to {too_big[1]}, but it has bigger ones (e.g. {too_big[0]})"
-                )
-            if (rounded := _rounded_with(df[name], value)) is not None:
-                raise ActionError(
-                    f"'{p.value}' doesn't fit column '{name}': with it the column holds decimal numbers, which keep "
-                    f"about 15 digits, but it has longer whole numbers (e.g. {rounded} would become {int(float(rounded))})"
-                )
-            if (becomes := _rounded_typed(p.value, value, dtype, typed)) is not None:
-                raise ActionError(
-                    f"'{p.value}' doesn't fit column '{name}': with it the column holds decimal numbers, which keep "
-                    f"about 15 digits, so it would become {becomes}"
-                )
+            # the type that whole numbers get with the value must keep them all, and the value (as Replace)
+            if dtype.is_integer() and (problem := dtypes.whole_number_problem(df[name], value, _plain(p.value, typed))):
+                raise ActionError(f"'{p.value}' doesn't fit column '{name}': {problem}")
             if isinstance(value, Decimal) and isinstance(dtype, pl.Decimal):  # Polars would make it a decimal(38, …)
                 target = _decimal_type_with(dtype, value)
                 widened = column if target == dtype else column.cast(target)
@@ -599,40 +587,6 @@ def _too_long_with(values: pl.Series, value: Decimal) -> Decimal | None:
     return longest if longest is not None and abs(longest) >= Decimal(1).scaleb(_DECIMAL_DIGITS - places) else None
 
 
-def _too_big_with(values: pl.Series, value: int) -> tuple[int, int] | None:
-    """The highest of the whole numbers ``values`` and the highest number the column can hold when
-    it takes ``value`` too, if that is lower; else None. For a number below 0 Polars makes a UInt64
-    column Int64 and a UInt128 column Int128."""
-    if value >= 0 or values.dtype not in (pl.UInt64, pl.UInt128):
-        return None
-    high = _limits(pl.Int64 if values.dtype == pl.UInt64 else pl.Int128)[1]
-    top = values.max()
-    return (top, high) if top is not None and top > high else None
-
-
-def _rounded_with(values: pl.Series, value: Any) -> int | None:
-    """A whole number of ``values`` that changes when ``value`` makes the column decimal numbers
-    (Float64: a value with decimal places, or beyond the column's type), or None."""
-    if not values.dtype.is_integer() or not isinstance(value, float):
-        return None
-    rounded = values.filter(dtypes.float_loses_digits(values))
-    return rounded[0] if rounded.len() else None
-
-
-def _rounded_typed(text: str, value: Any, dtype: pl.DataType, typed: dict[tuple[Any, ...], Any] | None = None) -> int | str | None:
-    """What a typed number ``value`` becomes when it makes a whole-number column decimal numbers
-    (Float64) and they can't keep it, as ``_rounded_with`` checks the column's values:
-    12345678901234567891 becomes 12345678901234567168, 1234567890123456.78 becomes
-    1234567890123456.8 (as the cell shows it). None when it stays as it is, also when the cell
-    shows it as it was typed (0.1, 10 followed by 37 zeros). ``typed``: see ``_exact``."""
-    if not dtype.is_integer() or not isinstance(value, float) or not abs(value) < float("inf"):
-        return None
-    exact = _exact(text, typed)
-    if exact is None or exact in (Decimal(value), Decimal(repr(value))):
-        return None
-    return int(value) if value.is_integer() else pl.select(dtypes.text_expr(pl.lit(value), pl.Float64)).item()
-
-
 def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None) -> Any:
     """``_literal``, kept in ``typed`` for the next column of the same type: reading a value takes
     Polars a millisecond or more, and a step can have thousands of columns (``_read_numbers``
@@ -718,12 +672,20 @@ def _number(number: float | None, plain: str | None, dtype: pl.DataType) -> Any:
 
 def _exact(text: str, typed: dict[tuple[Any, ...], Any] | None) -> Decimal | None:
     """A typed number (without the spaces around it) as an exact decimal with all its digits, as
-    ``dtypes.parse_decimal`` reads it; None when it is no number. From ``typed`` when
-    ``_read_numbers`` read it."""
+    ``dtypes.parse_decimal`` reads it; None when it is no number."""
+    return dtypes.exact_decimal(_plain(text, typed))
+
+
+def _plain(text: str, typed: dict[tuple[Any, ...], Any] | None) -> str | None:
+    """The number of a typed text as it is read (see ``dtypes.parse_typed_numbers``), from ``typed``
+    when ``_read_numbers`` read it, and kept there."""
     value = text.strip()
     if typed is not None and ("plain", value) in typed:
-        return dtypes.exact_decimal(typed[("plain", value)])
-    return dtypes.parse_decimal(value, dtypes.decimal_separator(value))
+        return typed[("plain", value)]
+    plain = dtypes.parse_typed_numbers([value])["plain"][0]
+    if typed is not None:
+        typed[("plain", value)] = plain
+    return plain
 
 
 def _literal(text: str, dtype: pl.DataType, column: str) -> Any:

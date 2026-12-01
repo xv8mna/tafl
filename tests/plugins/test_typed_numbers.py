@@ -5,7 +5,8 @@
 time): the other results stay the same. The changes of 0.7.1: in a column of whole numbers,
 Replace reads a whole number by the column's type, as Filter rows does (beyond 2^63, and with an
 exponent: before, the column became text, "because ... isn't an integer"), and a Replace with that
-the column's type can't hold stops the step with a plain message (before, Polars' words or text).
+the column's type can't hold makes the type wider as Fill empty values does, or stops the step with
+its message (before, Polars' words stopped it, or the column became text).
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""

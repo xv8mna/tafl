@@ -195,6 +195,48 @@ def parse_typed_numbers(texts: Sequence[str]) -> pl.DataFrame:
     )
 
 
+def whole_number_problem(values: pl.Series, value: int | float, plain: str | None) -> str | None:
+    """Why the whole numbers ``values`` (a column) and a typed number ``value`` don't all keep their
+    values in the type that the column gets with that number, which is the type of both that Polars
+    gives (Fill empty values and Replace widen a column so: 300 makes a column of 0 to 255 one of 0
+    to 65,535). A number below 0 makes a column of unsigned 64-bit (128-bit) numbers one with a
+    sign, which holds them only up to 2^63 - 1 (2^127 - 1). A decimal number (``value`` is a float
+    when the number has decimal places, or when neither Int64 nor the column's type holds it) makes
+    the column decimal numbers, which keep about 15 digits: of the column's values, and of the
+    typed number (``plain``: what it was read from, see ``parse_typed_numbers``). The text follows
+    "'…' doesn't fit column '…': ". None when every value keeps its value, also for a column that
+    holds no whole numbers."""
+    if not values.dtype.is_integer():
+        return None
+    if isinstance(value, int):
+        if value >= 0 or values.dtype not in (pl.UInt64, pl.UInt128):
+            return None
+        high = _whole_range(pl.Int64 if values.dtype == pl.UInt64 else pl.Int128)[1]
+        top = values.max()
+        if top is None or top <= high:
+            return None
+        return f"with numbers below 0 the column holds whole numbers up to {high}, but it has bigger ones (e.g. {top})"
+    rounded = values.filter(float_loses_digits(values))
+    if rounded.len():
+        return (
+            "with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers "
+            f"(e.g. {rounded[0]} would become {int(float(rounded[0]))})"
+        )
+    if not abs(value) < float("inf"):
+        return None
+    exact = exact_decimal(plain)  # finite: at most about 310 digits
+    if exact is None or exact in (Decimal(value), Decimal(repr(value))):
+        return None
+    becomes = int(value) if value.is_integer() else pl.select(text_expr(pl.lit(value), pl.Float64)).item()
+    return f"with it the column holds decimal numbers, which keep about 15 digits, so it would become {becomes}"
+
+
+@functools.lru_cache(maxsize=32)
+def _whole_range(dtype: pl.DataType) -> tuple[int, int]:
+    """The lowest and the highest value of a type of whole numbers."""
+    return pl.select(low=dtype.min(), high=dtype.max()).row(0)
+
+
 def parse_integers(s: pl.Series, decimal: str = ",") -> pl.Series:
     """Text -> Int64, like ``parse_numbers`` but exact for all 19 digits (a Float64 keeps 15).
     Decimals are rounded half away from zero, like in Excel; numbers outside the range of Int64

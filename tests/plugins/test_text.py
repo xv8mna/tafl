@@ -671,28 +671,95 @@ def test_replace_of_a_whole_number_compares_as_before_in_a_narrow_column(act, fi
     [
         (pl.UInt8, ["255", "0"], ["256", "-1", "1e3"]),
         (pl.Int8, ["127", "-128"], ["128", "-129"]),
+        (pl.Int32, [str(2**31 - 1)], [str(2**31), str(-(2**40))]),
         (pl.Int64, [str(2**63 - 1), "-" + str(2**63), "1e18"], [str(2**63), "1e19"]),
         (pl.UInt64, [str(2**64 - 1), "1e19"], [str(2**64), "-1"]),
         (pl.Int128, [str(2**127 - 1), "-" + str(2**127), str(2**64)], [str(2**127), "1" + "0" * 40]),
     ],
 )
-def test_replace_with_a_whole_number_that_the_column_cant_hold_stops_with_its_range(act, dtype, inside, beyond):
-    """The column's type is the range of a new whole number: up to its limit the value is written, just
-    beyond it the step stops with a plain message. Before, Polars' words stopped it (300 in a column of
-    0 to 255), and a number beyond 2^63 made the column text, "because ... isn't an integer"."""
-    low, high = pl.select(low=dtype.min(), high=dtype.max()).row(0)
+def test_replace_with_a_whole_number_beyond_the_column_s_type_widens_it_as_fill_does(act, dtype, inside, beyond):
+    """Up to the limit of the column's type a new whole number keeps the type; just beyond it the
+    column gets the type that Fill empty values gives it for the same value (300 makes a column of 0
+    to 255 one of 0 to 65,535, -1 one with a sign, a number beyond 2^63 one of decimal numbers), with
+    the same value in the cell. Before, Polars' words stopped the step (300 in a column of 0 to 255),
+    or a number beyond 2^63 made the column text, "because ... isn't an integer"."""
     df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=dtype)})
     for value in inside:
         ctx = StubContext()
         out = replace(act, df, ["n"], [("2", value)], ctx, match="whole")
         assert out.schema == df.schema and out["n"].to_list() == [1, int(Decimal(value)), None] and not ctx.warnings
     for value in beyond:
-        message = f"Replace with: '{value}' doesn't fit column 'n': it holds whole numbers from {low} to {high}"
-        with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
-            replace(act, df, ["n"], [("2", value)], match="whole")
+        ctx = StubContext()
+        out = replace(act, df, ["n"], [("2", value)], ctx, match="whole")
+        filled = act("rows.fill", df, {"columns": ["n"], "method": "value", "value": value})
+        assert out.schema["n"] == filled.schema["n"] != dtype and not ctx.warnings
+        assert out["n"].to_list() == [1, filled["n"][2], None]
         assert replace(act, df, ["n"], [(value, "7")], match="whole").equals(df)  # as a Find: in no cell
     other = replace(act, df, ["n"], [("2", beyond[0]), ("x", "y")], match="whole")  # text anyway: then its text
     assert other["n"].to_list() == ["1", beyond[0], None]
+
+
+def test_replace_widens_a_whole_number_column_only_for_values_it_writes(act):
+    """A column that keeps its values keeps its type, as Fill empty values leaves a column without
+    empty cells: a Find in no cell, or a row after one with the same Find. Several new values: the
+    type that holds them all, here with a sign and up to 300."""
+    df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=pl.UInt8)})
+    assert replace(act, df, ["n"], [("5", "300")], match="whole").equals(df)
+    kept = replace(act, df, ["n"], [("2", "5"), ("2", "300")], match="whole")
+    assert kept.schema == df.schema and kept["n"].to_list() == [1, 5, None]
+    both = replace(act, df, ["n"], [("1", "300"), ("2", "-1"), ("", "7")], match="whole")
+    assert both.schema["n"] == pl.Int16 and both["n"].to_list() == [300, -1, 7]
+
+
+@pytest.mark.parametrize(
+    ("values", "pairs", "message"),
+    [
+        (
+            pl.Series([2**64 - 1, 2, None], dtype=pl.UInt64),
+            [("2", "-1")],
+            "'-1' doesn't fit column 'n': with numbers below 0 the column holds whole numbers up to 9223372036854775807, "
+            "but it has bigger ones (e.g. 18446744073709551615)",
+        ),
+        (
+            pl.Series([2**63 - 1, 2, None], dtype=pl.Int64),
+            [("2", str(2**63))],
+            f"'{2**63}' doesn't fit column 'n': with it the column holds decimal numbers, which keep about 15 digits, "
+            "but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+        ),
+        (
+            pl.Series([1, 2, None], dtype=pl.Int64),
+            [("2", str(2**63 + 1))],
+            f"'{2**63 + 1}' doesn't fit column 'n': with it the column holds decimal numbers, which keep about 15 digits, "
+            "so it would become 9223372036854775808",
+        ),
+    ],
+)
+def test_replace_with_a_whole_number_that_no_wider_type_keeps_stops_as_fill_does(act, values, pairs, message):
+    """The wider type must keep every value of the column and the new value, else the step stops with
+    the message of Fill empty values."""
+    df = pl.DataFrame({"n": values})
+    with pytest.raises(ActionError, match=f"^{re.escape('Replace with: ' + message)}$"):
+        replace(act, df, ["n"], pairs, match="whole")
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        act("rows.fill", df, {"columns": ["n"], "method": "value", "value": pairs[0][1]})
+
+
+def test_replace_with_values_that_the_wider_type_doesnt_keep_stops(act):
+    """A number below 0 makes a column of unsigned 64-bit numbers one with a sign (as Fill empty
+    values): a new value of the column's type beyond it doesn't fit then; nor does a long whole
+    number when another new value makes the column decimal numbers."""
+    df = pl.DataFrame({"n": pl.Series([5, 2, None], dtype=pl.UInt64)})
+    message = f"Replace with: '{2**64 - 1}' doesn't fit column 'n': with '-1' the column holds whole numbers from -{2**63} to {2**63 - 1}"
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        replace(act, df, ["n"], [("2", "-1"), ("5", str(2**64 - 1))], match="whole")
+    message = (
+        f"Replace with: '{2**60 + 1}' doesn't fit column 'n': with '{2**64}' the column holds decimal numbers, which keep "
+        f"about 15 digits, so it would become {2**60}"
+    )
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        replace(act, df, ["n"], [("2", str(2**64)), ("5", str(2**60 + 1))], match="whole")
+    unused = replace(act, df, ["n"], [("2", "-1"), ("7", str(2**64 - 1))], match="whole")  # 7 is in no cell
+    assert unused.schema["n"] == pl.Int64 and unused["n"].to_list() == [5, -1, None]
 
 
 def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):

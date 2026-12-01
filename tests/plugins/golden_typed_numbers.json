@@ -5451,35 +5451,35 @@
 "Int64": {
 "9223372036854775808": {
 "find": "Int64 ",
-"new": "stop: Replace with: '9223372036854775808' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '9223372036854775808' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "-9223372036854775809": {
 "find": "Int64 ",
-"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "18446744073709551615": {
 "find": "Int64 ",
-"new": "stop: Replace with: '18446744073709551615' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '18446744073709551615' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "18446744073709551616": {
 "find": "Int64 ",
-"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "170141183460469231731687303715884105727": {
 "find": "Int64 ",
-"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "340282366920938463463374607431768211456": {
 "find": "Int64 ",
-"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "10000000000000000000000000000000000000000": {
 "find": "Int64 ",
-"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "123456789012345678901234567890123456789": {
 "find": "Int64 ",
-"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "1e18": {
 "find": "Int64 ",
@@ -5487,136 +5487,136 @@
 },
 "1e19": {
 "find": "Int64 ",
-"new": "stop: Replace with: '1e19' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '1e19' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "1e20": {
 "find": "Int64 ",
-"new": "stop: Replace with: '1e20' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '1e20' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "1e308": {
 "find": "Int64 ",
-"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 }
 },
 "UInt8": {
 "-1": {
-"new": "stop: Replace with: '-1' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-1"
 },
 "300": {
-"new": "stop: Replace with: '300' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=300"
 },
 "-129": {
-"new": "stop: Replace with: '-129' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-129"
 },
 "1000": {
-"new": "stop: Replace with: '1000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "9007199254740993": {
-"new": "stop: Replace with: '9007199254740993' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt64 2=9007199254740993"
 },
 "9223372036854775807": {
-"new": "stop: Replace with: '9223372036854775807' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt64 2=9223372036854775807"
 },
 "9223372036854775808": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '9223372036854775808' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=9.223372036854776e+18 3=7.0 4=200.0 5=255.0"
 },
 "-9223372036854775809": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become -9223372036854775808"
 },
 "18446744073709551615": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '18446744073709551615' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "stop: Replace with: '18446744073709551615' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 18446744073709551616"
 },
 "18446744073709551616": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=1.8446744073709552e+19 3=7.0 4=200.0 5=255.0"
 },
 "170141183460469231731687303715884105727": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 170141183460469231731687303715884105728"
 },
 "340282366920938463463374607431768211456": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=3.402823669209385e+38 3=7.0 4=200.0 5=255.0"
 },
 "10000000000000000000000000000000000000000": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=1e+40 3=7.0 4=200.0 5=255.0"
 },
 "9223372036854775806,5": {
-"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 9223372036854775808"
 },
 "123456789012345678901234567890123456789": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 123456789012345684699646211807260966912"
 },
 "-3,00": {
-"new": "stop: Replace with: '-3,00' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-3"
 },
 "1.000": {
-"new": "stop: Replace with: '1.000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "1.234.567": {
-"new": "stop: Replace with: '1.234.567' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt32 2=1234567"
 },
 "1 000": {
-"new": "stop: Replace with: '1 000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "1\u00a0000": {
-"new": "stop: Replace with: '1\u00a0000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "12.345": {
-"new": "stop: Replace with: '12.345' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=12345"
 },
 "1.000-": {
-"new": "stop: Replace with: '1.000-' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-1000"
 },
 "-\u20ac3,00": {
-"new": "stop: Replace with: '-\u20ac3,00' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-3"
 },
 "3,00-": {
-"new": "stop: Replace with: '3,00-' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-3"
 },
 "1e3": {
-"new": "stop: Replace with: '1e3' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "1E3": {
-"new": "stop: Replace with: '1E3' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "1e+3": {
-"new": "stop: Replace with: '1e+3' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1000"
 },
 "-1.5e2": {
-"new": "stop: Replace with: '-1.5e2' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Int16 2=-150"
 },
 "1e18": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '1e18' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt64 2=1000000000000000000"
 },
 "1e19": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '1e19' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=1e+19 3=7.0 4=200.0 5=255.0"
 },
 "1e20": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '1e20' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=1e+20 3=7.0 4=200.0 5=255.0"
 },
 "1e308": {
 "find": "UInt8 ",
-"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "Float64 1=0.0 2=1e+308 3=7.0 4=200.0 5=255.0"
 },
 "01067": {
-"new": "stop: Replace with: '01067' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+"new": "UInt16 2=1067"
 }
 },
 "UInt64": {
 "-1": {
-"new": "stop: Replace with: '-1' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '-1' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "-129": {
-"new": "stop: Replace with: '-129' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '-129' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "9223372036854775808": {
 "find": "UInt64 6=7",
@@ -5624,7 +5624,7 @@
 },
 "-9223372036854775809": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "18446744073709551615": {
 "find": "UInt64 7=7",
@@ -5632,38 +5632,38 @@
 },
 "18446744073709551616": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "170141183460469231731687303715884105727": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "340282366920938463463374607431768211456": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "10000000000000000000000000000000000000000": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "123456789012345678901234567890123456789": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "-3,00": {
-"new": "stop: Replace with: '-3,00' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '-3,00' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "1.000-": {
-"new": "stop: Replace with: '1.000-' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '1.000-' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "-\u20ac3,00": {
-"new": "stop: Replace with: '-\u20ac3,00' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '-\u20ac3,00' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "3,00-": {
-"new": "stop: Replace with: '3,00-' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '3,00-' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "-1.5e2": {
-"new": "stop: Replace with: '-1.5e2' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '-1.5e2' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)"
 },
 "1e18": {
 "find": "UInt64 ",
@@ -5675,11 +5675,11 @@
 },
 "1e20": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '1e20' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '1e20' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "1e308": {
 "find": "UInt64 ",
-"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 }
 },
 "Int128": {
@@ -5705,11 +5705,11 @@
 },
 "340282366920938463463374607431768211456": {
 "find": "Int128 ",
-"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727"
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
 "10000000000000000000000000000000000000000": {
 "find": "Int128 ",
-"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727"
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
 "123456789012345678901234567890123456789": {
 "find": "Int128 ",
@@ -5729,7 +5729,7 @@
 },
 "1e308": {
 "find": "Int128 ",
-"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727"
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 }
 }
 }
