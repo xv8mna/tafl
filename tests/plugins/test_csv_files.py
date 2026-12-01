@@ -660,6 +660,20 @@ def test_blank_lines_at_the_top_are_skipped(act, tmp_path, top):
     assert act("csv.import", None, {"file": str(tmp_path / "t.csv"), "skip_lines": 1}).rows() == df.rows()
 
 
+@pytest.mark.parametrize("top", ["\n" * 49, "\n" * 50, " \n" * 200, "\r\n" * 60, " " * 70_000 + "\n", "\t\n" * 51], ids=["49", "50", "200 spaces", "CRLF", "a long line", "tabs"])
+def test_many_blank_lines_at_the_top_are_skipped_also_for_the_delimiter(act, tmp_path, top):
+    """The delimiter is told by the first 50 lines of the first 64 KB: 50 empty lines at the top, or
+    one line of spaces longer than 64 KB, left none to tell it, and the file was read as one column,
+    with a warning. It is told by the lines after them."""
+    (tmp_path / "b.csv").write_text(top + "Name;City;Amount\nAnna;Berlin;1,5\nBen;Köln;2\n", encoding="utf-8", newline="")
+    ctx = StubContext()
+    df = act("csv.import", None, {"file": str(tmp_path / "b.csv")}, ctx)
+    assert df.columns == ["Name", "City", "Amount"] and df.rows() == [("Anna", "Berlin", 1.5), ("Ben", "Köln", 2.0)]
+    assert ctx.warnings == [] and ctx.messages[-1][1].startswith("Encoding utf-8, delimiter semicolon")
+    titled = act("csv.import", None, {"file": str(tmp_path / "b.csv"), "skip_lines": 1, "header": False})
+    assert titled.columns == ["Column 1", "Column 2", "Column 3"] and titled.height == 3
+
+
 @pytest.mark.parametrize("delimiter", [",", "\t", "|"])
 def test_blank_lines_at_the_top_of_files_with_other_delimiters(act, tmp_path, delimiter):
     top = f"\n{delimiter}{delimiter}\n \n"

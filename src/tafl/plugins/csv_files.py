@@ -163,8 +163,14 @@ def _read_text_file(path: Path, p, warn: Callable[[str], None]) -> tuple[pl.Data
         data = data.replace(b"\r", b"\n")
     if _converted_twice(data, p.skip_lines):  # one line end, not a \r at the end of the last value
         data = re.sub(rb"(?<!\r)\r+\n", b"\r\n", data)  # only from the start of a run: from each \r would take long
-    sample = data[:_SAMPLE].decode("utf-8", errors="ignore")
-    separator = files.detect_delimiter(sample, p.skip_lines) if p.delimiter == "auto" else _separator(p.delimiter)
+    if p.delimiter == "auto":
+        # After the lines skipped and the lines of spaces at the top: the delimiter is told by 50 lines
+        # in 64 KB, and those lines could fill them without a value
+        start = _line_start(data, p.skip_lines + _blank_lines(data, "", p.skip_lines))
+        sample = data[start : start + _SAMPLE].decode("utf-8", errors="ignore")
+        separator = files.detect_delimiter(sample)
+    else:
+        separator = _separator(p.delimiter)
     skip = p.skip_lines + _blank_lines(data, separator, p.skip_lines)
     options = dict(separator=separator, has_header=False, skip_lines=skip, raise_if_empty=False, encoding="utf8-lossy")
     try:
@@ -206,6 +212,16 @@ def _blank_lines(data: bytes, separator: str, skip_lines: int) -> int:
     if re.compile(blank + rb"\Z").match(data, end):  # nothing but blank lines
         return 0
     return data.count(b"\n", start, end)
+
+
+def _line_start(data: bytes, lines: int) -> int:
+    """Where the line after the first ``lines`` lines starts (as Polars skips them)."""
+    start = 0
+    for _ in range(lines):
+        start = data.find(b"\n", start) + 1
+        if not start:
+            return len(data)
+    return start
 
 
 def _converted_twice(data: bytes, skip_lines: int) -> bool:
