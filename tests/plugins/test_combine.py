@@ -9,6 +9,7 @@ import pytest
 
 from tafl.api import ActionError
 from tafl.api.testing import StubContext
+from tafl.core import Engine, Project
 
 CUSTOMERS = pl.DataFrame(
     {
@@ -319,6 +320,42 @@ def test_append_only_the_columns_of_this_table_keeps_every_row(act, first):
     out = act("table.append", orders, {"tables": ["march", "april"], "columns": "this"}, ctx)
     assert out.rows() == [(1, 10.0), (2, 20.0), (None, None), (None, None), (None, None), (None, 5.0)]
     assert out.schema == orders.schema and ctx.messages == []
+
+
+@pytest.mark.parametrize(
+    ("tables", "rows", "warning"),
+    [
+        (["m", "m"], [1, 2, 2], "a table is chosen twice, so its rows were appended twice"),
+        (["m", "a", "m", "m"], [1, 2, 3, 2, 2], "a table is chosen 3 times, so its rows were appended 3 times"),
+        (["m", "a", "a", "m"], [1, 2, 3, 3, 2], "2 tables are chosen more than once, so their rows were appended as often"),
+    ],
+)
+def test_append_of_a_table_chosen_twice_says_so(act, tables, rows, warning):
+    """A project file can name a table twice in Tables to append: its rows came twice, without a
+    word. They still do, with a warning."""
+    ctx = StubContext(tables={"m": pl.DataFrame({"x": [2]}), "a": pl.DataFrame({"x": [3]})})
+    out = act("table.append", pl.DataFrame({"x": [1]}), {"tables": tables}, ctx)
+    assert out["x"].to_list() == rows
+    assert ctx.warnings == [f"Tables to append below this one: {warning}"]
+    ctx = StubContext(tables={"m": pl.DataFrame({"x": [2]}), "a": pl.DataFrame({"x": [3]})})
+    assert act("table.append", pl.DataFrame({"x": [1]}), {"tables": ["m", "a"]}, ctx)["x"].to_list() == [1, 2, 3]
+    assert ctx.messages == []
+
+
+def test_append_of_a_table_chosen_by_its_id_and_its_name_says_so(registry, tmp_path):
+    (tmp_path / "x.csv").write_text("x\n1\n", encoding="utf-8")
+    project = Project(name="Test")
+    project.path = tmp_path / "test.tafl"
+    march = project.add_table("March")
+    project.add_step(march, "csv.import", {"file": "x.csv"})
+    year = project.add_table("Year")
+    project.add_step(year, "csv.import", {"file": "x.csv"})
+    project.add_step(year, "table.append", {"tables": [march.id, "march"]})
+    result = Engine(project, registry).run(mode="preview")[year.id]
+    assert result.ok and result.df["x"].to_list() == [1, 1, 1]
+    assert result.steps[1].messages == [
+        ("warning", "Tables to append below this one: a table is chosen twice, so its rows were appended twice")
+    ]
 
 
 def test_append_of_lists_beside_other_values_stops_with_a_message(act):

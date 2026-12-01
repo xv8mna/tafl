@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from decimal import Decimal
 
 import polars as pl
@@ -214,12 +215,33 @@ def append(df, p, ctx):
     column: whole and decimal numbers become decimal numbers, whole numbers and exact decimals
     exact decimals, dates and date-times date-times, when every value stays as it is. Any other
     mix becomes text, and the step says so. A table in which the column has only empty values
-    doesn't count. Lists and records can't be in one column with values of another type."""
+    doesn't count. Lists and records can't be in one column with values of another type. A table
+    chosen twice is appended twice, with a warning."""
     others = [ctx.table(t) for t in p.tables]
+    if (repeated := _chosen_twice(p.tables, ctx)) is not None:
+        ctx.warn(repeated)
     if p.columns == "this":  # the other columns are left out, whatever their types
         others = [_only(other, df.columns) for other in others]
     out = dtypes.stack([df, *others], ctx.warn)  # as a folder import stacks its files
     return out.select(cols(df.columns)) if p.columns == "this" else out
+
+
+def _chosen_twice(refs: list[str], ctx) -> str | None:
+    """The warning when a table is chosen more than once (a project file can name it twice, also by
+    its id and by its name): its rows are appended each time, as before. None when each table is
+    chosen once. The table isn't named: it may be renamed while the step's result is kept, and the
+    step's summary names it."""
+    counts = Counter(ctx.table_name(ref) for ref in refs)  # an id and a name of one table: one name
+    repeated = [count for count in counts.values() if count > 1]
+    if not repeated:
+        return None
+    if len(repeated) > 1:
+        return (
+            f"Tables to append below this one: {len(repeated)} tables are chosen more than once, so their rows "
+            "were appended as often"
+        )
+    times = "twice" if repeated[0] == 2 else f"{repeated[0]:,} times"
+    return f"Tables to append below this one: a table is chosen {times}, so its rows were appended {times}"
 
 
 def _only(frame: pl.DataFrame, columns: list[str]) -> pl.DataFrame:

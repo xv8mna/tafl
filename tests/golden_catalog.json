@@ -4607,7 +4607,7 @@
    "side_effects": false,
    "version": 1,
    "plugin": "combine",
-   "help": "Adds the rows of other tables below the rows of this table. Columns are matched by name. A column with different types in the tables gets the type that Unpivot gives its value column: whole and decimal numbers become decimal numbers, whole numbers and exact decimals exact decimals, dates and date-times date-times, when every value stays as it is. Any other mix becomes text, and the step says so. A table in which the column has only empty values doesn't count. Lists and records can't be in one column with values of another type.",
+   "help": "Adds the rows of other tables below the rows of this table. Columns are matched by name. A column with different types in the tables gets the type that Unpivot gives its value column: whole and decimal numbers become decimal numbers, whole numbers and exact decimals exact decimals, dates and date-times date-times, when every value stays as it is. Any other mix becomes text, and the step says so. A table in which the column has only empty values doesn't count. Lists and records can't be in one column with values of another type. A table chosen twice is appended twice, with a warning.",
    "settings": [
     {
      "key": "tables",
