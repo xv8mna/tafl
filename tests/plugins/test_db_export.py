@@ -619,8 +619,10 @@ def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, 
     """SQLite wrote a decimal number into a TEXT, VARCHAR or CLOB column as its text of 15 digits:
     0.1 + 0.2 was '0.3', 1/3 '0.333333333333333' and 2^53 '9.00719925474099e+15', which read back as
     other numbers. They go as their shortest text, which gives the number back (a 32-bit number its
-    own digits); NaN stays empty and infinity is Inf, as before; a BLOB column, one without a type and
-    a key that only finds rows keep the decimal number."""
+    own digits), and where SQLite's own text gives the number back, as that text (1.0e+15, 9.5e-05,
+    0.0), so that Update and add finds the rows that SQLite wrote; NaN stays empty and infinity is Inf,
+    as before; a BLOB column, one without a type and a key that only finds rows keep the decimal
+    number."""
     path = tmp_path / "texts.db"
     ctx = StubContext(mode="run", connections={"lite": (registry.connectors["sqlite"], {"file": str(path)})})
     values = [0.1 + 0.2, 1 / 3, float(2**53), 2.0, 1e16, -1.5e-7, 123456.78901234568, None, float("nan"), float("inf"), float("-inf")]
@@ -644,12 +646,32 @@ def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, 
     assert stored("TEXT", pl.DataFrame({"K": [0], "V": pl.Series([0.1], dtype=pl.Float32)})) == ["0.1"]
     for kind in ("BLOB", ""):
         assert stored(kind, data)[:7] == values[:7], kind  # decimal numbers as they are
-    with sqlite3.connect(path) as con:  # SQLite's own text of 1e16 there: 1.0e+16
-        con.executescript("DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V TEXT); INSERT INTO t VALUES (5, 1e16)")
+    with sqlite3.connect(path) as con:  # SQLite's own text of 1e16 there (1.0e+16), and other texts of the same numbers
+        con.executescript("DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V TEXT); "
+                          "INSERT INTO t VALUES (5, 1e16), (6, '2'), (7, '0.000095'), (8, '1.5e-7')")  # fmt: skip
     con.close()
     update = {"connection": "lite", "table": "t", "mode": "update", "key_columns": ["V"]}
-    registry.actions["db.export"](pl.DataFrame({"K": [6], "V": [1e16]}), update, ctx)  # a key that only finds rows: as before
-    assert ctx.messages[-1] == ("info", "t: updated 1 row")
+    keys = pl.DataFrame({"K": [15, 16, 17, 18], "V": [1e16, 2.0, 9.5e-05, 1.5e-07]})
+    registry.actions["db.export"](keys, update, ctx)  # keys that only find rows find them by their number, as before
+    assert ctx.messages[-1] == ("info", "t: updated 4 rows")
+    # SQLite's own text where it gives the number back (also with an exponent): Update and add finds the rows it wrote
+    exact = [1e15, 2.5e15, 9.5e-05, 1e-05, 1e-07, 1e300, -0.0, 0.5, 2.0, 123.25, -2.5e-300, 5e-324, 8.030844e-318]
+    own = ["1.0e+15", "2.5e+15", "9.5e-05", "1.0e-05", "1.0e-07", "1.0e+300", "0.0", "0.5", "2.0", "123.25", "-2.5e-300",
+           "4.94065645841247e-324", "8.03084438754759e-318"]  # below 2^-1022 SQLite's own last digit  # fmt: skip
+    assert stored("TEXT", pl.DataFrame({"K": range(len(exact)), "V": exact})) == own
+    long = [1 / 3 * 1e-5, 2.0**60 + 2**10]  # 16 and 19 digits: their shortest text, SQLite's would be another number
+    assert [float(text) for text in stored("TEXT", pl.DataFrame({"K": [0, 1], "V": long}))] == long
+    assert stored("TEXT", pl.DataFrame({"K": [0, 1], "V": pl.Series([0.1, 1.5994353e14], dtype=pl.Float32)})) == ["0.1", "159943530000000.0"]
+    with sqlite3.connect(path) as con:  # rows that SQLite wrote with its own text
+        con.executescript("DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V TEXT)")
+        con.executemany("INSERT INTO t VALUES (?, ?)", [(-k - 1, v) for k, v in enumerate(exact)])
+        assert [v for (v,) in con.execute("SELECT V FROM t ORDER BY K DESC")] == own
+    con.close()
+    upsert = {"connection": "lite", "table": "t", "mode": "upsert", "key_columns": ["V"]}
+    registry.actions["db.export"](pl.DataFrame({"K": range(len(exact)), "V": exact}), upsert, ctx)
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT COUNT(*), MIN(K) FROM t").fetchone() == (len(exact), 0)  # each row found, none added
+    con.close()
 
 
 def test_rows_are_written_with_every_digit_of_their_decimals():

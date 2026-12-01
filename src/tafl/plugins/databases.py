@@ -2394,11 +2394,11 @@ def _check_sqlite_numbers(df: pl.DataFrame, names: dict[str, str], db, table: st
 
 
 def _sqlite_float_texts(df: pl.DataFrame, names: dict[str, str], db, table: str, finding: list[str]) -> pl.DataFrame:
-    """Decimal numbers for a SQLite column of TEXT affinity (TEXT, VARCHAR, CLOB, …) as their
-    shortest text, which gives the number back (0.30000000000000004, a 32-bit number with its own
-    digits: 0.1): SQLite writes the text of a decimal number with 15 digits (0.3), and 0.1 + 0.2 or
-    1/3 came back as another number. A NaN stays empty, infinity is Inf and -Inf, as SQLite writes
-    them. ``finding``: the key columns that only find rows (Update, Delete) stay as they were."""
+    """Decimal numbers for a SQLite column of TEXT affinity (TEXT, VARCHAR, CLOB, …) as a text that
+    gives the number back (``_sqlite_texts``): SQLite writes the text of a decimal number with 15
+    digits (0.3), and 0.1 + 0.2 or 1/3 came back as another number. A NaN stays empty, infinity is
+    Inf and -Inf, as SQLite writes them. ``finding``: the key columns that only find rows (Update,
+    Delete) stay as they were."""
     if db.connector.id != "sqlite":
         return df
     floats = [c for c, t in df.schema.items() if t.is_float() and names[c] not in finding]
@@ -2414,10 +2414,82 @@ def _sqlite_float_texts(df: pl.DataFrame, names: dict[str, str], db, table: str,
             pl.when(column.is_nan()).then(None)
             .when(column == float("inf")).then(pl.lit("Inf"))
             .when(column == float("-inf")).then(pl.lit("-Inf"))
-            .otherwise(column.cast(pl.String))
+            .otherwise(pl.lit(_sqlite_texts(df[source])))
             .alias(source)
         )  # fmt: skip
     return df.with_columns(changes) if changes else df
+
+
+def _sqlite_texts(values: pl.Series) -> pl.Series:
+    """The text of each decimal number for a SQLite column of text: SQLite's own (%!.15g: 2.0,
+    0.0001, 1.0e+15, 9.5e-05, and 0.0 also for -0.0) where it gives the number back, which it does
+    for up to 15 digits, so that keys find the rows that SQLite wrote; else the shortest text that
+    does (0.30000000000000004, where SQLite wrote 0.3). A 32-bit number has the text of its own
+    digits (0.1). From 0.0001 to below 10^15 the shortest text is SQLite's where Polars writes it
+    without an exponent (as repr does for a 64-bit number; a 32-bit one gets one sooner: 1.5994353e14);
+    the others get it from their digits and exponent (``_sqlite_exponent_texts``)."""
+    texts = values.cast(pl.String)
+    magnitude = values.abs()
+    far = values.is_finite() & ((magnitude >= 1e15) | (magnitude < 1e-4) | texts.str.contains("e", literal=True))
+    if not far.any():
+        return texts
+    found = far.arg_true()
+    return texts.scatter(found, _sqlite_exponent_texts(texts.gather(found), values.gather(found)))
+
+
+def _sqlite_exponent_texts(shortest: pl.Series, values: pl.Series) -> pl.Series:
+    """SQLite's text (``_sqlite_texts``) of decimal numbers below 0.0001 or from 10^15 up, and of 0,
+    made of the digits and the exponent of their shortest text (1.5e-7, 0.000095,
+    1000000000000000.0): 1.5e-07, 9.5e-05, 1.0e+15, all at once. Of more than 15 digits the shortest
+    text. Below 2^-1022 a decimal number has fewer digits, and SQLite's text other ones: SQLite
+    writes those (``_sqlite_own_texts``)."""
+    parts = shortest.str.extract_groups(r"^(-?)([0-9]+)(?:\.([0-9]*))?(?:e([+-]?[0-9]+))?$").struct.unnest()
+    every = parts["2"] + parts["3"].fill_null("")
+    lead = (every.str.len_chars() - every.str.strip_chars_start("0").str.len_chars()).cast(pl.Int32)
+    frame = pl.DataFrame({
+        "sign": parts["1"],
+        "digits": every.str.strip_chars_start("0").str.strip_chars_end("0"),  # none for 0
+        "exponent": parts["2"].str.len_chars().cast(pl.Int32) - 1 - lead + parts["4"].cast(pl.Int32).fill_null(0),
+        "shortest": shortest,
+    })  # fmt: skip
+    digits, exponent = col("digits"), col("exponent")
+    rest = digits.str.slice(1)
+    scientific = pl.concat_str(
+        col("sign"), digits.str.slice(0, 1), pl.lit("."), pl.when(rest == "").then(pl.lit("0")).otherwise(rest),
+        pl.when(exponent < 0).then(pl.lit("e-")).otherwise(pl.lit("e+")), exponent.abs().cast(pl.String).str.zfill(2),
+    )
+    head, tail = digits.str.slice(0, (exponent + 1).clip(0)), digits.str.slice((exponent + 1).clip(0))
+    zeros = pl.lit("0" * 32)  # 10^15 has 15 after the 1, 0.0001 three before it
+    plain = (
+        pl.when(exponent >= 0)
+        .then(pl.concat_str(col("sign"), head, zeros.str.slice(0, (exponent + 1 - head.str.len_chars().cast(pl.Int32)).clip(0)),
+                            pl.lit("."), pl.when(tail == "").then(pl.lit("0")).otherwise(tail)))
+        .otherwise(pl.concat_str(col("sign"), pl.lit("0."), zeros.str.slice(0, (-exponent - 1).clip(0)), digits))
+    )  # fmt: skip
+    texts = frame.select(
+        pl.when(digits == "").then(pl.lit("0.0"))
+        .when(digits.str.len_chars() > 15).then(col("shortest"))
+        .when((exponent < -4) | (exponent >= 15)).then(scientific)
+        .otherwise(plain)
+    ).to_series()  # fmt: skip
+    tiny = (values.abs() < _SMALLEST_NORMAL) & (values != 0)
+    if tiny.any():
+        found = tiny.arg_true()
+        texts = texts.scatter(found, _sqlite_own_texts(values.gather(found).to_list()))
+    return texts
+
+
+_SMALLEST_NORMAL = 2.2250738585072014e-308  # 2^-1022
+
+
+def _sqlite_own_texts(values: list[float]) -> list[str]:
+    """SQLite's own text of each decimal number, as it writes it into a column of text (also with its
+    own last digit below 2^-1022: 8.03084438754759e-318), where it gives the number back, else the
+    shortest text (repr's digits)."""
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        own = [conn.execute("SELECT CAST(? AS TEXT)", (value,)).fetchone()[0] for value in values]
+    shortest = pl.Series(values, dtype=pl.Float64).cast(pl.String).to_list()
+    return [text if float(text) == value else other for text, value, other in zip(own, values, shortest)]
 
 
 def _sqlite_types(conn, table: str) -> dict[str, str]:
