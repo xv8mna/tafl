@@ -2377,9 +2377,10 @@ def _check_sqlite_numbers(df: pl.DataFrame, names: dict[str, str], db, table: st
                 f"{_value_text(changed)}), which SQLite would round."
             )
         else:
-            told = (
-                f"({kind}) keeps whole numbers {_BIGINT_RANGE} as they are and makes other numbers decimal numbers, which keep "
-                f"about 15 digits, but {source} has exact decimals that SQLite would change so (e.g. {_value_text(changed)})."
+            told = (  # 9007199254740993.0 is written with a point: a decimal number, also within 64 bits
+                f"({kind}) keeps whole numbers {_BIGINT_RANGE} as they are when they are written without decimal places, and "
+                "makes other numbers decimal numbers, which keep about 15 digits, but "
+                f"{source} has exact decimals that SQLite would change so (e.g. {_value_text(changed)})."
             )
         raise ActionError(f"The column {target} of {table} {told} Change the column's type in the database to TEXT, which keeps all their digits.")
 

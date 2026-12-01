@@ -519,8 +519,9 @@ def test_sqlite_stores_exact_decimals_as_it_stores_their_texts(db, tmp_path):
 
 _REAL_ROUNDS = r"holds decimal numbers \({}\), which keep about 15 digits, but V has {} with more \(e\.g\. {}\), which SQLite would round\. "
 _NUMERIC_CHANGES = (
-    r"\({}\) keeps whole numbers from -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 as they are and makes other "
-    r"numbers decimal numbers, which keep about 15 digits, but V has exact decimals that SQLite would change so \(e\.g\. {}\)\. "
+    r"\({}\) keeps whole numbers from -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 as they are when they are "
+    r"written without decimal places, and makes other numbers decimal numbers, which keep about 15 digits, but V has exact "
+    r"decimals that SQLite would change so \(e\.g\. {}\)\. "
 )
 _TO_SQLITE_TEXT = r"Change the column's type in the database to TEXT, which keeps all their digits\.$"
 _SQLITE_CHANGES = [  # the column's type, values that it would change, the message, the type that the advice names
@@ -532,6 +533,7 @@ _SQLITE_CHANGES = [  # the column's type, values that it would change, the messa
     ("NUMERIC", pl.Series([decimal.Decimal("0.12345678901234567890")], dtype=pl.Decimal(38, 20)), _NUMERIC_CHANGES.format("NUMERIC", r"0\.12345678901234567890") + _TO_SQLITE_TEXT, "TEXT"),
     ("INTEGER", pl.Series([decimal.Decimal("1234567890123456789.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("INTEGER", r"1234567890123456789\.00") + _TO_SQLITE_TEXT, "TEXT"),
     ("BIGINT", pl.Series([decimal.Decimal("12345678901234567.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("BIGINT", r"12345678901234567\.00") + _TO_SQLITE_TEXT, "TEXT"),  # with places: through a decimal number
+    ("NUMERIC", pl.Series([decimal.Decimal("9007199254740993.0")], dtype=pl.Decimal(38, 1)), _NUMERIC_CHANGES.format("NUMERIC", r"9007199254740993\.0") + _TO_SQLITE_TEXT, "TEXT"),  # whole, within 64 bits, with a point
     ("DECIMAL(20,0)", pl.Series([decimal.Decimal(2**63), decimal.Decimal(2**63 + 1)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format(r"DECIMAL\(20,0\)", 2**63 + 1) + _TO_SQLITE_TEXT, "TEXT"),  # beyond 64 bits: a decimal number
     ("FLOATING POINT", pl.Series([decimal.Decimal(10**20 + 1)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format("FLOATING POINT", 10**20 + 1) + _TO_SQLITE_TEXT, "TEXT"),  # has INT
     ("NUMERIC", pl.Series([decimal.Decimal("100000000000000000001.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("NUMERIC", r"100000000000000000001\.00") + _TO_SQLITE_TEXT, "TEXT"),
