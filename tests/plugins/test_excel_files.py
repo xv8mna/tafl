@@ -268,6 +268,12 @@ def test_dates_outside_excel_files_are_counted_by_column(act, tmp_path):
     assert openpyxl.load_workbook(path).active["A2"].value == dt.datetime(9999, 12, 31, 23, 59, 59, 999000)
     with pytest.raises(ActionError, match=r"Dates outside: Late has 1 \(e\.g\. 9999-12-31 23:59:59\.999999\)\. To export"):
         act("excel.export", df.select("Late"), {"file": str(path)}, StubContext(mode="run"))  # it was the day after 9999
+    early = pl.Series([-(2**63) + 1, 1_767_225_600_000_000_001], dtype=pl.Int64).cast(pl.Datetime("ns"))
+    now = pl.Series([1_767_225_600_000_000_001, None], dtype=pl.Int64).cast(pl.Datetime("ns"))  # 2026-01-01
+    with pytest.raises(ActionError, match=r"Dates outside: Early has 1 \(e\.g\. 1677-09-21 00:12:43\.145224193\)\. To export"):
+        act("excel.export", pl.DataFrame({"Early": early, "Now": now}), {"file": str(path)}, StubContext(mode="run"))
+    act("excel.export", pl.DataFrame({"Now": now}), {"file": str(path)}, StubContext(mode="run"))
+    assert openpyxl.load_workbook(path).active["A2"].value == dt.datetime(2026, 1, 1)
     many = pl.DataFrame({f"C{i}": [dt.date(1, 1, 1)] for i in range(7)})
     with pytest.raises(ActionError, match=r"C4 has 1 \(e\.g\. 0001-01-01\) and 2 more columns have some\. To export them"):
         act("excel.export", many, {"file": str(tmp_path / "many.xlsx")}, StubContext(mode="run"))

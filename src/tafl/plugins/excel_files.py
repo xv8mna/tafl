@@ -11,6 +11,7 @@ from pathlib import Path
 
 import fastexcel
 import polars as pl
+import polars.selectors as cs
 import xlsxwriter
 
 from tafl.api import (
@@ -443,32 +444,48 @@ def _beyond_fifteen_digits(df: pl.DataFrame) -> dict[str, tuple[int, object]]:
 # milliseconds: from 9999-12-31 23:59:59.999981 on, xlsxwriter's number is the day after 9999.
 _FIRST_DAY = {False: dt.date(1900, 3, 1), True: dt.date(1904, 1, 1)}
 _LAST_DAY, _LAST_TIME = dt.date(9999, 12, 31), dt.time(23, 59, 59, 999000)
+_PER_SECOND = {"ms": 10**3, "us": 10**6, "ns": 10**9}
+
+
+def _excel_bounds(dtype: pl.DataType, first: dt.date) -> tuple[int, int]:
+    """The first and the last value that an Excel file holds (see ``_FIRST_DAY``), as numbers of
+    ``dtype``'s physical type: days since 1970 for a date, its units since 1970 for a date-time
+    (the last one of nanoseconds is beyond 64 bits: Polars compares with it as a number of 128)."""
+    first_day, last_day = (first - dt.date(1970, 1, 1)).days, (_LAST_DAY - dt.date(1970, 1, 1)).days
+    if dtype == pl.Date:
+        return first_day, last_day
+    per_second = _PER_SECOND[dtype.time_unit]
+    last_millisecond = (last_day * 86_400 + 86_399) * 1000 + _LAST_TIME.microsecond // 1000
+    return first_day * 86_400 * per_second, last_millisecond * per_second // 1000
 
 
 def _dates_beyond_excel(df: pl.DataFrame, date_1904: bool) -> None:
     """Stops the export at dates and date-times that an Excel file can't hold (see ``_FIRST_DAY``),
     in a workbook of the 1904 date system (``date_1904``) or of the 1900 one: before, they were
     written as other days or as #####, and a date after 9999 stopped with a technical message.
-    Each column is looked at once, all at the same time (as in ``_beyond_fifteen_digits``)."""
+    The lowest and highest value of all columns are looked at in one go (4,000 columns of dates
+    and 4,000 of date-times take about 0.1 seconds); only a column with one outside is counted."""
     first = _FIRST_DAY[date_1904]
-    columns = [(name, dtype) for name, dtype in df.schema.items() if dtype == pl.Date or isinstance(dtype, pl.Datetime)]
-    if not columns:
+    picked = df.select(cs.date() | cs.datetime())
+    if not picked.width:
         return
-
-    def outside(name: str, dtype: pl.DataType) -> pl.Expr:
-        if dtype == pl.Date:
-            return (col(name) < first) | (col(name) > _LAST_DAY)
-        day = col(name).dt.date()  # by day and time: a literal of 9999 would be beyond a column of nanoseconds
-        return (day < first) | (day > _LAST_DAY) | ((day == _LAST_DAY) & (col(name).dt.time() > _LAST_TIME))
-
-    # Working names: the column's own name could be read as a pattern
-    counts = df.select(outside(name, dtype).sum().alias(f"c{i}") for i, (name, dtype) in enumerate(columns)).row(0)
-    found = [(name, dtype, count) for (name, dtype), count in zip(columns, counts) if count]
+    columns = list(picked.schema.items())
+    physical = pl.all().to_physical()  # by place: no name is read as a pattern (^a.*$)
+    ends = picked.select(physical.min().name.suffix("_low"), physical.max().name.suffix("_high")).row(0)
+    found = []
+    for (name, dtype), low, high in zip(columns, ends[: len(columns)], ends[len(columns) :]):
+        bounds = _excel_bounds(dtype, first)
+        if low is not None and (low < bounds[0] or high > bounds[1]):
+            found.append((name, dtype, bounds))
     if not found:
         return
     parts = []
-    for name, dtype, count in found[:5]:
-        example = df.select(dtypes.text_expr(col(name), dtype).filter(outside(name, dtype)).first().alias("value")).item()
+    for name, dtype, (lowest, highest) in found[:5]:
+        values = col(name).to_physical()
+        outside = (values < lowest) | (values > highest)
+        first_outside = df.select(outside.sum().alias("count"), col(name).filter(outside).first().alias("value"))
+        # the example as the grid shows it (also +10000-01-01, which Python's dates can't hold)
+        count, example = first_outside.select("count", dtypes.text_expr(pl.col("value"), dtype)).row(0)
         parts.append(f"{name} has {count:,} (e.g. {example})")
     if len(found) > 5:
         more = len(found) - 5
