@@ -1315,3 +1315,23 @@ def test_exact_keys_with_more_digits_than_a_decimal_number_keeps_stop_a_merge(ac
         act("table.merge", whole, params, other)
     short = act("table.merge", pl.DataFrame({"Id": [5, 6]}), params, other)
     assert short["Name"].to_list() == ["y", None]
+
+
+@pytest.mark.parametrize("how", ["lookup", "left", "inner", "full"])
+def test_a_name_that_the_suffix_makes_is_one_that_tafl_takes_in(act, how):
+    """A column of 1,000 characters in both tables got 1,004 with " (2)", and a suffix with U+0000
+    gave a name with it: such names came in. The step stops before the join. A name of 1,000
+    characters that only the other table has comes in as it is."""
+    long, own = "c" * 1000, "d" * 1000
+    this = pl.DataFrame({"k": [1, 2], long: [3, 4]})
+    ctx = StubContext(tables={"other": pl.DataFrame({"k": [1, 2], long: [5, 6], own: [7, 8]})})
+    params = {"other": "other", "match": [{"column": "k", "other_column": "k"}], "how": how}
+    message = r"^The other table's column “c{59}…” is in this table too, and the name that the suffix gives it, “c{59}…”, can't be used: it has 1,004 characters"
+    with pytest.raises(ActionError, match=message):
+        act("table.merge", this, params, ctx)
+    assert act("table.merge", this, {**params, "columns": [own]}, ctx).columns == ["k", long, own]
+    ctx = StubContext(tables={"other": pl.DataFrame({"k": [1], "v": [3]})})
+    with pytest.raises(ActionError, match=r"the name that the suffix gives it, “v␀”, can't be used: it holds the control character U\+0000"):
+        act("table.merge", pl.DataFrame({"k": [1], "v": [2]}), {**params, "suffix": "\x00"}, ctx)
+    out = act("table.merge", pl.DataFrame({"k": [1], "v": [2]}), {**params, "suffix": "\t"}, ctx)  # a tab is no control character here
+    assert out.columns == ["k", "v", "v\t"]

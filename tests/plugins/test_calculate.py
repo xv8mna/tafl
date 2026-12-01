@@ -518,3 +518,15 @@ def test_a_time_with_a_zone_of_24_00_stops_the_formula(act):
         act("calc.columns", df, {"columns": [{"name": "F", "formula": "CAST('24:00:00+00' AS TIMETZ)"}]})
     out = act("calc.columns", df, {"columns": [{"name": "F", "formula": "TIMETZ '23:59:59.999999+05'"}]})
     assert out["F"].to_list() == [dt.time(23, 59, 59, 999999)]
+
+
+@pytest.mark.parametrize(("name", "problem"), [("n" * 1001, "it has 1,001 characters"), ("a\x00b", r"it holds the control character U\+0000")])
+@pytest.mark.parametrize("mode", ["rows", "groups"])
+def test_number_rows_takes_only_a_name_that_tafl_takes_in(act, name, problem, mode):
+    """The new column came in with such a name, as Aggregate's results did. A name of 1,000
+    characters is one."""
+    df = pl.DataFrame({"g": ["a", "b", "a"]})
+    with pytest.raises(ActionError, match=f"^New column: the name .* can't be used: {problem}"):
+        act("calc.enumerate", df, {"name": name, "mode": mode, "group_by": ["g"]})
+    out = act("calc.enumerate", df, {"name": "n" * 1000, "mode": mode, "group_by": ["g"]})
+    assert out.columns == ["g", "n" * 1000] and out["n" * 1000].to_list() == ([1, 1, 2] if mode == "rows" else [1, 2, 1])

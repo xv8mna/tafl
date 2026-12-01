@@ -103,6 +103,8 @@ def enumerate_rows(df, p, ctx):
     combination of the group columns gets its own number (like DENSE_RANK()).
     The order of the rows in the table does not change.
     """
+    if (problem := ranges.name_problem(p.name)) is not None:  # a name that Tafl takes in, before the work
+        raise ranges.OutsideRange(f"New column: the name “{ranges.shown_name(p.name)}” can't be used: {problem}")
     if p.mode == "groups" and not p.group_by:
         raise ActionError("Choose the columns that form the groups")
     group_by = list(dict.fromkeys(p.group_by))  # a column named twice (in a project file) counts once

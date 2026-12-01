@@ -136,6 +136,11 @@ def merge(df, p, ctx):
     for column in columns:
         if column in df.columns:
             renames[column] = _free_name(column, p.suffix, taken)
+            if (problem := ranges.name_problem(renames[column])) is not None:  # a name that Tafl takes in, before the join
+                raise ranges.OutsideRange(
+                    f"The other table's column “{ranges.shown_name(column)}” is in this table too, and the name that the suffix "
+                    f"gives it, “{ranges.shown_name(renames[column])}”, can't be used: {problem}"
+                )
             taken.add(renames[column])
     right = right.rename(renames)
     # Markers: empty in the joined rows without a row of the other table (or of this one). Real
