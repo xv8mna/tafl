@@ -303,6 +303,30 @@ def test_two_names_are_the_same_where_a_step_finds_the_same_table(tmp_path):
     assert [project.find_table(name).id for name in ("straße", "strasse", "STRAẞE")] == ["t1", "t2", "t1"]
     with pytest.raises(ProjectError, match=r"“Straße” \(t1\) and “STRAẞE” \(t2\) have the same name \(upper and lower"):
         Project.load(hand_written(tmp_path, "Straße", "STRAẞE"))
+
+
+def test_the_message_shows_long_ids_cut_and_line_breaks_plainly(tmp_path):
+    """Its form stays: an id of 5,000 characters gave a message of 5,171, and a line break in a name
+    broke the message into lines."""
+    tables = [
+        {"id": "x" * 5_000, "name": "Orders\nnew", "steps": []},
+        {"id": "t2", "name": "ORDERS\nNEW", "steps": []},
+    ]
+    path = tmp_path / "ids.tafl"
+    path.write_text(json.dumps({"format": "tafl-project", "format_version": 1, "tables": tables}), encoding="utf-8")
+    with pytest.raises(ProjectError) as caught:
+        Project.load(path)
+    message = str(caught.value)
+    assert message == (
+        f"The project file ids.tafl can't be opened: the tables “Orders⏎new” ({'x' * 50}…) and “ORDERS⏎NEW” (t2) have the "
+        "same name (upper and lower case count as the same). Each table needs a name of its own: rename one of them in the file."
+    )
+    cases = [("a\r\nb", "a⏎b"), ("a\rb", "a⏎b"), ("a b", "a⏎b"), ("a\x85b", "a⏎b"), ("a\tb", "a\tb"), ("⏎" * 70, "⏎" * 50 + "…")]
+    for name, shown in cases:
+        with pytest.raises(ProjectError, match="“" + shown.replace("\t", "\\t") + "”"):
+            Project.load(hand_written(tmp_path, name, name))
+
+
 def test_the_table_finder_finds_what_used_table_finds():
     """By its id; else by its name in any case, unless the text looks like an id (t9 finds no table
     named t9); the first of two (a project made in code can have them)."""

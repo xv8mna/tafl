@@ -463,14 +463,20 @@ def _name_used_twice(tables: list[Table]) -> str | None:
     for table in tables:
         other = first.setdefault(table.name.lower(), table)
         if other is not table:
-            names = f"“{_short(other.name)}” ({other.id}) and “{_short(table.name)}” ({table.id})"
+            names = f"“{_shown(other.name)}” ({_shown(other.id)}) and “{_shown(table.name)}” ({_shown(table.id)})"
             same = "the same name" if other.name == table.name else "the same name (upper and lower case count as the same)"
             return f"the tables {names} have {same}. Each table needs a name of its own: rename one of them in the file."
     return None
 
 
-def _short(name: str) -> str:
-    return name if len(name) <= 60 else name[:50] + "…"
+_LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c-\x1e\x85  ]")  # what ends a line of text (str.splitlines)
+
+
+def _shown(text: str) -> str:
+    """A name or an id of a file for a message: on one line (a line break shows as ⏎), and cut
+    when it is long."""
+    text = _LINE_BREAK.sub("⏎", text)
+    return text if len(text) <= 60 else text[:50] + "…"
 
 
 def _units(text: str) -> int:
