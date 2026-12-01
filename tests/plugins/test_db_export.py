@@ -674,6 +674,44 @@ def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, 
     con.close()
 
 
+def test_sqlite_keys_of_decimal_numbers_in_a_column_of_text_are_matched_as_numbers(tmp_path, registry):
+    """Update and add and Replace rows with the same keys matched keys of decimal numbers in a column
+    of text as texts: a row that holds another text of the same number ('2', '1e16', '0.000095', as
+    another program or a CSV import writes it) wasn't found, and each run added it again. They are
+    matched as the numbers SQLite reads in the texts, as before: Inf finds 'Inf' and 0.0 finds '0.0'
+    (not each other), an empty key an empty one, and a key that is added keeps all its digits
+    (0.1 + 0.2), so that the next run finds it."""
+    path = tmp_path / "keys.db"
+    ctx = StubContext(mode="run", connections={"lite": (registry.connectors["sqlite"], {"file": str(path)})})
+
+    def twice(rows, data, mode):  # the messages of two runs and the rows then
+        with sqlite3.connect(path) as con:
+            con.executescript("DROP TABLE IF EXISTS t; CREATE TABLE t (V TEXT, N INTEGER)")
+            con.executemany("INSERT INTO t VALUES (?, 0)", [(v,) for v in rows])
+        con.close()
+        messages = []
+        for _ in range(2):
+            registry.actions["db.export"](data, {"connection": "lite", "table": "t", "mode": mode, "key_columns": ["V"]}, ctx)
+            messages.append(ctx.messages[-1][1])
+        with sqlite3.connect(path) as con:
+            stored = con.execute("SELECT V, N FROM t ORDER BY rowid").fetchall()
+        con.close()
+        return messages, stored
+
+    other = ["2", "100", "3.0", "0.5", "1e16", "0.000095", "1.5e-7", "12.50"]
+    data = pl.DataFrame({"V": [2.0, 100.0, 3.0, 0.5, 1e16, 9.5e-05, 1.5e-07, 12.5], "N": range(1, 9)})
+    assert twice(other, data, "upsert") == (["t: updated 8 rows"] * 2, list(zip(other, range(1, 9))))
+    own = ["2.0", "100.0", "3.0", "0.5", "1.0e+16", "9.5e-05", "1.5e-07", "12.5"]
+    assert twice(other, data, "replace_keys") == (["t: deleted 8 rows, added 8 rows"] * 2, list(zip(own, range(1, 9))))
+    narrow = data.head(3).with_columns(pl.col("V").cast(pl.Float32))  # 32-bit numbers
+    assert twice(other[:3], narrow, "upsert") == (["t: updated 3 rows"] * 2, list(zip(other[:3], range(1, 4))))
+    written = [float("inf"), float("-inf"), None, 0.0, 0.1 + 0.2]  # as SQLite writes them: Inf, -Inf, empty, 0.0, 0.3
+    data = pl.DataFrame({"V": [float("inf"), float("-inf"), float("nan"), 0.0, 0.1 + 0.2], "N": range(1, 6)})
+    messages, stored = twice(written, data, "upsert")
+    assert messages == ["t: updated 4 rows, added 1 row", "t: updated 5 rows"]  # 0.3 is another number
+    assert stored == [("Inf", 1), ("-Inf", 2), (None, 3), ("0.0", 4), ("0.3", 0), ("0.30000000000000004", 5)]
+
+
 def test_rows_are_written_with_every_digit_of_their_decimals():
     """pyodbc's fast_executemany converts decimals in the thread's decimal context, whose 28 digits
     would round a numeric(38,0) ID (…789012345678 would end in …790000000000)."""

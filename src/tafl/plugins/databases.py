@@ -1618,11 +1618,13 @@ class SQLite(Connector):
                 changes.append(_iso_text(column, "%H:%M:%S"))
         return df.with_columns(changes)
 
-    def insert_missing_sql(self, table, stage, columns, keys):
+    def insert_missing_sql(self, table, stage, columns, keys, texts=None):
+        """``texts``: for a key column of the stage that holds the numbers it is matched by, the
+        column with the texts that are written (``export_database``)."""
         # NOT EXISTS would scan the whole target table once per new row (no index there):
         # instead one pass over the target finds the staged rows that match.
         names = ", ".join(self.quote(c) for c in columns)
-        picked = ", ".join(f"s.{self.quote(c)}" for c in columns)
+        picked = ", ".join(f"s.{self.quote((texts or {}).get(c, c))}" for c in columns)
         matched = f"SELECT m.rowid FROM {table} AS x JOIN {stage} AS m ON {self.matching(keys, 'x', 'm')}"
         return f"INSERT INTO {table} ({names}) SELECT {picked} FROM {stage} AS s WHERE s.rowid NOT IN ({matched})"
 
@@ -2063,7 +2065,10 @@ def export_database(df, p, ctx):
         data = _fit_decimals(data, names, types, p.table, db.connector.id)
         data = _fit_whole_numbers(data, names, types, p.table, db.connector.id)
         _check_sqlite_numbers(data, names, db, p.table, keys if p.mode in ("update", "delete") else [])
-        data = _sqlite_float_texts(data, names, db, p.table, keys if p.mode in ("update", "delete") else [])
+        data, texts = _sqlite_float_texts(data, names, db, p.table, keys if p.mode in ("update", "delete") else [])
+        # Keys among them are matched as the numbers SQLite reads in the texts, as keys of decimal numbers
+        # were matched before: in a REAL column of the stage (2.0 finds '2', '2.0' and '2e0'; Inf finds 'Inf')
+        numbers = {names[c]: "REAL" for c in texts if names[c] in keys}
         _fit_decimal_numbers(data, names, types, p.table, db.connector.id)
         _check_other_values(data, names, types, p.table, db.connector.id)
         data, hexed = _binary_texts(data, names, types, db.connector.id)
@@ -2093,7 +2098,7 @@ def export_database(df, p, ctx):
             deleted = db.execute(f"DELETE FROM {table} WHERE {p.condition}")
         elif p.mode in ("replace_keys", "delete"):
             staged = data.select(cols(c for c, n in names.items() if n in keys)).unique()
-            stage = _stage(db, staged, names, keys, db.connector.stage_types(db.raw, p.table), ctx)
+            stage = _stage(db, staged, names, keys, db.connector.stage_types(db.raw, p.table) | numbers, ctx)
             if db.connector.id == "sqlserver":  # a key that meets rows that differ only in the 7th digit would delete them all
                 _check_seventh_digits(db, table, stage, None, staged, names, key_columns, types, p.table)
             with _naming_unreadable(staged.columns, names, types, p.table):  # a hierarchyid key: SQL Server reads it here
@@ -2103,7 +2108,13 @@ def export_database(df, p, ctx):
             # The number of each row, for the examples of the checks: not in a stage that would get more
             # columns than a table can have (the checks then show a key as the stage holds it)
             row = _unused("tafl_row", names.values()) if sqlserver and data.width < _MOST_COLUMNS else None
-            stage = _stage(db, data, names, keys, db.connector.stage_types(db.raw, p.table), ctx, row)
+            # The rows that are added get the text of a key matched as a number from a copy in the stage
+            staged, staged_names, written = data, names, {}
+            for source in (c for c in texts if names[c] in numbers and p.mode == "upsert"):
+                copy = _unused("tafl_text", [*staged.columns, *staged_names.values()])
+                staged, staged_names = staged.with_columns(col(source).alias(copy)), staged_names | {copy: copy}
+                written[names[source]] = copy
+            stage = _stage(db, staged, staged_names, keys, db.connector.stage_types(db.raw, p.table) | numbers, ctx, row)
             if sqlserver:  # as SQL Server compares them: abc and ABC are one key in a CI column
                 _check_unique_as_compared(db, stage, row, fitted_data, [names[k] for k in key_columns], key_columns)
                 _check_seventh_digits(db, table, stage, row, fitted_data, names, key_columns, types, p.table)
@@ -2112,8 +2123,9 @@ def export_database(df, p, ctx):
                 with _naming_unreadable(data.columns, names, types, p.table):
                     updated = db.execute(db.connector.update_sql(table, stage, others, keys, **by_type))
             if p.mode == "upsert":
+                texts_of = {"texts": written} if written else {}
                 with _naming_unreadable(data.columns, names, types, p.table):
-                    added = db.execute(db.connector.insert_missing_sql(table, stage, list(names.values()), keys, **by_type))
+                    added = db.execute(db.connector.insert_missing_sql(table, stage, list(names.values()), keys, **by_type, **texts_of))
         if p.mode in ("insert", "replace", "replace_keys", "replace_where"):
             with _naming_unreadable(data.columns, names, types, p.table):
                 added = _insert(db, table, data, list(names.values()), ctx, fitted)
@@ -2393,19 +2405,22 @@ def _check_sqlite_numbers(df: pl.DataFrame, names: dict[str, str], db, table: st
         raise ActionError(f"The column {target} of {table} {told} Change the column's type in the database to TEXT, which keeps all their digits.")
 
 
-def _sqlite_float_texts(df: pl.DataFrame, names: dict[str, str], db, table: str, finding: list[str]) -> pl.DataFrame:
+def _sqlite_float_texts(
+    df: pl.DataFrame, names: dict[str, str], db, table: str, finding: list[str]
+) -> tuple[pl.DataFrame, list[str]]:
     """Decimal numbers for a SQLite column of TEXT affinity (TEXT, VARCHAR, CLOB, …) as a text that
     gives the number back (``_sqlite_texts``): SQLite writes the text of a decimal number with 15
     digits (0.3), and 0.1 + 0.2 or 1/3 came back as another number. A NaN stays empty, infinity is
     Inf and -Inf, as SQLite writes them. ``finding``: the key columns that only find rows (Update,
-    Delete) stay as they were."""
+    Delete) stay as they were. Also the columns that became texts (``export_database`` matches keys
+    among them as numbers)."""
     if db.connector.id != "sqlite":
-        return df
+        return df, []
     floats = [c for c, t in df.schema.items() if t.is_float() and names[c] not in finding]
     if not floats:
-        return df
+        return df, []
     declared = _sqlite_types(db.raw, table)
-    changes = []
+    changes, texts = [], []
     for source in floats:
         if _sqlite_affinity(declared.get(names[source].lower(), "")) != "TEXT":
             continue
@@ -2417,7 +2432,8 @@ def _sqlite_float_texts(df: pl.DataFrame, names: dict[str, str], db, table: str,
             .otherwise(pl.lit(_sqlite_texts(df[source])))
             .alias(source)
         )  # fmt: skip
-    return df.with_columns(changes) if changes else df
+        texts.append(source)
+    return (df.with_columns(changes) if changes else df), texts
 
 
 def _sqlite_texts(values: pl.Series) -> pl.Series:
@@ -3246,7 +3262,9 @@ def _stage(
     have the types of the table's own columns where the database tells them (``own``, from
     ``stage_types``): values arrive there as they would in the table (a datetime holds steps of
     1/300 s, a varchar only the characters of its code page), and keys compare as the table's
-    columns do. Otherwise they have types that fit the data. ``row`` (SQL Server): a column of
+    columns do. Otherwise they have types that fit the data. ``own`` may also give REAL for a
+    key of texts of decimal numbers (SQLite): SQLite keeps each such text there as its number, and
+    compares it with the number it reads in the table's text. ``row`` (SQL Server): a column of
     that name gets the number of each row (0, 1, …), in the order of the data."""
     own = {name.lower(): kind for name, kind in own.items()}
     create, stage = db.connector.temp_table(f"tafl_stage_{uuid.uuid4().hex[:8]}")
