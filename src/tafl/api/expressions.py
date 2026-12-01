@@ -147,7 +147,28 @@ _CALL = re.compile(
     r"|Could not choose a best candidate function for the function call \"([^\n]+)\"\. In order"
 )
 _COMPARE = re.compile(r"Cannot compare values of type ([^\n]+?) and type ([^\n]+?) - an explicit cast is required")
-_MIX = re.compile(r"Cannot mix values of type ([^\n]+?) and ([^\n]+?) in [^\n]+ - an explicit cast is required")
+_MIX = re.compile(r"Cannot mix values of type ([^\n]+?) and ([^\n]+?) in ([^\n]+) - an explicit cast is required")
+# DuckDB's messages for a text that can't become the type that a formula needs there: [Name] = 1,
+# CAST([Name] AS INTEGER), [n] + 'x', IIF(..., [Date], 'x')
+_CONVERT = re.compile(r"Could not convert string (['\"])(.*?)\1 to ([A-Z]+)[0-9]*(?:\(\d+, ?\d+\))?(?: when casting from source column (.+))?$")
+_FIELD = re.compile(
+    r"(?:invalid (date|timestamp|time) field format|(date|timestamp|time) field value out of range): \"(.*?)\", "
+    r"expected format is \(.*\)(?: when casting from source column (.+))?$"
+)
+# What such a text is not, for each target of these messages: in one and in several, and the type to TRY_CAST it to
+_NEEDED = {
+    "INT": ("a whole number", "whole numbers", "BIGINT"),
+    "UINT": ("a whole number", "whole numbers", "BIGINT"),
+    "DOUBLE": ("a number", "numbers", "DOUBLE"),
+    "FLOAT": ("a number", "numbers", "DOUBLE"),
+    "DECIMAL": ("a number", "numbers", "DOUBLE"),
+    "BOOL": ("true or false", "true or false values", "BOOLEAN"),
+    "INTERVAL": ("a time span", "time spans", "INTERVAL"),
+    "date": ("a date", "dates", "DATE"),
+    "timestamp": ("a date-time", "date-times", "TIMESTAMP"),
+    "time": ("a time", "times", "TIME"),
+}
+_NO_TABLE = re.compile(r'Table with name "?([^"!]+?)"? does not exist!(?: Did you mean "([^"]+)"\?)?')
 _TYPED_LITERALS = {"date", "timestamp", "timestamptz", "time", "timestamp_ns", "time_ns", "interval"}
 _DATES_NOW = {"today", "now", "getdate", "current_date", "current_timestamp", "current_localtimestamp"}
 _TEMPORAL = re.compile(r"(?:DATE|TIME|TIMESTAMP|INTERVAL)\b|TIME_NS|TIMESTAMP_")
@@ -1199,6 +1220,12 @@ def _clean_error(
     missing = re.search(r'Referenced column "(.+?)" not found in FROM clause!', text)
     if missing:  # the most common mistake: say it plainly, without DuckDB's internals
         return f"Formula error: {_missing_column(missing.group(1), formula, columns)}\nFormula: {formula}"
+    if table := _NO_TABLE.search(text):  # DuckDB suggests a name of its catalog: Did you mean "pg_am"?
+        mean = f" (did you mean {_VIEW}?)" if table.group(2) == _VIEW else ""
+        return (
+            f"Formula error: there is no table {table.group(1)}{mean}: a formula can only use the data of the step "
+            f"(for the rows of another table, use Merge with another table)\nFormula: {formula}"
+        )
     if re.search(r"Function with name \*/ does not exist", text):
         return f"Formula error: there is a */ without a /* before it\nFormula: {formula}"
     function = re.search(r'(?:\w+ )?Function with name "?(\w+)"? does not exist!(?: Did you mean "(\w+)"\?)?', text)
@@ -1225,21 +1252,23 @@ def _clean_error(
     if cast and cast.group(1) == "38":  # two exact decimals whose values need more than 38 digits together
         return f"Formula error: {_TOO_LONG}\nFormula: {formula}"
     hint = _nanosecond_hint(formula, nanos) if _TIME_MIX.search(text) else _text_hint(text, raw, formula, texts)
-    if hint:
+    if hint := hint or _not_convertible(text):
         return f"Formula error: {hint}\nFormula: {formula}"
     return f"Formula error: {text}\nFormula: {formula}"
 
 
 def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str | None:
     """For a function or an operator that gets text where it needs a date or a number: which
-    columns hold text, and what to do. ``raw``: DuckDB's whole message, with the variants of the
-    function it lists."""
+    columns hold text, and what to do; for values of two other types that DuckDB doesn't mix, which
+    they are. ``raw``: DuckDB's whole message, with the variants of the function it lists."""
     compare = _COMPARE.search(text) or _MIX.search(text)
     if compare:  # [Date] > DATE '2025-01-01', [Date] BETWEEN DATE ... AND ..., COALESCE([Date], DATE ...)
         kinds = [compare.group(1), compare.group(2)]
         if "VARCHAR" in kinds and any(_TEMPORAL.match(kind) for kind in kinds):
             return _needs("a date", None, _compared_texts(formula, texts) or _only_text(formula, texts))
-        return None
+        if "VARCHAR" in kinds and any(_NUMERIC.match(kind.removesuffix("_LITERAL")) for kind in kinds):  # [Name] > 5
+            return _needs("numbers", None, _compared_texts(formula, texts, numbers=True) or _only_text(formula, texts))
+        return _mixed(kinds, compare.group(3), formula) if compare.re is _MIX else None
     call = _CALL.search(text)
     if not call:
         return None
@@ -1258,9 +1287,82 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str |
         return _needs("a date", None if operator else _typed(formula, name), columns)
     if name == "+":
         return _needs("numbers to add", None, columns)
-    if operator or (variants and all(any(_NUMERIC.match(kind) for kind in variant) for variant in variants)):
+    if operator or (variants and all(any(_NUMERIC.match(kind) for kind in variant) for variant in variants)) or _for_numbers(variants):
         return _needs("numbers", None if operator else _typed(formula, name), columns)
     return None
+
+
+def _for_numbers(variants: list[list[str]]) -> bool:
+    """Whether a function's variants take numbers, and besides them only true or false, dates,
+    times and time spans: SUM (also of true and false) and AVG (also of date-times and times)."""
+    kinds = [kind for variant in variants for kind in variant]
+    return any(_NUMERIC.match(kind) for kind in kinds) and all(
+        _NUMERIC.match(kind) or _TEMPORAL.match(kind) or kind == "BOOLEAN" for kind in kinds
+    )
+
+
+def _mixed(kinds: list[str], where: str, formula: str) -> str | None:
+    """For values of two types that COALESCE, BETWEEN or CASE (IIF) get and DuckDB doesn't mix, as
+    in COALESCE([Date], 0): which types they are, and what to do. None for types without words of
+    their own, or with the same words (a time with nanoseconds and one without, see _TIME_MIX)."""
+    words = [_value_word(kind) for kind in kinds]
+    if None in words or words[0] == words[1]:
+        return None
+    clause = where.split()[0].upper() if where.split() else ""
+    if clause == "CASE":  # IIF is a CASE for DuckDB
+        typed = {_fold(formula[t.start : t.end]) for t in tokenize(formula) if t.kind == "word"}
+        clause = "IIF" if "iif" in typed and "case" not in typed else clause
+    subject = clause if clause in ("COALESCE", "BETWEEN", "CASE", "IIF") else "the formula"
+    return (
+        f"{subject} gets {words[0]} and {words[1]}, which can't be mixed: write its values in one type "
+        "(CAST(... AS VARCHAR) makes any value text)"
+    )
+
+
+def _value_word(duckdb_type: str) -> str | None:
+    """A type of DuckDB's messages in words, for values of two types: "an integer", "a date", "true or
+    false"; None for a type without such words. A number in a formula is an INTEGER_LITERAL there."""
+    kind = duckdb_type.upper().removesuffix("_LITERAL")
+    named = {
+        "VARCHAR": "text",
+        "STRING": "text",
+        "BOOLEAN": "true or false",
+        "INTERVAL": "a time span",
+        "BLOB": "binary values",
+        "TIME WITH TIME ZONE": "a time with a time zone",
+        "TIMESTAMP WITH TIME ZONE": "a date-time with a time zone",
+    }
+    if kind in named:
+        return named[kind]
+    if kind.endswith("]"):
+        return "a list"
+    if kind.startswith(("STRUCT", "MAP", "UNION")):
+        return "a record"
+    word = _type_word(kind)
+    return word if word.startswith(("a ", "an ")) else None
+
+
+def _not_convertible(text: str) -> str | None:
+    """For a text that can't become the type that a formula needs there (DuckDB: "Could not convert
+    string 'x' to INT32 when casting from source column Name", "invalid date field format"): the
+    column that holds it and what to do, or the text. None for other messages."""
+    if converted := _CONVERT.search(text):
+        _, value, target, column = converted.groups()
+    elif field := _FIELD.search(text):
+        target, value, column = field.group(1) or field.group(2), field.group(3), field.group(4)
+    else:
+        return None
+    if target not in _NEEDED:
+        return None
+    one, several, cast = _NEEDED[target]
+    shown = value if len(value) <= 30 else value[:29] + "…"
+    if column is None:
+        return f"'{shown}' is not {one}, but the formula needs {one} there"
+    name = "[" + column.replace("]", "]]") + "]"
+    return (
+        f"{name} holds texts that are not {several}, such as '{shown}', but the formula uses its values as {several}: "
+        f"change its type before this step, or write TRY_CAST({name} AS {cast}), which makes such texts empty"
+    )
 
 
 def _nanosecond_hint(formula: str, nanos: Sequence[str]) -> str:
@@ -1307,9 +1409,10 @@ def _needs(what: str, function: str | None, columns: Sequence[str]) -> str:
     return f"{subject} {holds} text, not {what}: {change}"
 
 
-def _compared_texts(formula: str, texts: Sequence[str]) -> list[str]:
+def _compared_texts(formula: str, texts: Sequence[str], *, numbers: bool = False) -> list[str]:
     """The columns of text that the formula compares with a date: with a date or time written in it
-    (DATE '2025-01-01'), with TODAY() and such, or with a column that holds no text."""
+    (DATE '2025-01-01'), with TODAY() and such, or with a column that holds no text. With
+    ``numbers``, those that it compares with a number written in it, or with such a column."""
     tokens = tokenize(formula)
     by_name = {_fold(name): name for name in texts}
 
@@ -1325,6 +1428,8 @@ def _compared_texts(formula: str, texts: Sequence[str]) -> list[str]:
         token = None if index is None else tokens[index]
         if token is None:
             return False
+        if numbers:  # 5, or a column that holds no text
+            return token.kind == "number" or (token.kind in ("column", "quoted") and token.closed and _fold(_name(formula, token)) not in by_name)
         text = _fold(formula[token.start : token.end])
         if token.kind == "string":  # the text of DATE '2025-01-01'
             before = _previous(tokens, index)

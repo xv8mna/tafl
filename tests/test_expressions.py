@@ -1087,6 +1087,126 @@ def test_functions_for_dates_on_text_say_how_to_change_the_column():
         expressions.evaluate(df, "ROUND([Date], 2) + [n]")
 
 
+MIXED = pl.DataFrame(
+    {
+        "Name": ["x", "1"],
+        "Code": ["7", "8"],
+        "Day": pl.Series([None, dt.date(2025, 1, 2)], dtype=pl.Date),
+        "n": [1, 2],
+        "a]b": ["y", "2"],
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("COALESCE([Day], 1)", "COALESCE gets a date and an integer, which can't be mixed"),
+        ("COALESCE([n], [Day])", "COALESCE gets an integer and a date, which can't be mixed"),
+        ("COALESCE([Day], 1.5)", "COALESCE gets a date and a number, which can't be mixed"),
+        ("COALESCE([Day], true)", "COALESCE gets a date and true or false, which can't be mixed"),
+        ("[n] BETWEEN [Day] AND [Day]", "BETWEEN gets an integer and a date, which can't be mixed"),
+        ("CASE WHEN [n] > 1 THEN [Day] ELSE 1 END", "CASE gets an integer and a date, which can't be mixed"),
+        ("IIF([n] > 1, [Day], 1)", "IIF gets an integer and a date, which can't be mixed"),
+    ],
+)
+def test_values_of_two_types_that_cant_be_mixed_say_which_they_are(formula, message):
+    """COALESCE([Day], 1) stopped with DuckDB's words: "Cannot mix values of type DATE and
+    INTEGER_LITERAL in COALESCE operator - an explicit cast is required"."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(MIXED, formula)
+    assert str(raised.value) == (
+        f"Formula error: {message}: write its values in one type (CAST(... AS VARCHAR) makes any value text)\nFormula: {formula}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("[Name] = 1", "[Name] holds texts that are not whole numbers, such as 'x', but the formula uses its values as whole "
+         "numbers: change its type before this step, or write TRY_CAST([Name] AS BIGINT), which makes such texts empty"),
+        ("[Name] IN (1, 2)", "[Name] holds texts that are not whole numbers, such as 'x'"),
+        ("CAST([Name] AS INTEGER) + 1", "[Name] holds texts that are not whole numbers, such as 'x'"),
+        ("[Name] = 1.5", "[Name] holds texts that are not numbers, such as 'x', but the formula uses its values as numbers: "
+         "change its type before this step, or write TRY_CAST([Name] AS DOUBLE)"),
+        ("[a]]b] = 12345678901", "[a]]b] holds texts that are not whole numbers, such as 'y', but"),
+        ("CAST([Name] AS BOOLEAN)", "[Name] holds texts that are not true or false values, such as 'x', but the formula uses "
+         "its values as true or false values: change its type before this step, or write TRY_CAST([Name] AS BOOLEAN)"),
+        ("CAST([Name] AS DATE)", "[Name] holds texts that are not dates, such as 'x', but the formula uses its values as dates: "
+         "change its type before this step, or write TRY_CAST([Name] AS DATE)"),
+        ("CAST([Name] AS TIMESTAMP)", "[Name] holds texts that are not date-times, such as 'x'"),
+        ("CAST([Name] AS TIME)", "[Name] holds texts that are not times, such as 'x'"),
+        ("[Day] + CAST([Name] AS INTERVAL)", "[Name] holds texts that are not time spans, such as 'x'"),
+        ("[n] + 'x'", "'x' is not a whole number, but the formula needs a whole number there"),
+        ("IIF([n] > 1, [Day], 'x')", "'x' is not a date, but the formula needs a date there"),
+        ("[n] = '" + "y" * 40 + "'", "'" + "y" * 29 + "…' is not a whole number"),
+        ("[Name] > 5", "[Name] holds text, not numbers: change its type to a number before this step, or write CAST([Name] AS DOUBLE)"),
+        ("[Name] > [n] AND [Code] > ''", "[Name] holds text, not numbers: change its type to a number"),
+    ],
+)
+def test_a_text_that_cant_become_what_a_formula_needs_says_so(formula, message):
+    """[Name] = 1 on a column of text stopped with DuckDB's words: "Could not convert string 'x' to
+    INT32 when casting from source column Name"; [Name] > 5 with "Cannot compare values of type
+    VARCHAR and type INTEGER_LITERAL - an explicit cast is required"."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(MIXED, formula)
+    assert str(raised.value).startswith(f"Formula error: {message}"), str(raised.value)
+    assert str(raised.value).endswith(f"\nFormula: {formula}")
+    assert expressions.evaluate(MIXED, "TRY_CAST([Name] AS BIGINT) = 1").to_list() == [None, True]  # as the message says
+
+
+@pytest.mark.parametrize("table", ["__frame", "Orders", "main.Orders", "__inpt"])
+def test_a_query_on_a_table_that_isnt_there_says_so(table):
+    """DuckDB suggested a name of its catalog: "Table with name __frame does not exist! Did you mean
+    "pg_am"?". Its suggestion __input, the data of the step in a query, stays."""
+    formula = f"(SELECT COUNT(*) FROM {table})"
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(MIXED, formula)
+    mean = " (did you mean __input?)" if table == "__inpt" else ""
+    assert str(raised.value) == (
+        f"Formula error: there is no table {table.removeprefix('main.')}{mean}: a formula can only use the data of the step "
+        f"(for the rows of another table, use Merge with another table)\nFormula: {formula}"
+    )
+    assert expressions.evaluate(MIXED, "(SELECT COUNT(*) FROM __input)").to_list() == [2, 2]
+
+
+@pytest.mark.parametrize(
+    ("formula", "function", "column"),
+    [
+        ("SUM([Code]) OVER ()", "SUM", "[Code]"),
+        ("AVG([Code]) OVER (PARTITION BY [n])", "AVG", "[Code]"),
+        ("sum([a]]b]) OVER ()", "sum", "[a]]b]"),
+        ("FSUM([Code]) OVER ()", "FSUM", "[Code]"),
+    ],
+)
+def test_sums_and_averages_of_text_say_how_to_change_the_column(formula, function, column):
+    """SUM([Text]) OVER () stopped with DuckDB's words: "No function matches the given name and
+    argument types 'sum(VARCHAR)'. You might need to add explicit type casts." (its variants also
+    take true and false, AVG's also dates and times, so the hint of 0.6.4 for functions that need
+    numbers didn't come)."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(MIXED, formula)
+    assert str(raised.value) == (
+        f"Formula error: {function} needs numbers, but {column} holds text: change its type to a number before this step, "
+        f"or write CAST({column} AS DOUBLE)\nFormula: {formula}"
+    )
+    assert expressions.evaluate(MIXED, "SUM(CAST([Code] AS DOUBLE)) OVER ()").to_list() == [15.0, 15.0]
+
+
+def test_messages_of_duckdb_that_stay_as_they_are():
+    """Types that have no words of their own, or the same ones, keep DuckDB's message: a time with
+    nanoseconds against one with a time zone (see the nanosecond hint), the sum of dates."""
+    ns = pl.Series([8 * 3600 * 10**9 + 1], dtype=pl.Int64).cast(pl.Time)
+    df = pl.DataFrame({"N": ns, "Day": [dt.date(2025, 1, 1)]})
+    for formula, start in (
+        ("[N] > TIMETZ '12:00:00+01'", "Formula error: Cannot compare values of type TIME_NS and type TIME WITH TIME ZONE"),
+        ("SUM([Day]) OVER ()", "Formula error: No function matches the given name and argument types 'sum(DATE)'"),
+    ):
+        with pytest.raises(ActionError) as raised:
+            expressions.evaluate(df, formula)
+        assert str(raised.value).startswith(start), str(raised.value)
+
+
 def test_a_formula_is_split_into_tokens_once(monkeypatch):
     """The checks of a formula look at its tokens about ten times: the step of a filter of 20,000
     texts took a second more on a million rows. Each evaluate splits a formula once."""
