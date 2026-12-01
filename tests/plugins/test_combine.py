@@ -738,6 +738,85 @@ def test_a_full_join_reads_the_local_time_of_a_time_zone(act):
         assert out.schema["A"] == pl.String and out.rows() == [("2025-07-01 09:30:00", None), (text, "a")]
 
 
+LOCAL_MIDNIGHT = pl.Series([dt.datetime(2025, 12, 31, 0, 0), dt.datetime(2025, 12, 31, 1, 0)]).dt.replace_time_zone("Europe/Berlin")
+
+
+@pytest.mark.parametrize(
+    ("how", "rows", "dtype"),
+    [
+        ("lookup", [(dt.date(2025, 12, 31), "midnight")], pl.Date),
+        ("inner", [(dt.date(2025, 12, 31), "midnight")], pl.Date),
+        ("matching", [(dt.date(2025, 12, 31),)], pl.Date),
+        ("non_matching", [], pl.Date),
+        ("full", [(dt.datetime(2025, 12, 31, 0, 0), "midnight"), (dt.datetime(2025, 12, 31, 1, 0), "01:00")], pl.Datetime("us")),
+    ],
+)
+def test_a_date_key_and_a_date_time_key_with_a_time_zone_compare_the_local_time(act, how, rows, dtype):
+    """The date is the midnight that the grid shows in the other column's zone. Before, the date's
+    midnight was compared with the UTC time: in Berlin it found 01:00. In a full join, 01:00 is no
+    date: the key column holds date-times (the local times), as before for such keys."""
+    params = {"other": "other", "match": [{"column": "A", "other_column": "K"}], "how": how}
+    ctx = StubContext(tables={"other": pl.DataFrame({"K": LOCAL_MIDNIGHT, "N": ["midnight", "01:00"]})})
+    out = act("table.merge", pl.DataFrame({"A": [dt.date(2025, 12, 31)]}), params, ctx)
+    assert out.rows() == rows and out.schema["A"] == dtype and ctx.warnings == []
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_a_date_time_key_without_a_time_zone_and_one_with_a_zone_compare_the_local_time(act, unit):
+    """As the grid shows them, and as a text key is compared: 01:00 finds 01:00 in Berlin, not
+    02:00. In a full join the rows only in the other table get the local time of this column's
+    zone; one that the clock change repeats or skips is no single moment, so the key column holds
+    the local times without a zone."""
+    params = {"other": "other", "match": [{"column": "A", "other_column": "K"}], "how": "lookup"}
+    naive = pl.Series([dt.datetime(2025, 12, 31, 1, 0)], dtype=pl.Datetime(unit))
+    other = StubContext(tables={"other": pl.DataFrame({"K": LOCAL_MIDNIGHT.dt.cast_time_unit(unit), "N": ["midnight", "01:00"]})})
+    assert act("table.merge", naive.alias("A").to_frame(), params, other)["N"].to_list() == ["01:00"]
+    params["how"] = "full"
+    this = pl.DataFrame({"A": LOCAL_MIDNIGHT.dt.cast_time_unit(unit)})
+    keys = pl.Series([dt.datetime(2025, 12, 31, 1, 0), dt.datetime(2026, 1, 2, 0, 0)], dtype=pl.Datetime(unit))
+    out = act("table.merge", this, params, StubContext(tables={"other": pl.DataFrame({"K": keys, "N": ["01:00", "new"]})}))
+    assert out.schema["A"] == pl.Datetime(unit, "Europe/Berlin")
+    assert out["A"].dt.replace_time_zone(None).to_list() == [dt.datetime(2025, 12, 31, 0), dt.datetime(2025, 12, 31, 1), dt.datetime(2026, 1, 2)]
+    assert out["N"].to_list() == [None, "01:00", "new"]
+    repeated = pl.Series([dt.datetime(2025, 10, 26, 2, 30)], dtype=pl.Datetime(unit))  # twice in Berlin
+    out = act("table.merge", this, params, StubContext(tables={"other": pl.DataFrame({"K": repeated, "N": ["twice"]})}))
+    compared = pl.Datetime("ns" if unit == "ns" else "us")  # the type the keys were compared in, as before
+    assert out.schema["A"] == compared and out["A"].to_list() == [*LOCAL_MIDNIGHT.dt.replace_time_zone(None), repeated[0]]
+
+
+def test_date_time_keys_with_two_time_zones_compare_the_moments(act):
+    """Each is a moment: 00:00 in Berlin is 23:00 in UTC the day before (as before)."""
+    params = {"other": "other", "match": [{"column": "A", "other_column": "K"}], "how": "full"}
+    other = StubContext(tables={"other": pl.DataFrame({"K": LOCAL_MIDNIGHT.dt.convert_time_zone("UTC"), "N": ["midnight", "01:00"]})})
+    out = act("table.merge", pl.DataFrame({"A": LOCAL_MIDNIGHT}), params, other)
+    assert out.schema["A"] == pl.Datetime("us", "Europe/Berlin") and out.rows() == list(zip(LOCAL_MIDNIGHT, ["midnight", "01:00"]))
+
+
+NANOSECONDS = pl.Series(["2025-01-02 08:30:00.000000001", "2025-01-02 08:30:00"]).str.to_datetime(time_unit="ns")
+
+
+@pytest.mark.parametrize("zone", [None, "UTC"])
+def test_microsecond_and_nanosecond_keys_compare_in_nanoseconds(act, zone):
+    """08:30:00 doesn't find 08:30:00.000000001 any more: before, both were compared in
+    microseconds, and a lookup took whichever came first. A key beyond nanoseconds (2300) finds
+    none of their values, and a full join that would need one column for both stops."""
+    params = {"other": "other", "match": [{"column": "A", "other_column": "K"}], "how": "lookup"}
+    other = StubContext(tables={"other": pl.DataFrame({"K": NANOSECONDS.dt.replace_time_zone(zone), "N": ["1 ns later", "same"]})})
+    this = pl.DataFrame({"A": pl.Series([dt.datetime(2025, 1, 2, 8, 30), dt.datetime(2300, 1, 1)]).dt.replace_time_zone(zone)})
+    out = act("table.merge", this, params, other)
+    assert out.schema["A"] == this.schema["A"] and out["N"].to_list() == ["same", None]
+    assert act("table.merge", this, {**params, "how": "inner", "multiple": "all"}, other)["N"].to_list() == ["same"]
+    params["how"] = "full"
+    with pytest.raises(ActionError, match=r"^Full join: .* don't fit in one column: date-times in nanoseconds reach only from 1677 to 2262$"):
+        act("table.merge", this, params, other)
+    out = act("table.merge", this.head(1), params, other)  # without 2300 the column takes nanoseconds
+    assert out.schema["A"] == pl.Datetime("ns", zone) and out["N"].to_list() == ["same", "1 ns later"]
+    assert out["A"].dt.nanosecond().to_list() == [0, 1]
+    midnights = pl.Series(["2025-01-02 00:00:00.000000001", "2025-01-02 00:00:00"]).str.to_datetime(time_unit="ns")
+    other = StubContext(tables={"other": pl.DataFrame({"K": midnights.dt.replace_time_zone(zone), "N": ["1 ns later", "midnight"]})})
+    assert act("table.merge", pl.DataFrame({"A": [dt.date(2025, 1, 2)]}), {**params, "how": "lookup"}, other)["N"].to_list() == ["midnight"]
+
+
 @pytest.mark.parametrize("how", ["lookup", "full", "matching"])
 @pytest.mark.parametrize(
     ("this", "other", "message"),

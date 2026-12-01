@@ -310,7 +310,7 @@ def _compared_keys(left, right, left_on, right_on, ctx):
         elif isinstance(left_type, pl.Duration) or isinstance(right_type, pl.Duration):
             target = None  # a time span has no text to compare, and no date
         elif left_type.is_temporal() and right_type.is_temporal():
-            target = None if pl.Time in (left_type, right_type) else pl.Datetime("us")  # a time of day has no date
+            target = None if pl.Time in (left_type, right_type) else _moment_type(left_type, right_type)  # a time of day has no date
         else:
             target = pl.String
         left_hex, right_hex = _as_hex(left[left_name]), _as_hex(right[right_name])
@@ -363,6 +363,17 @@ def _number_type(left: pl.DataType, right: pl.DataType) -> pl.DataType:
     return pl.Decimal(38, max(_scale(left), _scale(right)))
 
 
+def _moment_type(left: pl.DataType, right: pl.DataType) -> pl.DataType:
+    """The type in which keys of dates and date-times of two types are compared: in nanoseconds
+    when one of them has them (a value beyond them, before 1677 or after 2262, can't match one of
+    their values), else in microseconds. Date-times with a time zone on both sides are compared as
+    moments (in UTC); one with a time zone and a date or a date-time without one as the local time
+    of that zone, as the grid shows it, and as text keys are compared."""
+    unit = "ns" if "ns" in (getattr(left, "time_unit", None), getattr(right, "time_unit", None)) else "us"
+    zoned = all(dtype == pl.Datetime and dtype.time_zone is not None for dtype in (left, right))
+    return pl.Datetime(unit, "UTC" if zoned else None)
+
+
 def _cast_key(column: pl.Expr, dtype: pl.DataType, target: pl.DataType, as_hex: bool = False) -> pl.Expr:
     """``column`` (of type ``dtype``) as ``target``, to compare keys, empty where a value doesn't
     fit. As text, a value is written the same on every PC, as Pivot and Split column write it (see
@@ -370,9 +381,13 @@ def _cast_key(column: pl.Expr, dtype: pl.DataType, target: pl.DataType, as_hex: 
     zone's local time), "08:00:00.500".
     Polars' own text differs ("17.0", "1e16", "2025-12-31 08:30:00.000000+01:00") and leaves out
     the fractions of a second of a time. Binary values are text, or hex digits with ``as_hex`` (see
-    ``_as_hex``). A time span is never compared as text (``_compared_keys`` stops first)."""
+    ``_as_hex``). A time span is never compared as text (``_compared_keys`` stops first). A
+    date-time with a time zone is its local time there for a date-time ``target`` without one (see
+    ``_moment_type``)."""
     if target == pl.String and dtype not in (pl.String, pl.Duration) and (dtype != pl.Binary or as_hex):
         return dtypes.text_expr(column, dtype)
+    if dtype == pl.Datetime and dtype.time_zone is not None and target == pl.Datetime and target.time_zone is None:
+        column = column.dt.replace_time_zone(None)
     return column.cast(target, strict=False)
 
 
@@ -389,7 +404,8 @@ def _cast_fitting(column: pl.Expr, dtype: pl.DataType, target: pl.DataType) -> p
     to a date, date-time, time or true/false: text is read in the form that ``_cast_key`` writes
     ("2024-01-31", "2024-01-31 08:00:00", "2024-01-31 08:00:00.250", "08:00:00.500", "true"). A
     date-time with a time zone is its local time there: empty when the clocks were turned back or
-    forward at that time (two moments or none)."""
+    forward at that time (two moments or none). So is a date-time without a zone, which a key with a
+    time zone was compared with (see ``_moment_type``)."""
     if dtype.is_float() and isinstance(target, pl.Decimal):
         whole = (target.precision or 38) - target.scale  # digits before the decimal point
         below = 10.0**whole - 0.5 * 10.0**-target.scale  # values below it don't round up to more digits
@@ -406,6 +422,9 @@ def _cast_fitting(column: pl.Expr, dtype: pl.DataType, target: pl.DataType) -> p
             return column.str.to_time("%H:%M:%S%.f", strict=False)
         if target == pl.Boolean:
             return column.replace_strict({"true": True, "false": False}, default=None, return_dtype=pl.Boolean)
+    if dtype == pl.Datetime and dtype.time_zone is None and target == pl.Datetime and target.time_zone is not None:
+        local = column.cast(pl.Datetime(target.time_unit), strict=False)
+        return local.dt.replace_time_zone(target.time_zone, ambiguous="null", non_existent="null")
     return column.cast(target, strict=False)
 
 
@@ -425,6 +444,8 @@ def _no_common_type(left: pl.DataFrame, name: str, right: pl.DataFrame, other_na
         pl.Decimal: ": an exact decimal holds 38 digits, decimal places included",
         pl.Duration: ": a time span in nanoseconds holds up to 292 years",
     }.get(type(compared), "")
+    if compared == pl.Datetime and compared.time_unit == "ns":
+        why = ": date-times in nanoseconds reach only from 1677 to 2262"
     return (
         f"Full join: the keys '{name}' ({dtypes.type_label(left.schema[name])}) and '{other_name}' "
         f"({dtypes.type_label(right.schema[other_name])}) don't fit in one column{why}"
