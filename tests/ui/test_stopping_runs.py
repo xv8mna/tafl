@@ -624,6 +624,16 @@ def test_a_table_deleted_during_a_run_leaves_no_old_status(running, settle):
     assert session.table_id == quick.id
 
 
+def test_tables_deleted_during_a_run_leave_no_mark_when_nothing_is_calculated_after_it(running, settle):
+    """With no table left, no calculation follows the run, which reports all three: their marks to
+    calculate them again stayed until the next calculation."""
+    session = running.session
+    session.delete_tables([table.id for table in session.project.tables])
+    RELEASE.set()
+    settle(session)
+    assert session.table_id is None and not session._recheck and not session.results
+
+
 def test_a_double_click_on_a_table_deleted_since_the_run_finds_no_table_named_like_its_id(running, settle):
     """Ids are t1, t2, ...: the run results looked the id up by name too. With another table named
     "T2", a double-click on the deleted t2 selected the id t2, and the window showed that other table
