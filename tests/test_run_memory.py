@@ -101,6 +101,89 @@ def test_a_table_that_starts_from_another_table_reads_nothing_from_outside(regis
     assert len(engine.cache) == 0
 
 
+_RANDOM = [{"name": "Random", "formula": "RANDOM()"}, {"name": "Now", "formula": "CAST(NOW() AS VARCHAR)"}]
+
+
+def _same_steps(folder) -> Project:
+    """A and B: the same import, sort and formulas with RANDOM() and NOW(); C: the same import and
+    other formulas; D and E start from A, then the same formulas; F: only the import of A."""
+    (folder / "orders.csv").write_text("Id\n2\n1\n3\n", encoding="utf-8")
+    project = Project(name="Same")
+    for name in "ABC":
+        table = project.add_table(name)
+        project.add_step(table, "csv.import", {"file": "orders.csv"})
+        project.add_step(table, "rows.sort", {"by": [{"column": "Id"}]})
+        formulas = _RANDOM if name != "C" else [{"name": "Random", "formula": "RANDOM() + 1"}]
+        project.add_step(table, "calc.columns", {"columns": formulas})
+    first = project.tables[0]
+    for name in "DE":
+        table = project.add_table(name)
+        project.add_step(table, "table.derive", {"table": first.id})
+        project.add_step(table, "calc.columns", {"columns": [{"name": "Again", "formula": "RANDOM()"}]})
+    lonely = project.add_table("F")
+    project.add_step(lonely, "csv.import", {"file": "orders.csv"})
+    return Project.load(project.save(folder / "same.tafl"))
+
+
+def _rows_of_a_run(project: Project, registry, *, keep_results: bool) -> tuple[dict[str, list], Engine]:
+    """The rows of each table (read as each one is done, before a run without its results lets go)."""
+    rows = {}
+    engine = Engine(project, registry)
+    engine.run(done=lambda table_id, result: rows.update({project.table(table_id).name: result.df.rows()}), keep_results=keep_results)
+    return rows, engine
+
+
+def test_tables_that_start_with_the_same_steps_get_the_same_values_as_in_the_window(registry, tmp_path):
+    """The window finds the results of such steps in the cache; ``tafl run`` keeps them until the
+    last of those tables has them. Before, it calculated them again for each table: RANDOM() and
+    NOW() gave other values in each table, unlike the window."""
+    project = _same_steps(tmp_path)
+    for keep in (True, False):  # the window's run, and that of tafl run
+        rows, engine = _rows_of_a_run(project, registry, keep_results=keep)
+        assert rows["A"] == rows["B"] and len({row[1] for row in rows["A"]}) == 3  # the same three random numbers
+        assert rows["C"] != rows["A"]  # other formulas after the same import and sort
+        assert rows["D"] == rows["E"] and [row[:3] for row in rows["D"]] == rows["A"]
+    assert len(engine.cache) == 0  # tafl run: nothing stays after the run
+
+
+def test_shared_steps_stay_until_the_last_table_that_starts_with_them(registry, tmp_path):
+    """Only what the tables share: their steps up to where they part, and not a start from another
+    table, which is that table's data; each goes after the last table that has it."""
+    project = _same_steps(tmp_path)
+    engine = Engine(project, registry)
+    cached, read_again = {}, {}
+
+    def done(table_id, result):
+        name = project.table(table_id).name
+        cached[name] = len(engine.cache)
+        read_again[name] = [step.cached for step in result.steps]
+
+    engine.run(done=done, keep_results=False)
+    # A keeps its import (B, C and F start the same), its sort (B, C) and its formulas (B): its results go
+    # after B, C and F; D keeps its formula (E) until E is done
+    assert cached == {"A": 3, "B": 3, "C": 2, "D": 2, "E": 2, "F": 1}
+    assert len(engine.cache) == 0
+    assert read_again == {
+        "A": [False, False, False],
+        "B": [True, True, True],
+        "C": [True, True, False],
+        "D": [False, False],
+        "E": [False, True],
+        "F": [True],
+    }
+
+
+def test_shared_steps_give_the_same_values_in_tafl_run(registry, tmp_path, capsys):
+    path = _same_steps(tmp_path).path
+    project = Project.load(path)
+    for table in project.tables[:2]:
+        project.add_step(table, "csv.export", {"file": f"{table.name}.csv"})
+    project.save(path)
+    assert cli.main(["run", str(path)]) == 0
+    assert "(cached)" in capsys.readouterr().out
+    assert (tmp_path / "A.csv").read_bytes() == (tmp_path / "B.csv").read_bytes()
+
+
 def test_a_run_of_some_tables_counts_only_those(registry, tmp_path):
     project = _project(tmp_path)
     engine = Engine(project, registry)

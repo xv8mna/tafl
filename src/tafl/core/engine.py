@@ -402,8 +402,9 @@ class Engine:
         Without ``keep_results`` the data of a step goes once the step after it has run, and that
         of a table once ``done`` has had it and no table after it uses it, so that a run needs the
         memory of neither all steps nor all tables. The results have no ``df`` then, only their
-        ``shape``, and the cache holds nothing but what several tables read from outside, until
-        the last of them has it.
+        ``shape``, and the cache holds nothing but the steps that several tables start with (see
+        ``_shared_steps``), until the last of them has had them: those tables get the same data as
+        in the window, also from formulas such as NOW() and RANDOM().
         """
         if Mode(mode) == Mode.RUN:
             self.reload()
@@ -412,15 +413,17 @@ class Engine:
         results = {}
         order = self.execution_order(wanted)
         users = Counter() if keep_results else Counter(used for table_id in order for used in self.dependencies(table_id))
+        let_go: dict[str, list[str]] = {}
         if not keep_results:
-            evaluation.keep_results, evaluation.same_reads = False, self._same_reads(order)
+            evaluation.keep_results = False
+            evaluation.shared, let_go = self._shared_steps(order)
         try:
             for table_id in order:
                 results[table_id] = evaluation.table(table_id)
                 if done is not None:
                     done(table_id, results[table_id])
                 if not keep_results:
-                    self._let_go(table_id, results, users, evaluation.same_reads)
+                    self._let_go(table_id, results, users, let_go.get(table_id, ()))
         except (Cancelled, KeyboardInterrupt):
             stopped, evaluation.stopped = evaluation.stopped, None
             if done is not None and stopped is not None:
@@ -429,34 +432,50 @@ class Engine:
             raise
         return results
 
-    def _let_go(
-        self, table_id: str, results: dict[str, TableResult], users: Counter[str], same_reads: Mapping[str, list[str]]
-    ) -> None:
+    def _let_go(self, table_id: str, results: dict[str, TableResult], users: Counter[str], shared: Iterable[str]) -> None:
         """``table_id`` is done: drops its data, and that of the tables it used, if no later table
-        needs them, and what it read if it was the last to read that. ``users``: how many tables
-        to come use each table; ``same_reads``: see ``_same_reads``."""
+        needs them, and the results of the steps ``shared`` (step ids: see ``_shared_steps``),
+        whose last reader it was. ``users``: how many tables to come use each table."""
         used = self.dependencies(table_id)
         users.subtract(used)
         for finished in (table_id, *used):
             if finished in results and users[finished] <= 0:
                 for step in results[finished].steps:
                     step.df = None
-        readers = same_reads.get(table_id, ())
-        if readers and readers[-1] == table_id:
-            self.cache.forget(self.project.table(reader).steps[0].id for reader in readers)
+        self.cache.forget(shared)
 
-    def _same_reads(self, order: list[str]) -> dict[str, list[str]]:
-        """The tables of ``order`` that start with the same read from outside as another of them:
-        each gets the list of those tables. A read of one table alone stays out of the cache: it
-        would hold on to the data for the whole table. A table that starts from another table
-        reads nothing from outside."""
-        reads: dict[str, list[str]] = {}
+    def _shared_steps(self, order: list[str]) -> tuple[dict[str, set[int]], dict[str, list[str]]]:
+        """The steps of the tables of ``order`` that start the same as steps of another of them,
+        from the first step on (the same read from outside, or the same start from another table,
+        and the same steps after it): the first of those tables keeps their results in the cache,
+        and the others find them there, as in the window, so that they get the same data, also from
+        NOW() or RANDOM(). Returns the numbers of the steps of each table whose results stay (from
+        0), and for each table the steps (ids) whose results go when it is done: those it was the
+        last of these tables to read. A step that only one table has stays out of the cache: it
+        would hold on to the data for the whole table; nor does a start from another table stay,
+        which is that table's data."""
+        same: dict[str, list[tuple[str, int]]] = {}  # the steps up to here, as they are stored -> (table, number)
         for table_id in order:
             table = self.project.table(table_id)
-            if table.enabled and table.steps and not any(link.index == 0 for link in self.links(table_id)):
-                first = table.steps[0]
-                reads.setdefault(json.dumps([first.action, first.params], sort_keys=True, default=str), []).append(table_id)
-        return {table_id: readers for readers in reads.values() if len(readers) > 1 for table_id in readers}
+            if not table.enabled or table.enabled_problem is not None:  # it reads nothing
+                continue
+            chain = hashlib.sha1()
+            for index, step in enumerate(table.steps):
+                stored = step.enabled if step.stored_enabled is None else step.stored_enabled
+                chain.update(json.dumps([step.action, step.version, step.params, stored], sort_keys=True, default=str).encode())
+                chain.update(b"\x1f")
+                same.setdefault(chain.hexdigest(), []).append((table_id, index))
+        starts = {link.target for link in self.links() if link.index == 0}  # tables that start from another table
+        kept: dict[str, set[int]] = {}
+        let_go: dict[str, list[str]] = {}
+        for readers in same.values():
+            if len(readers) < 2:
+                continue
+            for table_id, index in readers:
+                if index > 0 or table_id not in starts:
+                    kept.setdefault(table_id, set()).add(index)
+            let_go.setdefault(readers[-1][0], []).extend(self.project.table(t).steps[i].id for t, i in readers)
+        return kept, let_go
 
     def links(self, table: str | None = None) -> list[Link]:
         """Which step uses which other table (of one table, or of all tables)."""
@@ -579,7 +598,7 @@ class _Evaluation:
         # The same for every step, so that =TODAY() means the same day everywhere
         self.parameters = engine.parameter_values()
         self.keep_results = True  # False: see Engine.run
-        self.same_reads: dict[str, list[str]] = {}  # without keep_results: see Engine._same_reads
+        self.shared: dict[str, set[int]] = {}  # without keep_results: see Engine._shared_steps
         self._tables = {t.id: t for t in self.project.tables}
         self._uses: dict[str, list[str]] = {}  # table id -> the tables its steps use (Engine.dependencies)
         # Table id -> how many links away the nearest table that is off is (0: it is off), or None
@@ -899,7 +918,7 @@ class _Evaluation:
                 skip_rest=found.skip_rest,
                 imported=read if index == 0 else None,
             )
-        keep = use_cache and (self.keep_results or (index == 0 and table.id in self.same_reads))
+        keep = use_cache and (self.keep_results or index in self.shared.get(table.id, ()))
 
         try:
             problems = action.check(params, self._validation_context(df, deps, from_folder))
