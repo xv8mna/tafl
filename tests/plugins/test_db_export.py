@@ -493,10 +493,11 @@ def test_sqlite_exact_decimals_keep_their_digits(db, registry):
 def test_sqlite_stores_exact_decimals_as_it_stores_their_texts(db, tmp_path):
     """Into an existing table: as SQLite stores the same texts (a number for a column of
     numbers, the text for a TEXT column or one without a type), in every mode, and keys of
-    each of these columns find the rows."""
+    each of these columns find the rows. (Values that a column of numbers would change stop:
+    test_sqlite_values_that_a_column_of_numbers_would_change_stop.)"""
     D = decimal.Decimal
     kinds = {"R": "REAL", "N": "NUMERIC", "I": "INTEGER", "D": "DECIMAL(10,2)", "T": "TEXT", "B": ""}
-    texts = ["1.5000", "2.0000", "12345678901234.5678", "-0.0500"]
+    texts = ["1.5000", "2.0000", "1234567890.5678", "-0.0500"]
     data = pl.DataFrame({"OrderNo": [1, 2, 3, 4], **{c: pl.Series([D(t) for t in texts], dtype=pl.Decimal(18, 4)) for c in kinds}})
     columns = ", ".join(f"{c} {kind}" for c, kind in kinds.items())
     with sqlite3.connect(tmp_path / "shop.db") as con:
@@ -514,6 +515,96 @@ def test_sqlite_stores_exact_decimals_as_it_stores_their_texts(db, tmp_path):
             db.export(data, mode=mode, key_columns=[key])
             assert db.context.messages[-1] == ("info", f"orders: {message}"), (key, mode)
             assert db.rows(stored.format("orders")) == ([] if mode == "delete" else expected), (key, mode)
+
+
+_REAL_ROUNDS = r"holds decimal numbers \({}\), which keep about 15 digits, but V has {} with more \(e\.g\. {}\), which SQLite would round\. "
+_NUMERIC_CHANGES = (
+    r"\({}\) keeps whole numbers from -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 as they are and makes other "
+    r"numbers decimal numbers, which keep about 15 digits, but V has exact decimals that SQLite would change so \(e\.g\. {}\)\. "
+)
+_TO_SQLITE_TEXT = r"Change the column's type in the database to TEXT, which keeps all their digits\.$"
+_SQLITE_CHANGES = [  # the column's type, values that it would change, the message, the type that the advice names
+    ("REAL", pl.Series([2**53, 2**53 + 1]), _REAL_ROUNDS.format("REAL", "whole numbers", 2**53 + 1) + r"Change the column's type in the database, e\.g\. to INTEGER\.$", "INTEGER"),
+    ("DOUBLE PRECISION", pl.Series([2**63 - 1]), _REAL_ROUNDS.format(r"DOUBLE PRECISION", "whole numbers", 2**63 - 1) + r"Change the column's type", "INTEGER"),
+    ("FLOAT", pl.Series([decimal.Decimal(2**53 + 1)], dtype=pl.Decimal(20, 0)), _REAL_ROUNDS.format("FLOAT", "exact decimals", 2**53 + 1) + _TO_SQLITE_TEXT, "TEXT"),
+    ("REAL", pl.Series([decimal.Decimal("0.1234567890123456"), decimal.Decimal("0.12345678901234567")], dtype=pl.Decimal(20, 17)),
+     _REAL_ROUNDS.format("REAL", "exact decimals", r"0\.12345678901234567") + _TO_SQLITE_TEXT, "TEXT"),  # 17 digits, not those of a decimal number
+    ("NUMERIC", pl.Series([decimal.Decimal("0.12345678901234567890")], dtype=pl.Decimal(38, 20)), _NUMERIC_CHANGES.format("NUMERIC", r"0\.12345678901234567890") + _TO_SQLITE_TEXT, "TEXT"),
+    ("INTEGER", pl.Series([decimal.Decimal("1234567890123456789.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("INTEGER", r"1234567890123456789\.00") + _TO_SQLITE_TEXT, "TEXT"),
+    ("BIGINT", pl.Series([decimal.Decimal("12345678901234567.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("BIGINT", r"12345678901234567\.00") + _TO_SQLITE_TEXT, "TEXT"),  # with places: through a decimal number
+    ("DECIMAL(20,0)", pl.Series([decimal.Decimal(2**63)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format(r"DECIMAL\(20,0\)", 2**63) + _TO_SQLITE_TEXT, "TEXT"),  # beyond 64 bits
+    ("FLOATING POINT", pl.Series([decimal.Decimal(10**20)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format("FLOATING POINT", 10**20) + _TO_SQLITE_TEXT, "TEXT"),  # has INT
+    ("NUMERIC", pl.Series([decimal.Decimal("100000000000000000000.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("NUMERIC", r"100000000000000000000\.00") + _TO_SQLITE_TEXT, "TEXT"),
+]  # fmt: skip
+_SQLITE_KEEPS = [  # the column's type, values that it keeps
+    ("REAL", pl.Series([2**53, -(2**63), 10**18, 2**62, None])),  # whole numbers of a decimal number
+    ("REAL", pl.Series([decimal.Decimal(2**60), decimal.Decimal(10**20), decimal.Decimal(-(2**53))], dtype=pl.Decimal(38, 0))),
+    ("DOUBLE", pl.Series([decimal.Decimal("0.123456789012345"), decimal.Decimal("0.1234567890123456"), None], dtype=pl.Decimal(20, 17))),
+    ("REAL", pl.Series([decimal.Decimal("0.000001234567890123456")], dtype=pl.Decimal(38, 21))),  # its decimal number written with an exponent
+    ("NUMERIC", pl.Series([2**63 - 1, -(2**63), 2**53 + 1])),  # INTEGER, as they are
+    ("INTEGER", pl.Series([decimal.Decimal(2**63 - 1), decimal.Decimal(-(2**63)), decimal.Decimal(10**18 + 1)], dtype=pl.Decimal(38, 0))),
+    ("BIGINT", pl.Series([decimal.Decimal("123456789012345.00"), decimal.Decimal("1.50")], dtype=pl.Decimal(38, 2))),  # 15 digits
+    ("TEXT", pl.Series([decimal.Decimal("0.12345678901234567"), decimal.Decimal(10**20)], dtype=pl.Decimal(38, 17))),
+    ("", pl.Series([decimal.Decimal("12345678901234567890.5")], dtype=pl.Decimal(38, 1))),  # no type: as text
+    ("BLOB", pl.Series([2**53 + 1])),
+    ("REAL", pl.Series([0.1234567890123456789, 1e300])),  # decimal numbers: as they are
+]
+
+
+def test_sqlite_values_that_a_column_of_numbers_would_change_stop(tmp_path, registry):
+    """SQLite changed values without a word: whole numbers beyond 2^53 in a REAL, FLOAT or DOUBLE column
+    (2^53 + 1 became 9007199254740992), exact decimals with more digits than a decimal number gives
+    back in a column of numbers (0.12345678901234567890 became 0.123456789012346), and whole numbers
+    beyond 64 bits in a NUMERIC or INTEGER column (they became decimal numbers). The column's type
+    tells how SQLite stores them (its own rules: FLOATING POINT holds INT, so it is a column of whole
+    numbers); such values stop with a message that names the column, and the column of the type it
+    advises takes them as they are. Values the column keeps are written as before, also into a
+    TEXT or BLOB column or one without a type; keys that only find rows (Update) aren't looked at."""
+    path = tmp_path / "numbers.db"
+    ctx = StubContext(mode="run", connections={"lite": (registry.connectors["sqlite"], {"file": str(path)})})
+
+    def table(kind):
+        with sqlite3.connect(path) as con:
+            con.executescript(f"DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V {kind})")
+        con.close()
+
+    def export(values, **params):
+        data = pl.DataFrame({"K": range(len(values)), "V": values})
+        return registry.actions["db.export"](data, {"connection": "lite", "table": "t"} | params, ctx)
+
+    def kept(values):  # each value as SQLite gives it back: the same value, or for a decimal its shortest text as a decimal number
+        with sqlite3.connect(path) as con:
+            rows = [v for (v,) in con.execute("SELECT V FROM t ORDER BY K")]
+        con.close()
+        for back, sent in zip(rows, values.to_list(), strict=True):
+            if isinstance(back, str):
+                back = decimal.Decimal(back)
+            elif isinstance(back, float) and isinstance(sent, decimal.Decimal) and sent != sent.to_integral_value():
+                back = decimal.Decimal(repr(back))
+            if back != sent:  # whole numbers and decimal numbers by their value (exact)
+                return False
+        return True
+
+    for kind, values, message, advised in _SQLITE_CHANGES:
+        table(kind)
+        for mode in ("insert", "upsert"):
+            keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+            with pytest.raises(ActionError, match=r"^The column V of t " + message):
+                export(values, mode=mode, **keys)
+        table(advised)  # as the message says
+        export(values)
+        assert kept(values), (kind, advised)
+    for kind, values in _SQLITE_KEEPS:
+        table(kind)
+        export(values)
+        assert kept(values), kind
+    table("NUMERIC")
+    long = pl.Series([decimal.Decimal("12345678901234567890")], dtype=pl.Decimal(38, 0))
+    with sqlite3.connect(path) as con:
+        con.execute("INSERT INTO t VALUES (0, '12345678901234567890')")  # SQLite's own decimal number for it
+    con.close()
+    export(long, mode="update", key_columns=["V"])  # a key that only finds rows: it finds the row as before
+    assert ctx.messages[-1] == ("info", "t: updated 1 row")
 
 
 def test_rows_are_written_with_every_digit_of_their_decimals():

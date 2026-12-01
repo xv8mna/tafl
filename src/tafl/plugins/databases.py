@@ -2082,6 +2082,7 @@ def export_database(df, p, ctx):
         _check_storable(data, db)
         data = _fit_decimals(data, names, types, p.table, db.connector.id)
         data = _fit_whole_numbers(data, names, types, p.table, db.connector.id)
+        _check_sqlite_numbers(data, names, db, p.table, keys if p.mode in ("update", "delete") else [])
         _fit_decimal_numbers(data, names, types, p.table, db.connector.id)
         _check_other_values(data, names, types, p.table, db.connector.id)
         data, hexed = _binary_texts(data, names, types, db.connector.id)
@@ -2360,6 +2361,111 @@ def _whole_number_type(digits: int, source: str) -> str:
         f"SQL Server's decimals hold at most {_MOST_DIGITS} digits: change the column's type in the database to text, e.g. "
         f"varchar(40), and {source} to text before this step (Change type / format)."
     )
+
+
+def _check_sqlite_numbers(df: pl.DataFrame, names: dict[str, str], db, table: str, finding: list[str]) -> None:
+    """Whole numbers and exact decimals that a SQLite column of numbers would change without a word
+    stop the export with a plain message that names the column. SQLite gives each column an affinity
+    by its declared type (``_sqlite_affinity``) and turns the values written into numbers of that
+    kind: a REAL column makes every number a decimal number, which holds whole numbers exactly only
+    up to about 2^53 (2^53 + 1 is 9007199254740992 there, 10^18 and 2^62 stay); a NUMERIC or INTEGER
+    column keeps whole numbers of 64 bits as they are and makes other numbers decimal numbers.
+    Exact decimals arrive as text (``prepare_frame``), which such a column turns into a number
+    (``_changed_by_sqlite``). A TEXT or BLOB column, and one without a type, keep every value, and
+    decimal numbers are written as they are. ``finding``: the key columns that only find rows
+    (Update, Delete), which are not written."""
+    if db.connector.id != "sqlite":
+        return
+    checked = [c for c, t in df.schema.items() if (t.is_integer() or isinstance(t, pl.Decimal)) and names[c] not in finding]
+    if not checked:
+        return
+    declared = _sqlite_types(db.raw, table)
+    for source in checked:
+        target, column = names[source], df[source].alias("value")  # a fixed name, as in _round_half_away
+        kind = declared.get(target.lower(), "")
+        affinity = _sqlite_affinity(kind)
+        if affinity in ("TEXT", "BLOB"):
+            continue
+        if column.dtype.is_integer():
+            if affinity == "REAL" and (rounded := _rounded_by(column, "float")).len():
+                raise ActionError(
+                    f"The column {target} of {table} holds decimal numbers ({kind}), which keep about 15 digits, but {source} "
+                    f"has whole numbers with more (e.g. {rounded[0]}), which SQLite would round. Change the column's type in "
+                    "the database, e.g. to INTEGER."
+                )
+            continue
+        changed = _changed_by_sqlite(column, affinity)
+        if changed is None:
+            continue
+        if affinity == "REAL":
+            told = (
+                f"holds decimal numbers ({kind}), which keep about 15 digits, but {source} has exact decimals with more (e.g. "
+                f"{_value_text(changed)}), which SQLite would round."
+            )
+        else:
+            told = (
+                f"({kind}) keeps whole numbers {_BIGINT_RANGE} as they are and makes other numbers decimal numbers, which keep "
+                f"about 15 digits, but {source} has exact decimals that SQLite would change so (e.g. {_value_text(changed)})."
+            )
+        raise ActionError(f"The column {target} of {table} {told} Change the column's type in the database to TEXT, which keeps all their digits.")
+
+
+def _sqlite_types(conn, table: str) -> dict[str, str]:
+    """The declared type of each column of a SQLite table, by its name in lower case ("" for none)."""
+    parts = split_name(table)
+    arguments = (parts[-1], parts[0]) if len(parts) > 1 else (parts[-1],)
+    rows = conn.execute(f"SELECT name, type FROM pragma_table_info({', '.join('?' for _ in arguments)})", arguments)
+    return {name.lower(): kind or "" for name, kind in rows}
+
+
+def _sqlite_affinity(declared: str) -> str:
+    """The affinity that SQLite gives a column of this declared type, by its own rules in this order:
+    INTEGER for a type with INT (also FLOATING POINT), TEXT with CHAR, CLOB or TEXT, BLOB with BLOB
+    or without a type, REAL with REAL, FLOA or DOUB, else NUMERIC (DECIMAL(10,2), BOOLEAN, DATE)."""
+    upper = declared.upper()
+    if "INT" in upper:
+        return "INTEGER"
+    if any(word in upper for word in ("CHAR", "CLOB", "TEXT")):
+        return "TEXT"
+    if "BLOB" in upper or not upper.strip():
+        return "BLOB"
+    if any(word in upper for word in ("REAL", "FLOA", "DOUB")):
+        return "REAL"
+    return "NUMERIC"
+
+
+def _changed_by_sqlite(column: pl.Series, affinity: str) -> pl.Series | None:
+    """The first exact decimal of ``column`` that a SQLite column of this affinity (REAL, NUMERIC,
+    INTEGER) would change, or None. SQLite reads the text of each (1.50) as a number: a whole number
+    written without decimal places stays as it is in a NUMERIC or INTEGER column when it has 64 bits,
+    and becomes a decimal number beyond them; every other one becomes the nearest decimal number
+    (in a NUMERIC or INTEGER column a whole one of 64 bits then a whole number again), which must
+    give it back: a whole one by its value, another by its shortest text (0.1234567890123456 stays,
+    0.12345678901234567890 changes). Whole numbers written without decimal places are looked at all
+    at once; of the others, those of up to 15 digits (with the column's decimal places) always stay,
+    and so do longer ones with a fraction whose decimal number has their digits as its shortest text
+    (Polars writes it as repr does); the rest are looked at one by one."""
+    digits = column.to_physical()  # the digits of each value without its point, as one whole number (1.50: 150)
+    if column.dtype.scale == 0:
+        if affinity == "REAL":  # the nearest decimal number, which must be the same number (2^53 + 1 isn't)
+            changed = digits.cast(pl.Float64).cast(pl.Int128, strict=False).ne_missing(digits)
+        else:  # an INTEGER as it is, beyond 64 bits a decimal number
+            changed = ~digits.is_between(-(2**63), 2**63 - 1)
+        found = changed.arg_true()
+        return column.slice(found[0], 1) if found.len() else None
+    longer = column.filter(digits.abs() >= 10**15)
+    texts = longer.cast(pl.String)
+    shortest = texts.cast(pl.Float64).cast(pl.String)  # the shortest text of its decimal number, as repr writes it
+    trimmed = [t.str.replace(r"(\.[0-9]*?)0+$", "${1}").str.replace(r"\.$", "") for t in (texts, shortest)]
+    fraction = longer.to_physical() % pl.Series([10**column.dtype.scale], dtype=pl.Int128) != 0  # no whole number: no INTEGER anywhere
+    doubtful = longer.filter(~(fraction & trimmed[0].eq_missing(trimmed[1])))  # with the same digits it stays
+    for index, value in enumerate(doubtful.to_list()):
+        if value == value.to_integral_value():
+            if (affinity != "REAL" and not -(2**63) <= value < 2**63) or float(value) != value:  # beyond 64 bits: a decimal number
+                return doubtful.slice(index, 1)
+        elif decimal.Decimal(repr(float(value))) != value:
+            return doubtful.slice(index, 1)
+    return None
 
 
 def _wider_decimal(needed: int, scale: int) -> str:
