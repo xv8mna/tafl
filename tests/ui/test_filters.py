@@ -2340,3 +2340,24 @@ def test_a_value_whose_local_time_is_beyond_nanoseconds_keeps_its_text_and_date(
     from tafl.ui import filters  # the rows of the card that the check of a step compares (its periods by date)
 
     assert filters._card_rows(Filter("When", [day], "period", {"by": "date"}), df).to_list() == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("zone", "raw", "week"),
+    [
+        ("Europe/Berlin", 2**63 - 1, "2262-W15"),  # pandas' last date-time: 2262-04-12 00:47 there
+        ("Etc/GMT+12", -(2**63) + 5 * 3600 * 10**9, "1677-W38"),  # 1677-09-20 17:12 there
+    ],
+)
+def test_the_week_of_a_local_time_beyond_nanoseconds(zone, raw, week):
+    """The card offers the week of the value's own local time, and its rows agree with the step's.
+    Before, Polars gave the ISO year of the other end of nanoseconds (1677-W15, 2262-W38)."""
+    from tafl.ui import filters
+
+    at = pl.Series([raw, 1_767_225_600_000_000_000], dtype=pl.Int64).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
+    df = pl.DataFrame({"At": at, "N": [1, 2]})
+    offered = facet(df, [Filter("At", facet="period", options={"by": "week"})], 0)
+    assert week in offered[0][filters.VALUE].to_list()
+    picked = Filter("At", values=[week], facet="period", options={"by": "week"})
+    assert apply(df, [picked])["N"].to_list() == [1]
+    assert filters._card_rows(picked, df).to_list() == [True, False]

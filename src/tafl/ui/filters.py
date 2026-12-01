@@ -248,6 +248,11 @@ def keys(f: Filter, schema: pl.Schema) -> pl.Expr | None:
     column = col(f.column)
     if f.facet == "period":
         by = f.options.get("by", "month")
+        dtype = schema[f.column]
+        if dtype == pl.Datetime and dtype.time_zone is not None and dtype.time_unit == "ns":
+            # the local time in microseconds: Polars' iso_year of a local time of nanoseconds near 1677 or 2262
+            # can be one of the other end (see dtypes.local_datetimes); year, quarter and strftime are right anyway
+            column = dtypes.local_datetimes(column, dtype, "us")
         if by == "quarter":  # the year with 4 digits, as for weeks: 0050 Q2 sorts before 1000 Q1 (50 Q2 after it)
             return pl.format("{} Q{}", column.dt.year().cast(pl.String).str.zfill(4), column.dt.quarter())
         if by == "week":  # the year with 4 digits, as the step's strftime writes it: 0001-W01
