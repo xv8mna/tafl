@@ -704,6 +704,13 @@ def test_dates_to_text_write_text_in_quotes_and_the_t_between_a_date_and_a_time(
     assert change(act, days, "When", "text", "yyyymmddThhmm").to_list() == ["20251231T0000"]
 
 
+@pytest.mark.parametrize(("fmt", "text"), [('yyyy"年"mm"月"dd"日"', "2025年12月31日"), ('dd.mm.yyyy "г."', "31.12.2025 г.")])
+def test_dates_to_text_write_letters_of_other_scripts_in_quotes(act, fmt, text):
+    """As Excel's own formats write them; without quotes they stop the step, as other letters."""
+    moments = pl.DataFrame({"When": [dt.datetime(2025, 12, 31, 8, 30, 15)]})
+    assert change(act, moments, "When", "text", fmt).to_list() == [text]
+
+
 @pytest.mark.parametrize("dtype", [pl.Date, pl.Datetime("us")], ids=["date", "date-time"])
 def test_dates_to_text_with_a_format_that_polars_cant_write_stops_the_step(act, dtype):
     """Fractions of a second have 3, 6 or 9 digits (.000): ss.00 is a date format that can't be

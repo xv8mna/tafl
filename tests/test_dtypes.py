@@ -81,6 +81,31 @@ def test_format_problem(fmt, dates, problem):
     assert dtypes.format_problem(fmt, dates) == problem
 
 
+@pytest.mark.parametrize(("fmt", "letters"), [("dd.mm.åååå", ["å"]), ("yyyy年mm月dd日", ["年", "月", "日"]), ("dd.mm.yyyy г.", ["г"])])
+def test_letters_of_other_scripts_are_no_codes(fmt, letters):
+    """They are written as they are: å is the year in Swedish, Norwegian and Danish Excel, so
+    dd.mm.åååå would write 31.12.åååå. Text in quotes is the way out, as Excel's own formats write
+    it (yyyy"年"m"月"d"日")."""
+    assert dtypes.letters_without_codes(fmt) == letters
+    assert dtypes.format_problem(fmt) == f"has letters that are no codes: {', '.join(letters)}"
+
+
+def test_a_format_of_only_another_languages_codes_writes_no_part_of_a_date():
+    assert dtypes.format_problem("ДД.ММ.ГГГГ") == "writes no part of a date"
+
+
+@pytest.mark.parametrize("fmt", ["Thh:mm", "yyyy-mm-ddT", "ddTmm.yyyy"])
+def test_a_t_outside_its_place_is_a_letter_without_a_code(fmt):
+    """A T is ISO's separator only right between a date code and an hour code: before the first
+    code, after the last one, or between a date code and another code it is a letter."""
+    assert dtypes.letters_without_codes(fmt) == ["T"]
+
+
+def test_a_fraction_of_a_second_alone_writes_no_part_of_a_date():
+    """Also in strftime's codes."""
+    assert dtypes.format_problem("%f") == "writes no part of a date"
+
+
 def test_infer_types_german_values():
     df = pl.DataFrame(
         {

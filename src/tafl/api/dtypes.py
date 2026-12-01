@@ -143,9 +143,10 @@ def _token_kind(token: str) -> str | None:
 def letters_without_codes(fmt: str) -> list[str]:
     """The letters of a date format (Excel's codes, see ``to_strftime``) that are no codes, each
     once: TT.MM.JJJJ (another language's codes) has T and J, which would be written as they are
-    (TT.01.JJJJ). Text in quotes ("Uhr") or after a backslash, and a T right between a date and a
-    time (yyyy-mm-ddThh:mm:ss, as ISO writes it), are no such letters; a format of strftime's
-    codes (with %) has none."""
+    (TT.01.JJJJ), and so have letters of other scripts (yyyy年mm月dd日, dd.mm.yyyy г.). Text in
+    quotes ("Uhr") or after a backslash, and a T or t right between a date and a time
+    (yyyy-mm-ddThh:mm:ss, as ISO writes it), are no such letters; a format of strftime's codes
+    (with %) has none."""
     if "%" in fmt:
         return []
     tokens = _DATE_TOKEN.findall(fmt)
@@ -154,8 +155,8 @@ def letters_without_codes(fmt: str) -> list[str]:
     for i, token in enumerate(tokens):
         if kinds[i] is not None or len(token) != 1 or not token.isalpha() or token in found:
             continue
-        if token == "T" and 0 < i < len(tokens) - 1 and kinds[i - 1] in ("y", "m", "d") and kinds[i + 1] == "h":
-            continue  # not the T of JJJJ-MM-TT hh:mm
+        if token in "Tt" and 0 < i < len(tokens) - 1 and kinds[i - 1] in ("y", "m", "d") and kinds[i + 1] == "h":
+            continue  # not the T of JJJJ-MM-TT hh:mm; ISO 8601 (RFC 3339) allows a t too
         found.append(token)
     return found
 
@@ -173,7 +174,8 @@ def format_problem(fmt: str, dates: bool = False) -> str | None:
     write them with it at all (the callers say that)."""
     code = to_strftime(fmt)
     parts = (part.lstrip("-_0^#")[:1] for part in code.replace("%%", "").split("%")[1:])  # %% is a % sign
-    if not any(letter.isalpha() and letter != "f" for letter in parts):  # %f and %.3f: a fraction of a second alone
+    # %f and %.3f: a fraction of a second alone; %+ is the whole date-time with its offset (ISO 8601)
+    if not any((letter.isalpha() and letter != "f") or letter == "+" for letter in parts):
         return "writes no part of a date"
     if letters := letters_without_codes(fmt):
         return f"has letters that are no codes: {', '.join(letters)}"

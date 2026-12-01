@@ -1199,3 +1199,28 @@ def test_export_writes_text_in_quotes_and_the_t_between_a_date_and_a_time(act, t
     assert path.read_text(encoding="utf-8-sig").splitlines() == ["Day;At", "Tag 31.12.2025;2025-12-31T08:30:15"]
     act("csv.export", df, {"file": str(path), "datetime_format": "dd.mm.yyyy hh:mm \\U\\h\\r"})
     assert path.read_text(encoding="utf-8-sig").splitlines() == ["Day;At", "31.12.2025;31.12.2025 08:30 Uhr"]
+
+
+def test_the_iso_t_in_lower_case_is_written(act, tmp_path):
+    """ISO 8601 (RFC 3339) allows a t between the date and the time: written as it is, as in 0.7.0,
+    by the export and by Change type."""
+    fmt, text = "yyyy-mm-ddthh:mm", "2025-12-31t08:30"
+    assert dtypes.letters_without_codes(fmt) == []
+    df = pl.DataFrame({"V": [dt.datetime(2025, 12, 31, 8, 30, 15)]})
+    out = act("columns.change_type", df, {"columns": [{"column": "V", "type": "text", "format": fmt}]})
+    assert out["V"].to_list() == [text]
+    path = tmp_path / "out.csv"
+    act("csv.export", df, {"file": str(path), "datetime_format": fmt})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["V", text]
+
+
+def test_iso_8601_with_the_offset_writes_a_column_with_a_time_zone(act, tmp_path):
+    """%+ is a code for the whole date-time with its offset: the export wrote it as in 0.7.0 again,
+    and Change type writes it too (before, both said it writes no part of a date)."""
+    assert dtypes.format_problem("%+") is None
+    df = pl.DataFrame({"V": [dt.datetime(2025, 12, 31, 8, 30, 15)]}).with_columns(pl.col("V").dt.replace_time_zone("Europe/Berlin"))
+    path = tmp_path / "out.csv"
+    act("csv.export", df, {"file": str(path), "datetime_format": "%+"})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["V", "2025-12-31T08:30:15+01:00"]
+    out = act("columns.change_type", df, {"columns": [{"column": "V", "type": "text", "format": "%+"}]})
+    assert out["V"].to_list() == ["2025-12-31T08:30:15+01:00"]
