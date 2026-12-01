@@ -1078,9 +1078,11 @@ def test_functions_for_dates_on_text_say_how_to_change_the_column():
             f"Formula error: {function} needs a date, but [Date] holds text: change its type to a date before this "
             f"step, or write CAST([Date] AS DATE)\nFormula: {formula}"
         )
-    for formula in ("[Date] > DATE '2025-01-01'", "TODAY() - [Date]", "[Date] + INTERVAL 1 MONTH"):
+    for formula in ("[Date] > DATE '2025-01-01'", "TODAY() - [Date]"):
         with pytest.raises(ActionError, match=r"^Formula error: \[Date\] holds text, not a date: change its type to a date"):
             expressions.evaluate(df, formula)
+    with pytest.raises(ActionError, match=r"^Formula error: \[Date\] holds text, not a date-time: .* CAST\(\[Date\] AS TIMESTAMP\)"):
+        expressions.evaluate(df, "[Date] + INTERVAL 1 MONTH")  # a date-time that moves: a date would drop a time of day
     with pytest.raises(ActionError, match=r"DATE_DIFF needs a date, but \[Date\] and \[When\] hold text: change their type to dates"):
         expressions.evaluate(df, "DATE_DIFF('day', [Date], [When])")
     with pytest.raises(ActionError, match=r"^Formula error: ROUND needs numbers, but \[Date\] holds text"):
@@ -1631,8 +1633,16 @@ ADVISED = pl.DataFrame(
          "[When] + CAST([SpanTxt] AS INTERVAL)"),  # it said CAST AS DATE: no date-time + date
         ("[Day] - [DayTxt]", "[DayTxt] holds text, not a date: change its type to a date before this step, or write "
          "CAST([DayTxt] AS DATE)", "[Day] - CAST([DayTxt] AS DATE)"),
-        ("[DayTxt] + INTERVAL 1 MONTH", "[DayTxt] holds text, not a date: change its type to a date before this step, or "
-         "write CAST([DayTxt] AS DATE)", "CAST([DayTxt] AS DATE) + INTERVAL 1 MONTH"),  # a date that moves
+        ("[DayTxt] + INTERVAL 1 MONTH", "[DayTxt] holds text, not a date-time: change its type to a date-time before this "
+         "step, or write CAST([DayTxt] AS TIMESTAMP)", "CAST([DayTxt] AS TIMESTAMP) + INTERVAL 1 MONTH"),  # a date-time that moves
+        ("[SpanTxt] - [Span] > INTERVAL 0 HOUR", "[SpanTxt] holds text, not a time span: write CAST([SpanTxt] AS INTERVAL)",
+         "CAST([SpanTxt] AS INTERVAL) - [Span] > INTERVAL 0 HOUR"),  # compared with a time span: a time span (a date-time failed)
+        ("INTERVAL 0 HOUR < [SpanTxt] - [Span]", "[SpanTxt] holds text, not a time span: write CAST([SpanTxt] AS INTERVAL)",
+         "INTERVAL 0 HOUR < CAST([SpanTxt] AS INTERVAL) - [Span]"),
+        ("[SpanTxt] + [Span] > [Span]", "[SpanTxt] holds text, not a time span: write CAST([SpanTxt] AS INTERVAL)",
+         "CAST([SpanTxt] AS INTERVAL) + [Span] > [Span]"),
+        ("[DayTxt] + [Span] > TIMESTAMP '2025-01-01'", "[DayTxt] holds text, not a date-time: change its type to a date-time "
+         "before this step, or write CAST([DayTxt] AS TIMESTAMP)", "CAST([DayTxt] AS TIMESTAMP) + [Span] > TIMESTAMP '2025-01-01'"),
     ],
 )
 def test_the_advice_of_a_message_works(formula, message, advised):
@@ -1647,13 +1657,16 @@ def test_the_advice_of_a_message_works(formula, message, advised):
 
 def test_a_time_span_plus_a_text_advises_a_time_span():
     """[Span] + [s] said "write CAST([s] AS DATE)": a time span plus a date is a date-time. A text after a
-    time span is one too (the result of the advice is a time span), a text before it a date that moves."""
+    time span is one too (the result of the advice is a time span), a text before it a date-time that
+    moves (CAST AS DATE dropped its time of day: '2025-01-01 09:00' + 1 hour gave 01:00)."""
     for formula in ("[Span] + [SpanTxt]", "[Span] - [SpanTxt]"):
         with pytest.raises(ActionError, match=r"^Formula error: \[SpanTxt\] holds text, not a time span: write CAST\(\[SpanTxt\] AS INTERVAL\)"):
             expressions.evaluate(ADVISED, formula)
     assert expressions.evaluate(ADVISED, "TYPEOF([Span] + CAST([SpanTxt] AS INTERVAL))").to_list() == ["INTERVAL", "INTERVAL"]
-    with pytest.raises(ActionError, match=r"^Formula error: \[SpanTxt\] holds text, not a date: change its type to a date"):
+    with pytest.raises(ActionError, match=r"^Formula error: \[SpanTxt\] holds text, not a date-time: .* CAST\(\[SpanTxt\] AS TIMESTAMP\)"):
         expressions.evaluate(ADVISED, "[SpanTxt] + [Span]")
+    when = pl.DataFrame({"WhenTxt": ["2025-01-01 09:00"], "Span": [dt.timedelta(hours=1)]})
+    assert expressions.evaluate(when, "CAST([WhenTxt] AS TIMESTAMP) + [Span]").to_list() == [dt.datetime(2025, 1, 1, 10)]
 
 
 @pytest.mark.parametrize(

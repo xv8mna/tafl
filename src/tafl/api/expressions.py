@@ -1683,7 +1683,9 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str], schema: 
     columns = _text_at(formula, name, places, len(kinds), operator, texts)
     other = kinds[1 - places[0]].strip().upper() if name in ("+", "-") and len(kinds) == 2 and len(places) == 1 else None
     if wanted:
-        temporal = _temporal_need(wanted, other, first=bool(places) and places[0] == 0)
+        first = bool(places) and places[0] == 0
+        spans = first and other == "INTERVAL" and len(columns) == 1 and _compared_with_span(formula, name, columns[0], schema)
+        temporal = _temporal_need(wanted, other, first, spans)
     elif variants and all(any(_TEMPORAL.match(kind) for kind in variant) for variant in variants):
         temporal = ("a date", "DATE")
     else:
@@ -1705,18 +1707,20 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str], schema: 
     return None
 
 
-def _temporal_need(wanted: list[str], other: str | None, first: bool) -> tuple[str, str] | None:
+def _temporal_need(wanted: list[str], other: str | None, first: bool, spans: bool = False) -> tuple[str, str] | None:
     """What a text must be where the variants nearest to the values want the types ``wanted``, when
     that is a date, a date-time, a time or a time span, and the type of the CAST that makes it one.
     ``other``: the type of the other value of + or -, and ``first``: whether the text is the value
-    before it. A text before a time span is a date that moves ([Date] + INTERVAL 1 MONTH); else, where
-    the variants take the kind of the other value, the text gets its type ([Day] - [s]: a date,
-    [Span] + [s]: a time span), else a time span where they take one ([When] + [s]). Without such a
-    value: a date where the variants take dates (YEAR, DATE_DIFF), else times or time spans alone."""
+    before it. A text before a time span is a date-time that moves ([Date] + INTERVAL 1 MONTH; a date
+    would drop the time of day of a text with one), or a time span when the result is compared with
+    one (``spans``: [SpanTxt] - [Span] > INTERVAL 0 HOUR); else, where the variants take the kind of the
+    other value, the text gets its type ([Day] - [s]: a date, [Span] + [s]: a time span), else a time
+    span where they take one ([When] + [s]). Without such a value: a date where the variants take
+    dates (YEAR, DATE_DIFF), else times or time spans alone."""
     types = {kind.strip().upper() for kind in wanted}
     if other is not None and _TEMPORAL.match(other):
         if first and _family(other) == "span" and any(_family(kind) in ("date", "date-time") for kind in types):
-            return ("a date", "DATE")
+            return _AS_TEMPORAL["INTERVAL" if spans and "INTERVAL" in types else "TIMESTAMP"]
         if any(_family(kind) == _family(other) for kind in types) and other in _AS_TEMPORAL:
             return _AS_TEMPORAL[other]
         return _AS_TEMPORAL["INTERVAL"] if "INTERVAL" in types else None
@@ -1728,6 +1732,48 @@ def _temporal_need(wanted: list[str], other: str | None, first: bool) -> tuple[s
     if families == {"span"}:
         return _AS_TEMPORAL["INTERVAL"]
     return ("a time", "TIME") if families == {"time"} else None
+
+
+def _compared_with_span(formula: str, name: str, column: str, schema: Mapping[str, pl.DataType]) -> bool:
+    """Whether the formula compares [column] + or - (``name``) a value with a time span: a time span
+    written in it (INTERVAL 0 HOUR) or a column of time spans, on either side: [SpanTxt] - [Span] >
+    INTERVAL 0 HOUR. A value of more parts than [column] and the other one is not looked at."""
+    tokens = tokenize(formula)
+    by_name = {_fold(each): each for each in schema}
+    for index, token in enumerate(tokens):
+        if token.kind != "operator" or formula[token.start : token.end] != name:
+            continue
+        left, right = _operand(formula, tokens, index, before=True), _operand(formula, tokens, index, before=False)
+        if not left or not right or _whole_value(formula, tokens, left, by_name) != ("column", column):
+            continue
+        for near, step in ((_next_index(tokens, right[-1]), 1), (_previous(tokens, left[0]), -1)):
+            if near is not None and tokens[near].kind == "operator" and formula[tokens[near].start : tokens[near].end] in _COMPARISONS:
+                if _span_side(formula, tokens, near, step, by_name, schema):
+                    return True
+    return False
+
+
+def _span_side(formula: str, tokens: list[Token], comparison: int, step: int, by_name: dict[str, str], schema: Mapping[str, pl.DataType]) -> bool:
+    """Whether the value after (``step`` 1) or before (-1) the comparison at ``comparison`` is a time
+    span: a column of time spans, or a value that begins with the word INTERVAL (INTERVAL 1 HOUR)."""
+    side = _side(formula, tokens, comparison, step, by_name)
+    if side is not None:
+        return side[0] == "column" and _polars_family(schema[side[1]]) == "span"
+    if step > 0:
+        start = _next_index(tokens, comparison)
+    else:  # back to what comes before the value: (, a comma, AND, OR, NOT, WHEN, ...
+        start, depth = None, 0
+        for before in range(comparison - 1, -1, -1):
+            kind = tokens[before].kind
+            depth += {"close": 1, "open": -1}.get(kind, 0)
+            text = _fold(formula[tokens[before].start : tokens[before].end])
+            if depth < 0 or (depth == 0 and (kind == "comma" or (kind == "word" and text in _BESIDE))):
+                break
+            if kind not in ("space", "comment"):
+                start = before
+    return start is not None and tokens[start].kind == "word" and _fold(formula[tokens[start].start : tokens[start].end]) == "interval"
+
+
 def _operator_written(formula: str, operator: str) -> bool:
     """Whether the formula writes this operator of DuckDB's message: a function of DuckDB can use one
     itself (ROUND_EVEN([f], [Name]) adds 1 to [Name])."""
