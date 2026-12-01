@@ -1221,7 +1221,9 @@ def test_the_listed_values_are_those_the_run_used(tmp_path, capsys):
 @pytest.mark.parametrize("command", ["run", "show"])
 @pytest.mark.parametrize("kind", ["step", "table"])
 def test_a_step_or_table_stored_neither_on_nor_off_stops_with_the_value(no_plugins, tmp_path, capsys, command, kind):
-    """E.g. "enabled": "maybe" in a project file written by a program: no guess, exit code 1."""
+    """E.g. "enabled": "maybe" in a project file written by a program: no guess, exit code 1. The
+    message comes once: a table's on its line, a step's below the step (before, a table's came on
+    step 1 too)."""
     path = _one_table(tmp_path)
     data = json.loads(path.read_text(encoding="utf-8"))
     (data["tables"][0] if kind == "table" else data["tables"][0]["steps"][0]).update(enabled="maybe")
@@ -1229,5 +1231,12 @@ def test_a_step_or_table_stored_neither_on_nor_off_stops_with_the_value(no_plugi
     arguments = [command, str(path)] + (["--table", "Orders"] if command == "show" else [])
     assert main(arguments) == 1
     label = "Table is on" if kind == "table" else "Step is on"
-    assert f'{label}: "maybe" is not true or false' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert output.count(f'{label}: "maybe" is not true or false') == 1
+    lines = output.splitlines()
+    below = lines[lines.index("Orders") + 1:]  # the lines below the table's name
+    if kind == "table":
+        assert '"maybe"' in below[0] and "1. " in below[1] and '"maybe"' not in below[2]
+    else:
+        assert "1. " in below[0] and '"maybe"' in below[1]
     assert not (tmp_path / "out.csv").exists()

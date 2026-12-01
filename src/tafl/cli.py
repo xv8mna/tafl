@@ -356,7 +356,7 @@ def _print_table(engine: Engine, table: Table, result: TableResult, console: Con
     if result.error:
         console.print(f"  {console.symbol(Status.ERROR)} {result.error}")
     for number, (step, step_result) in enumerate(zip(table.steps, result.steps), start=1):
-        console.step(number, engine.describe(step), step_result)
+        console.step(number, engine.describe(step), step_result, shown=result.error)
         failed |= step_result.status == Status.ERROR
     if result.stopped:
         for number, step in enumerate(table.steps[len(result.steps) :], start=len(result.steps) + 1):
@@ -381,7 +381,7 @@ def _show(engine: Engine, args: argparse.Namespace, console: Console, stop: thre
         console.print(f"  {console.symbol(Status.ERROR)} {result.error}")
     for number, step in enumerate(table.steps, start=1):
         step_result = result.steps[number - 1] if number <= len(result.steps) else None
-        console.step(number, engine.describe(step), step_result, selected=number == len(result.steps))
+        console.step(number, engine.describe(step), step_result, selected=number == len(result.steps), shown=result.error)
     if result.skipped:
         return 0
     shown = result.steps[-1] if result.steps else None
@@ -687,9 +687,17 @@ class Console:
         print(f"Error: {text}", file=sys.stderr)
 
     def step(
-        self, number: int, description: str, result: StepResult | None, selected: bool = False, stopped: bool = False
+        self,
+        number: int,
+        description: str,
+        result: StepResult | None,
+        selected: bool = False,
+        stopped: bool = False,
+        shown: str | None = None,
     ) -> None:
-        """``result`` None: the step didn't run; ``stopped``: it was running when the run was stopped."""
+        """``result`` None: the step didn't run; ``stopped``: it was running when the run was stopped;
+        ``shown``: an error that is printed above already (the table's: a first step that stops with
+        the table's message doesn't say it again)."""
         marker = ">" if selected else " "
         if len(description) > _SUMMARY:  # e.g. a filter with thousands of values
             description = description[: _SUMMARY - 1].rstrip() + "…"
@@ -708,7 +716,7 @@ class Console:
         elif result.status == Status.SKIPPED:
             details = f"   (skipped: {result.skip_reason})" if result.skip_rest else "   (runs only when the project is run)"
         self.print(f" {marker}{self.symbol(result.status)} {number}. {description}{details}")
-        if result.error and result.status == Status.ERROR:
+        if result.error and result.status == Status.ERROR and result.error != shown:
             for line in result.error.splitlines():
                 self.print(f"          {line}")
         self.notes((level, text) for level, text in result.messages if level == "warning" or result.status != Status.SKIPPED)
