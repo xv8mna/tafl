@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from tafl.api import Cancelled, col, dtypes
+from tafl.api import Cancelled
 
 from . import theme
 from .filters import (
@@ -74,6 +74,7 @@ from .filters import (
     thresholds,
     unusable,
     value_key,
+    value_order,
 )
 from .frame_model import DisplayFormat, span_texts
 from .labels import LONG_TIP_LINES, tooltip_text
@@ -113,12 +114,11 @@ class _Listing:
 
 def _listing(table: pl.DataFrame, total: int, f: Filter, label: Callable[[Any], str], how: Arrangement) -> _Listing:
     """The list of the values ``table`` of ``facet``, in the order of their values: empty first,
-    NaN last, texts in the order of Sort (like Excel). No Qt: it can run in another thread, and
-    there Polars sorts, without Python's lock; each value keeps its place as a number (its rank),
-    so that later sorts compare numbers."""
+    NaN last, texts and categories in the order of Sort (like Excel; an Enum in its own order). No
+    Qt: it can run in another thread, and there Polars sorts, without Python's lock; each value keeps
+    its place as a number (its rank), so that later sorts compare numbers."""
     dtype = table.schema[VALUE]
-    value = col(VALUE).cast(pl.String) if isinstance(dtype, pl.Categorical | pl.Enum) else col(VALUE)
-    table = table.sort([dtypes.text_sort_key(value), value] if dtype == pl.String else value, maintain_order=True)
+    table = table.sort(value_order(dtype), maintain_order=True)
     column = table.get_column(VALUE)
     stored_forms: list[Any] = []
     shown: list[str | None] = []  # the texts of time spans, with their nanoseconds (the label's value has none)

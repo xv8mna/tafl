@@ -267,6 +267,23 @@ def test_texts_are_listed_in_the_order_of_sort(session):
     ]
 
 
+def test_categories_are_listed_in_the_order_of_sort(session):
+    """The card listed categories by their code points (A, B, Low, a, b, Äpfel); Sort sorts them as
+    texts, and a fixed list of values (an Enum) in its own order: the card does the same, and lists
+    categories as it lists texts (A before a)."""
+    words = ["b", "Low", "a", "High", "B", "medium", None, "A", "Äpfel", "10", "9"]
+    fixed = ["Low", "medium", "High", "b", "a", "B", "A", "Äpfel", "9", "10"]
+    table = session.project.add_table("Categories")
+    session.set_filters(table.id, [{"column": "V", "values": []}])
+    for dtype, expected in (
+        (pl.Categorical, [None, "10", "9", "A", "a", "Äpfel", "B", "b", "High", "Low", "medium"]),  # as texts are listed
+        (pl.Enum(fixed), [None, *fixed]),
+    ):
+        pane = FilterPane(session)
+        pane.show_data(table.id, pl.DataFrame({"V": pl.Series(words, dtype=dtype)}))
+        assert [row[0] for row in pane.cards[0].model.rows] == expected, dtype
+
+
 def test_tiny_numbers_are_listed_with_all_their_digits(session):
     """Up to 0.6.4 a card listed 1e-12, -1e-12 and 4e-11 each as "0", as zero itself, and a
     threshold of 1e-12 was shown as 0: Enter in the field then made it 0."""
@@ -828,7 +845,8 @@ def test_big_lists_are_made_in_the_background(session, qtbot):
 
 def test_the_order_of_the_values_is_that_of_sort(session):
     """The lists are sorted by Polars (by value) and then by number; the order is the one the
-    lists had in 0.6.4, sorted by Python: empty first, NaN last, texts like Excel."""
+    lists had in 0.6.4, sorted by Python: empty first, NaN last, texts like Excel (also categories,
+    as Sort sorts them)."""
 
     def old_key(item, texts):
         value = item[0]
@@ -836,7 +854,7 @@ def test_the_order_of_the_values_is_that_of_sort(session):
             return (0, 0)
         if isinstance(value, float) and math.isnan(value):
             return (2, 0)
-        return (1, text_key(value), value) if texts else (1, value)  # categories: by their text alone
+        return (1, text_key(value), value) if texts else (1, value)
 
     texts = ["Zebra", "apfel", "Äpfel", "Apfel", "Özdemir", None, "zebra", "Peter", "Straße", "Strasse", "", "ß", "ss"]
     frames = [
@@ -851,7 +869,7 @@ def test_the_order_of_the_values_is_that_of_sort(session):
     for df in frames:
         pane = FilterPane(session)
         pane.show_data(table.id, df)
-        model, texts = pane.cards[0].model, df.schema["V"] == pl.String
+        model, texts = pane.cards[0].model, df.schema["V"] == pl.String or df.schema["V"] == pl.Categorical
         for column, order in ((0, Qt.SortOrder.AscendingOrder), (0, Qt.SortOrder.DescendingOrder), (1, Qt.SortOrder.DescendingOrder)):
             model.sort(column, order)
             descending = order == Qt.SortOrder.DescendingOrder

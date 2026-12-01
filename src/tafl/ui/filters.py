@@ -178,6 +178,15 @@ def value_key(value: Any) -> Any:
     return ("NaN",) if isinstance(value, float) and math.isnan(value) else value
 
 
+def value_order(dtype: pl.DataType) -> list[pl.Expr]:
+    """The order of the values of a card (the column ``VALUE`` of a facet), as Sort sorts them: texts
+    and categories like Excel, a fixed list of values (an Enum) in its own order, others by value."""
+    if dtype == pl.String or dtype == pl.Categorical:
+        text = col(VALUE).cast(pl.String)
+        return [dtypes.text_sort_key(text), text]
+    return [col(VALUE)]
+
+
 def selection(chosen: list[Any], offered: list[Any]) -> tuple[list[Any], bool]:
     """How a filter stores ``chosen`` of the ``offered`` values (all as stored): the values, or
     the values left out (then the second item is True) when all are chosen or the list would be
