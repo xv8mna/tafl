@@ -357,3 +357,49 @@ def test_a_copy_of_a_step_stored_neither_on_nor_off_stops_too(qtbot, settle, ses
     session.set_enabled(copy_.id, True)
     settle(session)
     assert (copy_.enabled, copy_.stored_enabled) == (True, None) and session.result.ok
+
+
+@pytest.mark.parametrize("first_name", ["t2", "T2"])
+def test_no_rename_gives_two_tables_one_name(session, tmp_path, first_name):
+    """A table may take its own id as its name ("t2"), but not while another table is named "t2" or
+    "T2": the rename found the table itself by its id, and the saved file didn't open again (two
+    tables of one name). A name of another table in any case, or another table's id, is refused."""
+    project = Project()
+    project.add_table("Orders")  # t1
+    path = project.save(tmp_path / "mine.tafl")
+    session.open_project(path, trusted=True)
+    session.rename_table("t1", first_name)  # there is no table t2 yet
+    copy_ = session.duplicate_table("t1")  # the copy gets the id t2
+    assert copy_.id == "t2" and copy_.name == f"{first_name} (copy)"
+    for name in ("t2", "T2", "t1"):
+        with pytest.raises(ValueError, match=f"^A table named '{name}' already exists$"):
+            session.rename_table("t2", name)
+    session.rename_table("t1", "t1")  # its own id, and no other table has that name
+    session.rename_table("t2", first_name.swapcase())  # the name t1 had, in other case
+    session.save_project(path)
+    assert [t.name for t in Project.load(path).tables] == ["t1", first_name.swapcase()]
+
+
+def test_every_new_name_of_a_table_is_free_in_any_case(session, registry, tmp_path):
+    """Duplicate, a table derived from another, a sheet's table and a table named after its file
+    take a name that no table has in any case, nor as its id."""
+    (tmp_path / "ORDERS.csv").write_text("A\n1\n", encoding="utf-8")
+    (tmp_path / "t3.csv").write_text("A\n1\n", encoding="utf-8")
+    project = Project()
+    project.add_table("Orders")  # t1
+    project.add_table("orders (COPY)")  # t2
+    path = project.save(tmp_path / "names.tafl")
+    session.open_project(path, trusted=True)
+    copy_ = session.duplicate_table("t1")
+    derived = session.add_derived_table("t1")
+    sheet = session.add_sheet_table(tmp_path / "ORDERS.csv", ".csv")
+    named = session.add_table(registry.actions["csv.import"])
+    session.set_params(named.steps[0].id, {**named.steps[0].params, "file": "ORDERS.csv"})
+    other = session.add_table(registry.actions["csv.import"])
+    session.set_params(other.steps[0].id, {**other.steps[0].params, "file": "t3.csv"})
+    names = [t.name for t in session.project.tables]
+    assert copy_.name == "Orders (copy) 1" and sheet.name == "ORDERS 1" and named.name.startswith("Table ")
+    assert other.name.startswith("Table ") and derived.name == "Orders (derived)"
+    assert len({name.lower() for name in names}) == len(names)
+    session.save_project(path)
+    assert len(Project.load(path).tables) == len(names)

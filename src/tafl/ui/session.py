@@ -729,12 +729,19 @@ class Session(QObject):
             raise ValueError("A table needs a name")
         if name == table.name:
             return
-        other = self.project.find_table(name)
-        if other is not None and other is not table:
+        if self._name_taken(name, table):
             raise ValueError(f"A table named '{name}' already exists")
         self._checkpoint()
         table.name = name
         self._edited(structure=True)
+
+    def _name_taken(self, name: str, table: Table | None = None) -> bool:
+        """Whether a table other than ``table`` has ``name`` as its id, or as its name in any case:
+        as a step finds a table by its name, and as a project file is checked when it opens (two
+        tables of one name don't open). find_table alone let a table take its own id as its name
+        ("t2") while another table was named "t2" or "T2": it finds the table itself by its id."""
+        lowered = name.lower()
+        return any(other is not table and (other.id == name or other.name.lower() == lowered) for other in self.project.tables)
 
     def duplicate_table(self, table_id: str) -> Table:
         self._checkpoint()
@@ -1413,9 +1420,10 @@ class Session(QObject):
         raise KeyError(step_id)
 
     def _free_name(self, base: str) -> str:
-        if base == "Table" or self.project.find_table(base) is not None:
+        """``base``, or ``base`` with the first number that no table has as its name or id."""
+        if base == "Table" or self._name_taken(base):
             number = 1
-            while self.project.find_table(f"{base} {number}") is not None:
+            while self._name_taken(f"{base} {number}"):
                 number += 1
             return f"{base} {number}"
         return base
