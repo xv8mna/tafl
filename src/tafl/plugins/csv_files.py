@@ -395,7 +395,8 @@ def export_csv(df, p, ctx):
     separator = _separator(p.delimiter)
     if separator == "," and p.decimal == ",":
         raise ActionError("The delimiter and the decimal separator can't both be a comma")
-    types = df.schema.dtypes()
+    schema = df.schema  # once: for thousands of columns it takes milliseconds
+    types = list(schema.values())
     if p.date_format and pl.Date in types:
         if not _writes_dates(dtypes.to_strftime(p.date_format)):
             raise ActionError(
@@ -408,12 +409,24 @@ def export_csv(df, p, ctx):
         raise ActionError(
             f"Date-time format '{p.datetime_format}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)"
         )
-    if p.datetime_format and any(t == pl.Datetime for t in types) and (problem := dtypes.format_problem(p.datetime_format)):
-        raise ActionError(_format_message("Date-time format", p.datetime_format, problem, "dd.mm.yyyy hh:mm:ss"))
+    if p.datetime_format and any(isinstance(t, pl.Datetime) for t in types):
+        if problem := dtypes.format_problem(p.datetime_format):
+            raise ActionError(_format_message("Date-time format", p.datetime_format, problem, "dd.mm.yyyy hh:mm:ss"))
+        code = dtypes.to_strftime(p.datetime_format)
+        if not _writes_datetimes(code, "UTC"):  # a code Polars doesn't know (%Q), where it stops with a technical error
+            raise ActionError(
+                f"Date-time format '{p.datetime_format}' can't write date-times. Use codes such as dd.mm.yyyy hh:mm:ss, "
+                "and .000, .000000 or .000000000 for fractions of a second"
+            )
+        without = next((name for name, t in schema.items() if isinstance(t, pl.Datetime) and t.time_zone is None), None)
+        if without is not None and not _writes_datetimes(code, None):  # %Z, %z or %+: no time zone to write
+            raise ActionError(
+                f"Date-time format '{p.datetime_format}' can't write the column '{without}': it has no time zone, which the "
+                "format writes. Use codes without %Z, %z or %+, such as dd.mm.yyyy hh:mm:ss"
+            )
     if p.skip_empty and df.height == 0:
         ctx.log("Not exported: the table is empty")
         return
-    schema = df.schema
     _check_flat(schema)
     options = dict(
         separator=separator,
@@ -587,6 +600,21 @@ def _writes_dates(code: str) -> bool:
     technical error of its own."""
     try:
         _A_DATE.dt.strftime(code)
+    except pl.exceptions.ComputeError:
+        return False
+    return True
+
+
+_A_DATETIME = pl.Series([dt.datetime(2001, 2, 3, 4, 5, 6)])
+
+
+def _writes_datetimes(code: str, zone: str | None) -> bool:
+    """Whether Polars writes date-times in the time zone ``zone`` (None: without one) with the
+    strftime ``code``: not without a zone with a code for one (%Z, %z, %:z, %+), and not at all
+    with a code it doesn't know (%Q), where it stops with a technical error of its own."""
+    sample = _A_DATETIME if zone is None else _A_DATETIME.dt.replace_time_zone(zone)
+    try:
+        sample.dt.strftime(code)
     except pl.exceptions.ComputeError:
         return False
     return True

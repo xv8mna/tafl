@@ -1224,3 +1224,42 @@ def test_iso_8601_with_the_offset_writes_a_column_with_a_time_zone(act, tmp_path
     assert path.read_text(encoding="utf-8-sig").splitlines() == ["V", "2025-12-31T08:30:15+01:00"]
     out = act("columns.change_type", df, {"columns": [{"column": "V", "type": "text", "format": "%+"}]})
     assert out["V"].to_list() == ["2025-12-31T08:30:15+01:00"]
+
+
+@pytest.mark.parametrize(
+    ("fmt", "written"),
+    [("%d.%m.%Y %H:%M %Z", "31.12.2025 08:30 CET"), ("%Y-%m-%d %H:%M%z", "2025-12-31 08:30+0100"), ("%H:%M%:z", "08:30+01:00"), ("%+", "2025-12-31T08:30:15+01:00")],
+)
+def test_export_with_a_code_for_the_time_zone_stops_at_a_column_without_one(act, tmp_path, fmt, written):
+    """A column with a time zone is written with it; one without stopped with a technical message
+    ("cannot format NaiveDateTime"), also when the other column has a zone. A table without
+    date-times isn't stopped."""
+    at = pl.Series([dt.datetime(2025, 12, 31, 8, 30, 15)])
+    path = tmp_path / "out.csv"
+    path.write_text("old\n", encoding="utf-8")
+    message = (
+        f"Date-time format '{fmt}' can't write the column 'Local': it has no time zone, which the format writes. Use codes "
+        "without %Z, %z or %+, such as dd.mm.yyyy hh:mm:ss"
+    )
+    for df in (pl.DataFrame({"Local": at}), pl.DataFrame({"Berlin": at.dt.replace_time_zone("Europe/Berlin"), "Local": at.clear(1)})):
+        with pytest.raises(ActionError) as raised:
+            act("csv.export", df, {"file": str(path), "datetime_format": fmt})
+        assert str(raised.value) == message
+    assert path.read_text(encoding="utf-8") == "old\n"
+    act("csv.export", pl.DataFrame({"Berlin": at.dt.replace_time_zone("Europe/Berlin")}), {"file": str(path), "datetime_format": fmt})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["Berlin", written]
+    act("csv.export", pl.DataFrame({"N": [1]}), {"file": str(path), "datetime_format": fmt})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["N", "1"]
+
+
+@pytest.mark.parametrize("fmt", ["%Q", "%d.%m.%Y %"])
+def test_export_with_a_code_that_polars_doesnt_know_stops_plainly(act, tmp_path, fmt):
+    """With or without a time zone: before, the export stopped with a technical message."""
+    at = pl.Series([dt.datetime(2025, 12, 31, 8, 30, 15)])
+    for column in (at, at.dt.replace_time_zone("UTC")):
+        with pytest.raises(ActionError) as raised:
+            act("csv.export", pl.DataFrame({"T": column}), {"file": str(tmp_path / "out.csv"), "datetime_format": fmt})
+        assert str(raised.value) == (
+            f"Date-time format '{fmt}' can't write date-times. Use codes such as dd.mm.yyyy hh:mm:ss, and .000, .000000 or "
+            ".000000000 for fractions of a second"
+        )
