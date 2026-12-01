@@ -2555,6 +2555,62 @@ def test_sqlserver_a_command_stopped_after_a_commit_leaves_no_table_of_its_own(r
 
 
 @_SQLSERVER
+def test_sqlserver_a_command_that_begins_a_transaction_after_ending_the_steps_says_what_is_stored(registry):
+    """A COMMIT followed by a BEGIN TRAN in one batch passed the check of the open transactions: the
+    command ended "ok", and the step committed the transaction that the command began; with a second
+    BEGIN TRAN the message said that all changes were undone, but what came before the COMMIT was
+    stored. The check at the end of each batch also compares the id of the transaction, and the
+    message says what is stored (a ROLLBACK undid what came before it). A command that keeps to its
+    own transactions runs as before."""
+    ctx, name = _sqlserver()
+    ins = f"INSERT INTO {name} VALUES"
+    began = (
+        r"^The command ended the transaction of the step with a {} and then began a transaction of its own \(BEGIN TRAN\)"
+        r"{}, so the step stopped\. {}"
+    )
+    after = r"[^.]*except in a transaction that they began \(BEGIN TRAN\) and didn't commit: that is undone\. Tafl runs"
+    committed = r"What the command changed up to the COMMIT is stored, and so is what the statements after it changed, " + after
+    rolled_back = r"The ROLLBACK undid what the command changed before it\. What the statements after it changed is stored, " + after
+    batch_1 = r" \(in the batch that ends in line 1\)"
+    stops = [  # the command, its message, what is stored
+        (f"{ins} (1); COMMIT; BEGIN TRAN; {ins} (2)", began.format("COMMIT", batch_1, committed), [1]),
+        (f"{ins} (1); COMMIT; {ins} (2); BEGIN TRAN; {ins} (3);", began.format("COMMIT", batch_1, committed), [1, 2]),
+        (f"{ins} (1); ROLLBACK; {ins} (2); BEGIN TRAN; {ins} (3);", began.format("ROLLBACK", batch_1, rolled_back), [2]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN; BEGIN TRAN;", began.format("COMMIT", batch_1, committed), [1]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN\nGO\n{ins} (2)", began.format("COMMIT", r" \(in the batch that ends in line 1\)", committed), [1]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN; BEGIN TRAN; {ins} (2); RETURN", began.format("COMMIT", "", committed), [1]),  # RETURN: no check
+    ]
+    runs = [  # commands that keep to their own transactions: stored as before
+        (f"BEGIN TRAN; {ins} (1); COMMIT", [1]),
+        (f"SAVE TRAN part; {ins} (1); ROLLBACK TRAN part; {ins} (2)", [2]),
+        (f"BEGIN TRY BEGIN TRAN; {ins} (1); COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT > 1 ROLLBACK; THROW; END CATCH\nGO\n{ins} (2)", [1, 2]),
+        (f"{ins} (1)\nGO 2", [1, 1]),
+    ]
+
+    def run(sql):
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+            db.execute(f"CREATE TABLE {name} (N int)")
+        registry.actions["db.command"](DATA, {"connection": "server", "sql": sql}, ctx)
+
+    def stored():
+        with ctx.database("server") as db:
+            return sorted(db.read(f"SELECT N FROM {name}")["N"].to_list())
+
+    try:
+        for sql, message, kept in stops:
+            with pytest.raises(ActionError, match=message):
+                run(sql)
+            assert stored() == kept, sql
+        for sql, kept in runs:
+            run(sql)
+            assert stored() == kept, sql
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@_SQLSERVER
 def test_sqlserver_a_synonym_is_written_as_its_table(registry):
     """The columns of a synonym were read by its own name, which has none: by a datetime2(0) key,
     Update said "nothing changed" and Upsert added a duplicate, and a key of a case-sensitive

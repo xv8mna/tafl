@@ -594,9 +594,12 @@ class SqlServer(Connector):
         work as in SSMS. Each batch ends with a check of the open transactions in the same request
         (a later request would find a new one, which the driver begins): a COMMIT or ROLLBACK that
         ended the transaction of the step stops it with a plain message (what ran up to there may
-        be stored, and the rest of that batch ran without a transaction); so does a transaction
-        that the command began and didn't end, after its last batch (the step's rollback undoes
-        it all). Not appended to a batch that must be alone (CREATE PROCEDURE …). A procedure or
+        be stored, and the rest of that batch ran without a transaction); so does a transaction of
+        its own that the batch began after it (COMMIT; BEGIN TRAN), which the id of the step's
+        transaction tells (``_began_another``), and a transaction that the command began and
+        didn't end, after its last batch (the step's rollback undoes it all; after a COMMIT of the
+        step's transaction, the message says what is stored). Not appended to a batch that must
+        be alone (CREATE PROCEDURE …). A procedure or
         an EXEC that ends the transaction or begins one of its own: SQL Server reports it (error
         266), and the message says what that means. A statement that fails stops the batch before
         its check: whether a COMMIT ended the transaction of the step before it is told by the
@@ -607,7 +610,7 @@ class SqlServer(Connector):
         cursor = conn.cursor()
         try:
             open_at_start, transaction = _command_start(cursor, marker)
-            check = _TRANSACTION_CHECK.format(count=int(open_at_start))
+            check = _transaction_check(open_at_start, transaction)
             for start, end, count in _batch_spans(sql):
                 batch = sql[start:end]
                 if batch.strip():
@@ -620,15 +623,27 @@ class SqlServer(Connector):
                             line = sql.count("\n", 0, start + len(batch.rstrip())) + 1  # where the batch ends
                             if (message := _transaction_count_message(e, line, batch)) is not None:
                                 raise ActionError(message) from e
+                            if (message := _began_another(cursor, marker, e, line)) is not None:
+                                raise ActionError(message) from e
                             if (message := _ended_before(cursor, transaction, marker, e, line, self.error_message)) is not None:
                                 raise ActionError(message) from e
                             raise
                         if rows >= 0:
                             total, counted = total + rows, True
-            cursor.execute(f"IF OBJECT_ID(N'tempdb..{marker}') IS NOT NULL DROP TABLE {marker}; SELECT @@TRANCOUNT")
+            # Before the marker is dropped: whether a COMMIT ended the step's transaction, as _ended_before tells it
+            now = "CURRENT_TRANSACTION_ID()" if transaction is not None else "NULL"
+            cursor.execute(
+                f"SELECT @@TRANCOUNT, {now}, OBJECT_ID(N'tempdb..{marker}'); "
+                f"IF OBJECT_ID(N'tempdb..{marker}') IS NOT NULL DROP TABLE {marker}"
+            )
             while cursor.description is None and cursor.nextset():
                 pass
-            if cursor.fetchone()[0] > open_at_start:
+            open_now, now_id, kept = cursor.fetchone()
+            while cursor.nextset():  # the DROP
+                pass
+            if open_now > open_at_start and transaction is not None and now_id != transaction and kept is not None:
+                raise ActionError(_another_transaction_message(True, None))  # e.g. a batch that ends with RETURN skips its check
+            if open_now > open_at_start:
                 raise ActionError(
                     "The command began a transaction and didn't end it (BEGIN TRAN without COMMIT), so the step stopped "
                     f"and its changes were undone. Add the COMMIT, or leave out the BEGIN TRAN: {APP_NAME} runs the command "
@@ -1241,10 +1256,62 @@ def _ending_words(batch: str) -> set[str]:
 
 
 # What each batch of a command ends with: SQL Server stops the batch when the transaction of the
-# step has ended (_transaction_count_message knows it by its text). The ; ends the batch's last
-# statement, also one written without it.
+# step has ended (_transaction_count_message knows it by its text), or when another transaction runs
+# in its place, which the batch began after ending it (COMMIT; BEGIN TRAN: _began_another). The ;
+# ends the batch's last statement, also one written without it.
 _TRANSACTION_ENDED = "The transaction of the step ended in this batch."
 _TRANSACTION_CHECK = "\n;IF @@TRANCOUNT < {count} THROW 50000, N'" + _TRANSACTION_ENDED + "', 1;"
+_ANOTHER_TRANSACTION = "Another transaction runs in place of the transaction of the step since this batch."  # no quote: in N'...'
+_TRANSACTION_ID_CHECK = " IF CURRENT_TRANSACTION_ID() <> {transaction} THROW 50000, N'" + _ANOTHER_TRANSACTION + "', 1;"
+
+
+def _transaction_check(count: int, transaction: int | None) -> str:
+    """The check that ends each batch of a command (``_TRANSACTION_CHECK``): the open transactions
+    at the start, ``count``, and the id of the step's transaction (``_command_start``; None before
+    SQL Server 2016, which has no ids)."""
+    check = _TRANSACTION_CHECK.format(count=int(count))
+    return check if transaction is None else check + _TRANSACTION_ID_CHECK.format(transaction=int(transaction))
+
+
+def _began_another(cursor, marker: str, error: Exception, line: int) -> str | None:
+    """A plain message for the check of a batch that found another transaction in place of the
+    step's (``_TRANSACTION_ID_CHECK``): the batch ended the step's transaction and began one of its
+    own (BEGIN TRAN), which the stop undoes. The #temporary table ``marker`` made in the step's
+    transaction tells how it ended: a COMMIT stored it, a ROLLBACK undid it. None for other errors."""
+    if not any(_ANOTHER_TRANSACTION in str(arg) for arg in error.args):
+        return None
+    try:
+        cursor.execute(f"SELECT OBJECT_ID(N'tempdb..{marker}')")
+        committed = cursor.fetchone()[0] is not None
+    except Exception:  # e.g. the connection is gone: both are told
+        committed = None
+    return _another_transaction_message(committed, line)
+
+
+def _another_transaction_message(committed: bool | None, line: int | None) -> str:
+    """The message for a command that ended the step's transaction with a COMMIT (``committed``) or
+    ROLLBACK (False; None: either) and then began a transaction of its own, which the stop undoes:
+    what the statements in between changed is stored, they ran without a transaction. ``line``:
+    where the batch ends, None when it is not known."""
+    where = f" (in the batch that ends in line {line})" if line is not None else ""
+    undone = "except in a transaction that they began (BEGIN TRAN) and didn't commit: that is undone."
+    if committed:
+        ending = "a COMMIT"
+        told = f"What the command changed up to the COMMIT is stored, and so is what the statements after it changed, {undone}"
+    elif committed is False:
+        ending = "a ROLLBACK"
+        told = f"The ROLLBACK undid what the command changed before it. What the statements after it changed is stored, {undone}"
+    else:
+        ending = "a COMMIT or ROLLBACK"
+        told = (
+            "A COMMIT stores what the command changed before it, a ROLLBACK undoes it. What the statements after it changed "
+            f"is stored, {undone}"
+        )
+    return (
+        f"The command ended the transaction of the step with {ending} and then began a transaction of its own (BEGIN TRAN)"
+        f"{where}, so the step stopped. {told} {APP_NAME} runs the command in one transaction, so that a failed command "
+        "changes nothing: end only the transactions that the command begins itself."
+    )
 # Statements that must be alone in their batch: nothing can follow them there
 _ALONE = ("PROC", "PROCEDURE", "FUNCTION", "TRIGGER", "VIEW", "RULE", "DEFAULT", "SCHEMA")
 _WORD = re.compile(r"(?:[^\W\d]|#)[\w@$#]*")

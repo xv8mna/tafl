@@ -1637,8 +1637,10 @@ class _Recorder:
 
     def execute(self, sql):
         self.sent.append(sql)
-        if _counts(sql):  # the open transactions at the start and after the last batch
+        if _counts(sql):  # the open transactions at the start and after the last batch (with the id and the marker)
             self.rowcount, self.row = -1, (1, 7) if sql.endswith("CURRENT_TRANSACTION_ID()") else (1,)
+            if sql.startswith("SELECT @@TRANCOUNT, "):
+                self.row = (1, None if sql.startswith("SELECT @@TRANCOUNT, NULL,") else 7, None)
             return
         self.batches.append(sql.split(databases._TRANSACTION_CHECK.format(count=1))[0])
         self.rowcount = 1
@@ -1656,7 +1658,7 @@ class _Recorder:
 def _counts(sql: str) -> bool:
     """Whether ``sql`` is what a command sends for the open transactions, at its start or after its
     last batch (no batch of the command)."""
-    return sql.endswith(("SELECT @@TRANCOUNT", "SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()"))
+    return sql.endswith(("SELECT @@TRANCOUNT", "SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()")) or sql.startswith("SELECT @@TRANCOUNT, ")
 
 
 def test_sqlserver_batches_end_only_at_go_lines_outside_texts_and_comments(registry):
@@ -2693,8 +2695,9 @@ def test_sqlserver_commands_check_their_transaction_in_the_same_request(registry
     conn = _Recorder()
     registry.connectors["sqlserver"].run_script(conn, sql)
     commands = [sent for sent in conn.sent if not _counts(sent)]
-    assert [command.endswith(databases._TRANSACTION_CHECK.format(count=1)) for command in commands] == checked
-    assert conn.sent[0].endswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()") and conn.sent[-1].endswith("SELECT @@TRANCOUNT")
+    assert [command.endswith(databases._transaction_check(1, 7)) for command in commands] == checked
+    assert conn.sent[0].endswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()")
+    assert conn.sent[-1].startswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID(), OBJECT_ID(N'tempdb..#tafl_step_")
 
 
 def test_sqlserver_commands_on_a_server_without_transaction_ids_run_as_before(registry):
@@ -2711,7 +2714,7 @@ def test_sqlserver_commands_on_a_server_without_transaction_ids_run_as_before(re
 
     conn = Older()
     assert registry.connectors["sqlserver"].run_script(conn, "INSERT INTO t VALUES (1)\nGO\nINSERT INTO t VALUES (2)") == 2
-    assert conn.sent[0] == "SELECT @@TRANCOUNT" and conn.sent[-1].endswith("SELECT @@TRANCOUNT")
+    assert conn.sent[0] == "SELECT @@TRANCOUNT" and conn.sent[-1].startswith("SELECT @@TRANCOUNT, NULL, OBJECT_ID(")
     assert [batch.strip() for batch in conn.batches] == ["INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (2)"]
     with pytest.raises(RuntimeError, match="Divide by zero"):  # the connector's own error: the step turns it into a message
         registry.connectors["sqlserver"].run_script(Older(), "DELETE FROM t; COMMIT; SELECT 1/0")
