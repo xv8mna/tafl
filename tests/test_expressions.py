@@ -2224,7 +2224,7 @@ def test_the_example_offset_of_a_skipped_repeated_or_old_local_time(pc_zone, tex
     expressions.evaluate(pl.DataFrame({"At": at}), f"[At] > '{text}'", condition=True, warn=told.append)
     assert len(told) == 1 and told[0].endswith(f"e.g. '{shown}'")
     moment = expressions._connection().execute(f"SELECT epoch_us(TIMESTAMPTZ '{shown}')").fetchone()[0]
-    assert moment == expressions._moment_in(dt.datetime.fromisoformat(text), "America/New_York", ambiguous="earliest")
+    assert moment == expressions._moments_in([dt.datetime.fromisoformat(text)], "America/New_York", ambiguous="earliest")[0]
 
 
 @pytest.mark.parametrize(
@@ -2262,6 +2262,20 @@ def test_the_warning_of_another_zone_needs_a_text_of_another_moment_there(pc_zon
     assert told == []
     expressions.evaluate(df, "[A] > '1945-05-01 12:00' OR [A] > '2026-01-01 08:30'", condition=True, warn=told.append)
     assert len(told) == 1 and "reads '2026-01-01 08:30'" in told[0] and told[0].endswith("e.g. '2026-01-01 08:30:00+00:00'")
+
+
+@pytest.mark.parametrize("winter", [1, 20, 21, 1000])
+def test_the_warning_looks_at_every_date_time_in_quotes(pc_zone, winter):
+    """Lagos is at +01:00 all year, as Berlin in winter: winter texts are the moments the grid shows,
+    a summer one isn't. Before, only the first 20 texts were looked at: after 20 winter ones a summer
+    one gave no warning (and the IN list found no row)."""
+    pc_zone("Europe/Berlin")
+    at = pl.Series([dt.datetime(2026, 7, 1, 8, 30)], dtype=pl.Datetime("us")).dt.replace_time_zone("Africa/Lagos")
+    texts = [f"'{dt.date(2026, 1, 1) + dt.timedelta(days=day % 59)} 08:30'" for day in range(winter)] + ["'2026-07-01 08:30'"]
+    told = []
+    found = expressions.evaluate(pl.DataFrame({"L": at}), f"[L] IN ({', '.join(texts)})", condition=True, warn=told.append)
+    assert found.to_list() == [False]  # 08:30 in Berlin's summer is 07:30 in Lagos
+    assert len(told) == 1 and "reads '2026-07-01 08:30'" in told[0] and told[0].endswith("e.g. '2026-07-01 08:30:00+01:00'")
 
 
 def test_steps_with_formulas_warn_about_a_typed_date_time(pc_zone, registry, tmp_path):

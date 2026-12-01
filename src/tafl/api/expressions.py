@@ -524,13 +524,14 @@ def _warn_zones(frame: pl.DataFrame, formula: str, reads: Callable[[str], bool],
         return
     con = _connection()
     here = con.execute("SELECT current_setting('TimeZone')").fetchone()[0]
-    moments: list[int | None] = []
+    locals_ = [local for _, local, _ in texts]
+    moments: list[int | None] | None = None
     for name, zone in zones:
         if zone == here or not reads(name):
             continue
-        moments = moments or [_moment_here(con, local) for _, local, _ in texts[:20]]
-        for (text, local, fraction), moment in zip(texts, moments, strict=False):
-            if moment is not None and moment != _moment_in(local, zone):
+        moments = moments if moments is not None else _moments_here(con, locals_)
+        for (text, local, fraction), moment, there in zip(texts, moments, _moments_in(locals_, zone), strict=True):
+            if moment is not None and moment != there:
                 warn(
                     f"[{name}] is in the time zone {zone}, but the formula reads '{text}' in this PC's time zone "
                     f"({here}): another moment than the grid shows. For the time in [{name}], write it with the "
@@ -555,27 +556,34 @@ def _typed_time(match: re.Match[str]) -> dt.datetime | None:
         return None
 
 
-def _moment_here(con: duckdb.DuckDBPyConnection, local: dt.datetime) -> int | None:
-    """A local time as a formula reads it, a moment of this PC's clock: microseconds since 1970."""
+# The moments of local times as formulas read them, in this PC's time zone
+_HERE = "SELECT t, epoch_us(TRY_CAST(t AS TIMESTAMPTZ)) FROM (SELECT unnest(string_split(?, ',')) AS t)"
+
+
+def _moments_here(con: duckdb.DuckDBPyConnection, locals_: list[dt.datetime]) -> list[int | None]:
+    """Local times as a formula reads them, moments of this PC's clock: microseconds since 1970, all
+    in one query (the texts as one text, see ``_LOCAL``)."""
+    texts = [local.isoformat(sep=" ") for local in locals_]
     try:
-        return con.execute("SELECT epoch_us(CAST(? AS TIMESTAMPTZ))", [local.isoformat(sep=" ")]).fetchone()[0]
-    except duckdb.Error:
-        return None
+        read = dict(con.execute(_HERE, [",".join(dict.fromkeys(texts))]).fetchall())
+    except duckdb.Error:  # e.g. stopped: no warning
+        return [None] * len(texts)
+    return [read.get(text) for text in texts]
 
 
-def _moment_in(local: dt.datetime, zone: str, ambiguous: str = "latest") -> int | None:
-    """A local time of ``zone`` as a formula would read it on a PC in that zone: of a time that a
+def _moments_in(locals_: list[dt.datetime], zone: str, ambiguous: str = "latest") -> list[int | None]:
+    """Local times of ``zone`` as a formula would read them on a PC in that zone: of a time that a
     clock change repeats the second (``ambiguous``), a skipped time with the offset before the
     change. Microseconds since 1970; None for a time that Polars can't take."""
-    earlier = local - _BEFORE_CHANGE if local - dt.datetime.min >= _BEFORE_CHANGE else local
+    earlier = [local - _BEFORE_CHANGE if local - dt.datetime.min >= _BEFORE_CHANGE else local for local in locals_]
     try:
-        times = pl.Series([local, earlier], dtype=pl.Datetime("us"))
-        moments = times.dt.replace_time_zone(zone, ambiguous=ambiguous, non_existent="null").dt.epoch("us")
+        times = pl.Series([*locals_, *earlier], dtype=pl.Datetime("us"))
+        moments = times.dt.replace_time_zone(zone, ambiguous=ambiguous, non_existent="null").dt.epoch("us").to_list()
     except Exception:  # a zone or a time that Polars can't take
-        return None
-    if moments[0] is not None:
-        return moments[0]
-    return None if moments[1] is None else moments[1] + _BEFORE_CHANGE // dt.timedelta(microseconds=1)
+        return [None] * len(locals_)
+    shift = _BEFORE_CHANGE // dt.timedelta(microseconds=1)
+    count = len(locals_)
+    return [first if first is not None else (None if before is None else before + shift) for first, before in zip(moments[:count], moments[count:], strict=True)]
 
 
 def _with_offset(local: dt.datetime, fraction: str, zone: str) -> str:
@@ -583,7 +591,7 @@ def _with_offset(local: dt.datetime, fraction: str, zone: str) -> str:
     2026-01-01 08:30:00.5+00:00. Of a repeated time the first, a skipped time with the offset before
     the change (read so, it is the time after the change)."""
     shown = f"{local.isoformat(sep=' ')}{fraction}"
-    moment = _moment_in(local, zone, ambiguous="earliest")
+    moment = _moments_in([local], zone, ambiguous="earliest")[0]
     if moment is None:
         return f"{shown}+00:00"
     seconds = ((local - _EPOCH) // dt.timedelta(microseconds=1) - moment) // 1_000_000
