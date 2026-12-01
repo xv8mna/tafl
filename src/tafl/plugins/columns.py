@@ -353,10 +353,10 @@ def _local_times(s: pl.Series, *, dates: bool = False) -> pl.Series:
     nanoseconds for a column of them, so that no digit is lost. A local time that nanoseconds don't
     hold (before 1677, after 2262: a moment within a day of their ends can have one) makes the
     column microseconds, as Fill empty values does; the step stops when that would cut digits below
-    a microsecond. With ``dates`` (for Date) in microseconds: a date needs none of them."""
-    local = dtypes.local_datetimes_series(s, "us" if dates or s.dtype.time_unit == "ms" else None)
+    a microsecond. With ``dates`` (for Date) never: a date needs none of them."""
+    local = dtypes.local_datetimes_series(s, "us" if s.dtype.time_unit == "ms" else None)
     if local.null_count() > s.null_count():  # empty only where nanoseconds don't hold the local time
-        if (s.alias("value").dt.nanosecond() % 1000 != 0).any():  # a fixed name, as in change_type
+        if not dates and (s.alias("value").dt.nanosecond() % 1000 != 0).any():  # a fixed name, as in change_type
             raise ActionError(_beyond_nanoseconds(s, local))
         local = dtypes.local_datetimes_series(s, "us")
     return local

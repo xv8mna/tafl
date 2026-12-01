@@ -994,13 +994,13 @@ def local_datetimes(expr: pl.Expr, dtype: pl.Datetime, unit: str | None = None) 
     a microsecond are cut, toward the earlier time), so its date is
     ``local_datetimes(expr, dtype, "us").dt.date()``."""
     unit = unit or dtype.time_unit
-    if dtype.time_unit == "ns" and (dtype.time_zone is not None or unit == "us"):
+    if dtype.time_unit == "ns" and unit == "us":  # to the microsecond first (Polars cuts toward the earlier time)
+        micros = expr.dt.cast_time_unit("us")
+        return micros.dt.replace_time_zone(None) if dtype.time_zone is not None else micros  # microseconds: no wrap
+    if dtype.time_unit == "ns" and dtype.time_zone is not None:
         moment = expr.to_physical()  # nanoseconds since 1970 (in UTC for a time zone)
         micros = moment // 1000  # the microsecond it is in, also before 1970
-        stamp = micros.cast(pl.Datetime("us", dtype.time_zone))
-        local = stamp.dt.replace_time_zone(None) if dtype.time_zone is not None else stamp  # microseconds: no wrap
-        if unit == "us":
-            return local
+        local = micros.cast(pl.Datetime("us", dtype.time_zone)).dt.replace_time_zone(None)  # microseconds: no wrap
         offset = (local.to_physical() - micros) * 1000  # the zone's offset at that moment, in nanoseconds
         return _shifted(moment, offset).cast(pl.Datetime("ns"))
     local = expr.dt.replace_time_zone(None) if dtype.time_zone is not None else expr  # milliseconds and microseconds
@@ -1018,7 +1018,7 @@ def local_datetimes_series(s: pl.Series, unit: str | None = None) -> pl.Series:
     dtype, unit = s.dtype, unit or s.dtype.time_unit
     values = s.alias("value")  # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
     if dtype.time_unit == "ns" and dtype.time_zone is not None and unit == "ns" and s.null_count() < s.len():
-        moments = values.to_physical()
+        moments = values.cast(pl.Int64)  # (a cast: Series methods such as to_physical make a query each)
         if moments.min() < _NANOSECOND_ENDS[0] + _A_DAY or moments.max() > _NANOSECOND_ENDS[1] - _A_DAY:
             frame = values.to_frame().lazy()
             return frame.select(local_datetimes(pl.col("value"), dtype)).collect().to_series().alias(s.name)

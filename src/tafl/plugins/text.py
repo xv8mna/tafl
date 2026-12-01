@@ -498,11 +498,19 @@ def _new_units(
         else (col(name).is_not_null() & col(name).cast(targets[name], strict=False).is_null()).any()  # a finer unit: too short
         for name, (dtype, unit, _text) in changed.items()
     ]
-    needs = {dtype: _other_unit(dtype, typed[name]) for name, (dtype, _unit, _text) in changed.items()}  # once a type
-    gets = [_gets_other_unit(name, dtype, typed[name], needs[dtype], moments.get(name)) for name, (dtype, _unit, _text) in changed.items()]
-    row = df.select(check.alias(f"c{k}") for k, check in enumerate([*checks, *gets])).row(0)  # one query for all columns
-    for (name, (dtype, unit, text)), out, replaced in zip(changed.items(), row[: len(checks)], row[len(checks) :], strict=True):
-        if not replaced:  # no cell gets such a value: the column stays as it is
+    groups: dict[pl.DataType, list[str]] = {}  # the columns of each type: they have the same rows (typed, moments)
+    for name, (dtype, _unit, _text) in changed.items():
+        groups.setdefault(dtype, []).append(name)
+    gets = [
+        expr
+        for dtype, names in groups.items()
+        if (expr := _gets_other_unit(names, dtype, typed[names[0]], _other_unit(dtype, typed[names[0]]), moments.get(names[0])))
+        is not None
+    ]
+    lost = df.select(check.alias(f"c{k}") for k, check in enumerate(checks)).row(0)  # one query for all columns
+    replaced = df.select(gets).row(0, named=True) if gets else {}  # and one for all, named after the columns
+    for (name, (dtype, unit, text)), out in zip(changed.items(), lost, strict=True):
+        if not replaced.get(name):  # no cell gets such a value: the column stays as it is
             del targets[name]
         elif out and dtype.time_unit == "ns":
             raise ActionError(_cut_unit(df.get_column(name), name, text))
@@ -683,15 +691,18 @@ def _replace_whole(
     return branches.otherwise(otherwise)
 
 
+_NOWHERE = pl.lit(False)  # a Find that finds no cell
+
+
 def _found(column: pl.Expr, dtype: pl.DataType, find_value, moments: dict | None = None) -> pl.Expr:
     """The cells of ``column`` (of the type ``dtype``, not text) that the Find value ``find_value``
-    (in that type, see ``_typed_pairs``) finds. ``moments``: see ``_local_lit``."""
+    (in that type, see ``_typed_pairs``) finds; ``_NOWHERE`` for none. ``moments``: see ``_local_lit``."""
     if find_value is None:
         return column.is_null()
     if isinstance(dtype, pl.Datetime) and _between(find_value, dtype):  # no value of the column equals it
-        return pl.lit(False)
+        return _NOWHERE
     if isinstance(find_value, _Beyond):  # a whole number that the column's type can't hold: in no cell
-        return pl.lit(False)
+        return _NOWHERE
     if dtype.is_integer():  # with all its digits, also beyond 2^63
         return column == pl.lit(find_value, dtype=dtype)
     if isinstance(find_value, _Moment):  # a date-time parameter: the moment it holds, in the column's unit (as below)
@@ -719,19 +730,25 @@ def _other_unit(dtype: pl.Datetime, typed) -> list[bool]:
     ]
 
 
-def _gets_other_unit(name: str, dtype: pl.Datetime, typed, needs: list[bool], moments: dict | None = None) -> pl.Expr:
-    """Whether a cell of the date-time column ``name`` (of type ``dtype``) gets a new value that its
-    unit can't hold (``needs``, see ``_other_unit``): the first row whose Find finds the cell has
-    such a Replace with value. A column where no row replaces a cell with one keeps its unit, as Fill
-    empty values keeps that of a column without an empty cell. ``moments``: see ``_local_lit``."""
-    column, earlier, gets = col(name), pl.lit(False), pl.lit(False)
+def _gets_other_unit(names: list[str], dtype: pl.Datetime, typed, needs: list[bool], moments: dict | None = None) -> pl.Expr | None:
+    """Whether a cell of each date-time column of ``names`` (all of type ``dtype``) gets a new value
+    that its unit can't hold (``needs``, see ``_other_unit``): the first row whose Find finds the
+    cell has such a Replace with value. A column where no row replaces a cell with one keeps its
+    unit, as Fill empty values keeps that of a column without an empty cell. One expression for all
+    of them, a value named after each (one for each column took 4,000 columns 0.2 s); None when no
+    Find can find a cell. ``moments``: see ``_local_lit``."""
+    column, earlier, gets = selector(names).as_expr(), None, None
     last = max(index for index, need in enumerate(needs) if need)  # rows after it don't matter
     for (find_value, _new_value), need in zip(typed[: last + 1], needs, strict=False):
-        found = _found(column, dtype, find_value, moments).fill_null(False)  # an empty cell equals no value
+        found = _found(column, dtype, find_value, moments)
+        if found is _NOWHERE:
+            continue
+        found = found.fill_null(False)  # an empty cell equals no value
         if need:
-            gets = gets | (found & ~earlier)
-        earlier = earlier | found
-    return gets.any()
+            part = found if earlier is None else found & ~earlier
+            gets = part if gets is None else gets | part
+        earlier = found if earlier is None else earlier | found
+    return None if gets is None else gets.any()
 
 
 def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: tuple | None = None):
