@@ -999,6 +999,7 @@ def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values,
         ([1234.56, 1.0], pl.Decimal(38, 10), [D("1234.5600000000"), D("1.0000000000")]),  # was 1234.5599999999
         ([0.1, 2.675, -0.0], pl.Decimal(10, 3), [D("0.100"), D("2.675"), D("0.000")]),
         ([123.45, 7], pl.Decimal(5, 2), [D("123.45"), D("7.00")]),  # at the limit
+        ([-(2**53 + 1), 0.5], pl.Decimal(20, 2), [D("-9007199254740993.00"), D("0.50")]),  # beyond -2^53: also its own text
     ],
 )
 def test_whole_and_decimal_numbers_keep_their_digits_in_a_connectors_decimal_type(values, dtype, kept):
