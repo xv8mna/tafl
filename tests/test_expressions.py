@@ -1352,13 +1352,19 @@ def test_the_message_of_a_function_names_a_value_only_when_it_is_sure():
         ("[Day] - 1.5", "No function matches the given name and argument types '-(DATE, DECIMAL(2,1))'"),  # [Day] - 1 works
         ("CHARINDEX(1, [n])", "No function matches the given name and argument types 'instr(BIGINT, INTEGER_LITERAL)'"),  # a helper
         ("UCASE([n])", "No function matches the given name and argument types 'upper(BIGINT)'"),  # a helper too
+        # a text in its place beside a value that is not: these said "write CAST([Name] AS DOUBLE)" or "AS DATE"
+        ("LEFT([Name], [f])", "No function matches the given name and argument types 'left(VARCHAR, DOUBLE)'"),  # 1.5 letters?
+        ("LPAD([Name], [n], '0')", "No function matches the given name and argument types 'lpad(VARCHAR, BIGINT, STRING_LITERAL)'"),
+        ("ROUND([Name], [n])", "No function matches the given name and argument types 'round(VARCHAR, BIGINT)'"),  # both wrong
+        ("[Name] * [Day]", "No function matches the given name and argument types '*(VARCHAR, DATE)'"),
+        ("LEFT([Day], [Name])", "No function matches the given name and argument types 'left(DATE, VARCHAR)'"),
     ],
 )
 def test_messages_of_duckdb_that_stay_as_they_are(formula, start):
     """Where the words of a message can't be sure, DuckDB's message stays: date-times with a time
     zone, a function that two values could be wrong for, one that takes the values by their kinds
     (DuckDB refuses it for another reason), and a function that a helper of Tafl calls (its places
-    are not those of the formula)."""
+    are not those of the formula). A text in its place doesn't get the advice for another value."""
     with pytest.raises(ActionError) as raised:
         expressions.evaluate(OTHER_TYPES, formula)
     assert str(raised.value).startswith(f"Formula error: {start}"), str(raised.value)
@@ -1482,6 +1488,8 @@ ADVISED = pl.DataFrame(
          "false 0", "CAST([b] AS INTEGER) + [n]"),  # not "or dates": DATE + INTEGER takes no BIGINT
         ("[b] & 3", "& needs whole numbers, but [b] holds true or false values: write CAST([b] AS INTEGER), which makes true 1 "
          "and false 0", "CAST([b] AS INTEGER) & 3"),
+        ("REPLACE([s], [Day], 'x')", "REPLACE needs text, but [Day] holds dates: write CAST([Day] AS VARCHAR)",
+         "REPLACE([s], CAST([Day] AS VARCHAR), 'x')"),  # it said "REPLACE needs a date, but [s] holds text"
     ],
 )
 def test_the_advice_of_a_message_works(formula, message, advised):
@@ -1540,6 +1548,12 @@ def test_a_time_with_nanoseconds_minus_a_date_gets_no_hint_that_fails():
         ("STRPTIME([n], '%Y')", "STRPTIME reads dates and times from text, but [n] holds whole numbers"),
         ("STRFTIME([Day], [n])", "STRFTIME needs its format as a text in quotes there, such as '%d.%m.%Y', but [n] holds whole "
          "numbers"),
+        ("STRPTIME([s], [Day])", "STRPTIME needs its format as a text in quotes there, such as '%d.%m.%Y', but [Day] holds "
+         "dates"),  # it said "STRPTIME needs a date, but [s] holds text"
+        ("TRY_STRPTIME([s], [n])", "TRY_STRPTIME needs its format as a text in quotes there, such as '%d.%m.%Y', but [n] holds "
+         "whole numbers"),  # CAST([n] AS VARCHAR), which it said, gives no format written in the formula
+        ("LEFT([s], [Day])", "LEFT needs whole numbers, but [Day] holds dates"),  # it said "write CAST([s] AS DATE)"
+        ("SUBSTRING([s], [Day], 1)", "SUBSTRING needs whole numbers, but [Day] holds dates"),
         ("LIST_SUM([Ls])", "LIST_SUM needs numbers in its list, but the list holds text"),  # DuckDB names SUM
         ("list_avg([Ls])", "list_avg needs numbers in its list, but the list holds text"),
         ("[Day] = '2025-02-30'", "'2025-02-30' is not a date, but the formula needs a date there"),
@@ -1551,12 +1565,27 @@ def test_a_time_with_nanoseconds_minus_a_date_gets_no_hint_that_fails():
 )
 def test_messages_without_advice_that_fails(formula, message):
     """STRPTIME([Day], '%d.%m.%Y') said "write CAST([Day] AS VARCHAR)", which gives 2025-01-31, a text
-    in another format; STRFTIME's format must be written in the formula; LIST_SUM([Ls]) said "SUM gets
-    text ... write CAST(... AS DOUBLE)"; a date out of range kept DuckDB's words; a column of a query
-    in the formula was named as one of the table."""
+    in another format; the format of STRFTIME and STRPTIME must be written in the formula; a text in
+    its place was named for a date elsewhere (LEFT([s], [Day]) said "write CAST([s] AS DATE)");
+    LIST_SUM([Ls]) said "SUM gets text ... write CAST(... AS DOUBLE)"; a date out of range kept
+    DuckDB's words; a column of a query in the formula was named as one of the table."""
     with pytest.raises(ActionError) as raised:
         expressions.evaluate(ADVISED, formula)
     assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
+
+
+def test_a_text_where_strftime_needs_a_date_gets_the_cast_to_a_date():
+    """STRFTIME can take its format first: for a text and a format DuckDB can't choose between those
+    variants and lists only them, which take that text. The message stays the one for a text where a
+    date is needed, and its CAST works for a text that is a date."""
+    df = pl.DataFrame({"s": ["2025-01-31"]})
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(df, "STRFTIME([s], '%Y')")
+    assert str(raised.value).startswith(
+        "Formula error: STRFTIME needs a date, but [s] holds text: change its type to a date before this step, or write "
+        "CAST([s] AS DATE)"
+    )
+    assert expressions.evaluate(df, "STRFTIME(CAST([s] AS DATE), '%Y')").to_list() == ["2025"]
 
 
 def test_a_formula_is_split_into_tokens_once(monkeypatch):

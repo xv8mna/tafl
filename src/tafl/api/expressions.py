@@ -1446,7 +1446,8 @@ def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.
 def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str | None:
     """For a function or an operator that gets text where it needs a date or a number: which
     columns hold text, and what to do; for values of two other types that DuckDB doesn't mix, which
-    they are. ``raw``: DuckDB's whole message, with the variants of the function it lists."""
+    they are. None when the variants nearest to the values want a value changed that is not a text
+    (see _wrong_argument). ``raw``: DuckDB's whole message, with the variants of the function it lists."""
     compare = _COMPARE.search(text) or _MIX.search(text) or _COMBINE.search(text)
     if compare:  # [Date] > DATE '2025-01-01', [Date] BETWEEN DATE ... AND ..., COALESCE([Date], DATE ...)
         kinds = [compare.group(1), compare.group(2)]
@@ -1475,6 +1476,8 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str |
         return _in_a_list(formula, name, variants)
     near = _nearest(kinds, variants)
     places = sorted(near[0]) if near is not None and all(kinds[place] == "VARCHAR" for place in near[0]) else []
+    if near is not None and any(_family(kinds[place]) != "text" for place in near[0]):  # a value that is no text is wrong:
+        return None  # REPLACE([s], [Day], 'x') needs text for [Day], and [s] is right there
     columns = _text_at(formula, name, places, len(kinds), operator, texts) or _text_columns(formula, texts, name)
     if any(_TEMPORAL.match(kind) for kind in kinds if kind != "VARCHAR") or (
         variants and all(any(_TEMPORAL.match(kind) for kind in variant) for variant in variants)
@@ -1537,13 +1540,15 @@ def _in_a_list(formula: str, function: str, variants: list[list[str]]) -> str | 
 
 def _nearest(given: list[str], variants: list[list[str]]) -> tuple[frozenset[int], list[list[str]]] | None:
     """The places of the values ``given`` that the variants of a function nearest to them don't take
-    (by their kinds of values, see _takes), and those variants (their types for these values): the
-    variants with the fewest such places, when they all have the same ones. None otherwise."""
+    (by their kinds of values, see _takes, or a number of a wider type, see _narrows), and those
+    variants (their types for these values): the variants with the fewest such places, when they all
+    have the same ones. None otherwise."""
     misses: list[tuple[frozenset[int], list[str]]] = []
     for variant in variants:
         wanted = _in_places(variant, len(given))
         if wanted is not None:
-            misses.append((frozenset(p for p, (have, want) in enumerate(zip(given, wanted, strict=True)) if not _takes(want, have)), wanted))
+            pairs = enumerate(zip(given, wanted, strict=True))
+            misses.append((frozenset(p for p, (have, want) in pairs if not _takes(want, have) or _narrows(want, have)), wanted))
     if not misses:
         return None
     fewest = min(len(places) for places, _ in misses)
@@ -1763,10 +1768,10 @@ def _wrong_argument(
         return None
     subject = name if operator else (_written_name(formula, name) or name.upper())
     held = f"{column} holds {have[1]}" if column is not None else f"gets {have[0]}"
-    if _fold(name) in ("strptime", "try_strptime"):  # it reads a text in its own format: a date as text is in another
+    if _fold(name) in ("strptime", "try_strptime") and place == 0:  # a text in its own format; a date as text has another
         already = " already" if _family(given[place]) in ("date", "date-time", "time") and column is not None else ""
         return f"{subject} reads dates and times from text, but {held}{already}"
-    if _fold(name) == "strftime" and "text" in families:  # its format must be a text written in the formula
+    if _fold(name) in ("strftime", "strptime", "try_strptime") and "text" in families:  # a format: a text written in the formula
         return f"{subject} needs its format as a text in quotes there, such as '%d.%m.%Y', but {held}"
     if column is not None:
         hint = f"{subject} needs {wanted}, but {column} holds {have[1]}"
