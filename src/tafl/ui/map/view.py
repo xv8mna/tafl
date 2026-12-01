@@ -1320,7 +1320,10 @@ class MapView(QWidget):
             self, "New group", "Name of the group:", text=f"Group {len(self.session.project.groups) + 1}"
         )
         if ok and name.strip():
-            self.create_group(name, table_ids)
+            try:
+                self.create_group(name, table_ids)
+            except ValueError as e:  # a name a project file can't hold
+                message_box(self, "New group", str(e))
 
     def create_group(self, name: str, table_ids: list[str]) -> Group:
         """A new group of these tables. On a map arranged by hand, tables that are far apart are
@@ -1464,7 +1467,10 @@ class MapView(QWidget):
         if group is not None:
             name, ok = QInputDialog.getText(self, "Rename group", "Name:", text=group.name)
             if ok:
-                self.session.rename_group(group_id, name)
+                try:
+                    self.session.rename_group(group_id, name)
+                except ValueError as e:  # a name a project file can't hold
+                    message_box(self, "Rename group", str(e))
 
     def group_menu(self, group_id: str, screen_pos: QPoint) -> None:
         project = self.session.project

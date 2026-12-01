@@ -203,7 +203,12 @@ class TablesPanel(QWidget):
         if kind == "group":
             group = self.session.project.group(ident)
             old = group.name if group is not None else ""
-            self.session.rename_group(ident, item.text(0))
+            try:
+                self.session.rename_group(ident, item.text(0))
+            except ValueError as e:  # a name a project file can't hold
+                self._show_name(item, old)
+                message_box(self, "Rename group", str(e))
+                return
             if group is not None and group.name == old:
                 self._show_name(item, old)
             return
@@ -292,7 +297,10 @@ class TablesPanel(QWidget):
     def new_group(self, table_ids: list[str]) -> None:
         name, ok = QInputDialog.getText(self, "New group", "Name of the group:", text=f"Group {len(self.session.project.groups) + 1}")
         if ok and name.strip():
-            self.session.add_group(name, table_ids)
+            try:
+                self.session.add_group(name, table_ids)
+            except ValueError as e:  # a name a project file can't hold
+                message_box(self, "New group", str(e))
 
     def delete_current(self) -> None:
         item = self.tree.currentItem()

@@ -1052,7 +1052,9 @@ class Session(QObject):
         positions: dict[str, tuple[float, float]] | None = None,
     ) -> Group:
         """A new group with these tables. ``positions`` moves tables on the map in the same undo
-        step; without it, the map places the group's tables together."""
+        step; without it, the map places the group's tables together. A name of more than 1,000
+        characters is a ValueError, as a table's (a project file holds no longer one)."""
+        _check_group_name(name.strip())
         used = {g.color for g in self.project.groups}
         colors = list(GROUP_COLORS)
         color = color or next((c for c in colors if c not in used), colors[len(self.project.groups) % len(colors)])
@@ -1070,7 +1072,9 @@ class Session(QObject):
         return group
 
     def rename_group(self, group_id: str, name: str) -> None:
+        """A new name for a group; one of more than 1,000 characters is a ValueError (see add_group)."""
         group = self.project.group(group_id)
+        _check_group_name(name.strip())
         if group is not None and name.strip() and name.strip() != group.name:
             self._checkpoint()
             group.name = name.strip()
@@ -1634,3 +1638,9 @@ def _rebase(values: dict[str, Any], spec: tuple[Param, ...], old_dir: Path | Non
             relative = ".."
         # Files inside the project folder are stored relative to it, all others with their full path.
         values[param.key] = str(path) if relative.startswith(("..", "~")) else relative
+
+
+def _check_group_name(name: str) -> None:
+    """A group's name that a project file can't hold (more than 1,000 characters): a ValueError."""
+    if len(name) > NAME_CHARACTERS:
+        raise ValueError(f"A group's name can have at most {NAME_CHARACTERS:,} characters (this one has {len(name):,})")

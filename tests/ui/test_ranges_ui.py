@@ -66,3 +66,36 @@ def test_a_table_name_has_at_most_1000_characters(window, session, settle, demo)
     with pytest.raises(ValueError, match=r"A table's name can have at most 1,000 characters \(this one has 1,001\)"):
         session.rename_table(table.id, "N" * 1001)
     session.undo()
+
+
+def test_a_group_name_has_at_most_1000_characters(window, session, settle, demo):
+    """Typed in the window, as a table's: before, saving the project refused it."""
+    window.open_path(demo)
+    table = session.project.tables[0]
+    group = session.add_group("G" * 1000, [table.id])
+    assert group.name == "G" * 1000
+    with pytest.raises(ValueError, match=r"A group's name can have at most 1,000 characters \(this one has 1,001\)"):
+        session.rename_group(group.id, "G" * 1001)
+    with pytest.raises(ValueError, match=r"A group's name can have at most 1,000 characters"):
+        session.add_group("H" * 1001, [])
+    assert session.project.group(group.id).name == "G" * 1000 and len(session.project.groups) == 1
+
+
+def test_a_connection_name_has_at_most_1000_characters(session, qtbot, monkeypatch):
+    """Typed in the dialog of connections, as a table's: before, saving the project refused it."""
+    from tafl.core import Connection
+    from tafl.ui import connections_dialog
+
+    told = []
+    monkeypatch.setattr(connections_dialog, "message_box", lambda parent, title, text: told.append(text))
+    session.project.connections = [Connection("db", "sqlite", {"file": "a.db"})]
+    dialog = connections_dialog.ConnectionsDialog(session)
+    qtbot.addWidget(dialog)
+    dialog.list.setCurrentRow(0)
+    dialog.name.setText("c" * 1001)
+    dialog._accept()
+    assert told == ["A connection's name can have at most 1,000 characters (one has 1,001)."]
+    assert [c.name for c in session.project.connections] == ["db"]
+    dialog.name.setText("c" * 1000)
+    dialog._accept()
+    assert [c.name for c in session.project.connections] == ["c" * 1000]

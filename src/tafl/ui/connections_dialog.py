@@ -26,9 +26,11 @@ from tafl.api import ActionError, Context
 from tafl.api.database import open_database
 from tafl.api.params import resolve
 from tafl.core import Connection, parameters
+from tafl.core.project import NAME_CHARACTERS
 
 from . import theme
 from .forms import FormContext, ParamForm
+from .labels import message_box
 from .session import Session, json_ready
 from .worker import Worker
 
@@ -241,6 +243,11 @@ class ConnectionsDialog(QDialog):
         names = [c.name for _, c in self._rows]
         if any(not n for n in names) or len({n.lower() for n in names}) != len(names):
             QMessageBox.warning(self, "Connections", "Every connection needs its own name.")
+            return
+        if long := next((n for n in names if len(n) > NAME_CHARACTERS), None):  # a project file holds no longer one
+            message_box(
+                self, "Connections", f"A connection's name can have at most {NAME_CHARACTERS:,} characters (one has {len(long):,})."
+            )
             return
         renames = {old: c.name for old, c in self._rows if old is not None}
         self.session.set_connections([c for _, c in self._rows], renames)
