@@ -488,7 +488,7 @@ def test_typed_date_times_beyond_nanoseconds_stay_what_they_are(act, zone):
         assert names(flt(act, df, ("At", "<", value))) == ["a", "c"], value
         assert names(flt(act, df, ("At", ">=", value))) == [], value
         assert names(flt(act, df, ("At", "!=", value))) == ["a", "b", "c"], value
-    for value in ("01.01.1600 00:00", "0001-01-01", "1677-09-21 00:00"):
+    for value in ("01.01.1600 00:00", "0001-01-02", "1677-09-21 00:00"):  # 0001-01-01 in Berlin is the year 0 in UTC
         assert names(flt(act, df, ("At", ">", value))) == ["a", "c"], value
         assert names(flt(act, df, ("At", "<=", value))) == [], value
     assert names(flt(act, df, ("At", "in", "31.12.9999 23:59:59; 01.01.2024 00:00"))) == ["a"]
@@ -502,35 +502,39 @@ def test_typed_date_times_beyond_nanoseconds_stay_what_they_are(act, zone):
     assert millis.schema["At"] == pl.Datetime("ms", zone) and millis["At"].dt.replace_time_zone(None)[1] == dt.datetime(9999, 12, 31)
 
 
-@pytest.mark.parametrize("zone", [None, "UTC", "America/New_York"])  # in UTC, 31.12.9999 23:59:59 in New York is in the year 10000
+@pytest.mark.parametrize("zone", [None, "UTC", "America/New_York"])
 def test_a_date_time_beyond_nanoseconds_is_compared_without_converting_the_column(act, zone):
     """Such a value was a Series of one value: Polars made all values of the nanosecond column
     microseconds to compare them with it, and Filter rows took up to 8 times as long as in 0.6.2.
-    Polars now plans the condition as for 0.6.2's Python date-time: no value of the column reaches it."""
+    Polars now plans the condition as for 0.6.2's Python date-time: no value of the column reaches it.
+    In New York the last that Tafl takes in is 18:59:59 (23:59:59 is in the year 10000 in UTC)."""
     from tafl.plugins.rows import _condition
 
+    last, hour = ("31.12.9999 18:59:59", 18) if zone == "America/New_York" else ("31.12.9999 23:59:59", 23)
     stamps = pl.Series([dt.datetime(2024, 1, 1), None, dt.datetime(2025, 6, 30, 12)], dtype=pl.Datetime("ns"))
     df = pl.DataFrame({"Name": list("abc"), "At": stamps.dt.replace_time_zone(zone)})
-    far = SimpleNamespace(column="At", operator="<", value="31.12.9999 23:59:59")
+    far = SimpleNamespace(column="At", operator="<", value=last)
     mask = pl.all_horizontal([_condition(df, far, False)]).fill_null(False)  # as Filter rows makes it
-    python = pl.all_horizontal([pl.col("At") < dt.datetime(9999, 12, 31, 23, 59, 59)]).fill_null(False)
+    python = pl.all_horizontal([pl.col("At") < dt.datetime(9999, 12, 31, hour, 59, 59)]).fill_null(False)
     naive = df.with_columns(pl.col("At").dt.replace_time_zone(None))
     assert df.lazy().filter(mask).explain() == naive.lazy().filter(python).explain()
-    assert names(flt(act, df, ("At", "<", "31.12.9999 23:59:59"))) == ["a", "c"]
-    assert names(flt(act, df, ("At", "<=", "31.12.9999 23:59:59"))) == ["a", "c"]
-    assert names(flt(act, df, ("At", "=", "31.12.9999 23:59:59"))) == []
-    assert names(flt(act, df, ("At", "!=", "31.12.9999 23:59:59"))) == ["a", "b", "c"]
-    assert names(flt(act, df, ("At", ">", "31.12.9999 23:59:59"))) == []
-    assert names(flt(act, df, ("At", "<", "31.12.9999 23:59:59"), ("At", ">", "01.01.1600"), keep="remove")) == ["b"]
+    assert names(flt(act, df, ("At", "<", last))) == ["a", "c"]
+    assert names(flt(act, df, ("At", "<=", last))) == ["a", "c"]
+    assert names(flt(act, df, ("At", "=", last))) == []
+    assert names(flt(act, df, ("At", "!=", last))) == ["a", "b", "c"]
+    assert names(flt(act, df, ("At", ">", last))) == []
+    assert names(flt(act, df, ("At", "<", last), ("At", ">", "01.01.1600"), keep="remove")) == ["b"]
 
 
 @pytest.mark.parametrize("zone", ["Europe/Berlin", "America/New_York"])
 def test_filling_with_a_date_time_beyond_nanoseconds_keeps_the_typed_time(act, zone):
     """In the column's time zone, as Polars and the grid show it: Python's rules have summer time
     in 2300 there, Polars' don't, so 12:00 would become 13:00 through a Python date-time. And
-    31.12.9999 23:59:59 in New York is in the year 10000 in UTC, which a Python date-time can't be."""
+    31.12.9999 23:59:59 in New York is in the year 10000 in UTC, which a Python date-time can't be:
+    the last that Tafl takes in there is 18:59:59 (see test_a_typed_date_time_counts_by_its_moment_in_utc_too)."""
     stamps = pl.Series([dt.datetime(2025, 1, 1), None], dtype=pl.Datetime("ns")).dt.replace_time_zone(zone)
-    for value, cell in [("01.07.2300 12:00", dt.datetime(2300, 7, 1, 12)), ("31.12.9999 23:59:59", dt.datetime(9999, 12, 31, 23, 59, 59))]:
+    hour = 18 if zone == "America/New_York" else 23
+    for value, cell in [("01.07.2300 12:00", dt.datetime(2300, 7, 1, 12)), (f"31.12.9999 {hour}:59:59", dt.datetime(9999, 12, 31, hour, 59, 59))]:
         filled = act("rows.fill", pl.DataFrame({"At": stamps}), {"columns": ["At"], "method": "value", "value": value})["At"]
         assert filled.dtype == pl.Datetime("us", zone)
         assert filled.dt.replace_time_zone(None).to_list() == [dt.datetime(2025, 1, 1), cell], value
@@ -1882,6 +1886,39 @@ def test_typed_numbers_of_up_to_1000_digits_compare_and_longer_ones_stop(act):
     with pytest.raises(ActionError) as stop:
         act("rows.fill", df, {"columns": ["i"], "method": "value", "value": places})
     assert str(stop.value).startswith(f"'{places[:59]}…' has more digits than Tafl takes in (column 'i')")
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_a_typed_date_time_counts_by_its_moment_in_utc_too(act, unit):
+    """In a column with a time zone a typed date-time is the local time there: 9999-12-31 23:59:59 in
+    New York is 10000-01-01 04:59:59 in UTC, which Python can't hold (Fill raised its OverflowError,
+    Filter rows compared a moment that no value can be). It stops the step, as one typed with its
+    offset; the last moment that Tafl takes in works."""
+    zoned = pl.Series([dt.datetime(2025, 1, 1), None], dtype=pl.Datetime(unit)).dt.replace_time_zone("America/New_York")
+    df = pl.DataFrame({"At": zoned})
+    for value, shown in (
+        ("9999-12-31 23:59:59.999", "10000-01-01 04:59:59.999"),
+        ("9999-12-31 19:00", "10000-01-01 00:00:00"),
+        ("9999-12-31T23:59:59-05:00", "10000-01-01 04:59:59"),
+    ):
+        message = (
+            f"'{value}' is {shown} in UTC (column 'At', time zone {'-05:00' if 'T' in value else 'America/New_York'}), "
+            "outside the years 1 to 9999 that Tafl takes in"
+        )
+        for operator in ("<", "in"):
+            with pytest.raises(ActionError) as stop:
+                act("rows.filter", df, {"conditions": [{"column": "At", "operator": operator, "value": value}]})
+            assert str(stop.value) == message
+        with pytest.raises(ActionError) as stop:
+            act("rows.fill", df, {"columns": ["At"], "method": "value", "value": value})
+        assert str(stop.value) == message
+    last = "9999-12-31 18:59:59.999"
+    assert act("rows.filter", df, {"conditions": [{"column": "At", "operator": "<", "value": last}]}).height == 1
+    filled = act("rows.fill", df, {"columns": ["At"], "method": "value", "value": last})["At"]
+    assert filled.to_physical()[1] == 253_402_300_799_999 * 10 ** {"ms": 0, "us": 3, "ns": 3}[unit]  # in UTC (ns: microseconds)
+    berlin = pl.DataFrame({"At": pl.Series([dt.datetime(2025, 1, 1)], dtype=pl.Datetime("us")).dt.replace_time_zone("Europe/Berlin")})
+    with pytest.raises(ActionError, match=r"^'0001-01-01 00:00' is 0000-12-31 23:06:32 in UTC \(column 'At', time zone Europe/Berlin\)"):
+        act("rows.filter", berlin, {"conditions": [{"column": "At", "operator": ">", "value": "0001-01-01 00:00"}]})
 
 
 def test_filter_rows_takes_up_to_4000_conditions(act):

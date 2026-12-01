@@ -129,6 +129,14 @@ LOCAL_TIMES = [
 ]  # fmt: skip
 
 
+def _inside_in_utc(local_times: list[dt.datetime], zone: str | None) -> pl.Series:
+    """Which local times of ``zone`` have a moment in the years 1 to 9999 in UTC (0001-01-01 00:00 in
+    Berlin is in the year 0 there, 9999-12-31 23:59 in New York in the year 10000): only those does
+    Tafl take in."""
+    moments = pl.Series(local_times).dt.replace_time_zone(zone)
+    return (moments.dt.convert_time_zone("UTC") if zone else moments).dt.year().is_between(1, 9999)
+
+
 @pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin", "America/New_York", "Asia/Kolkata"])
 @pytest.mark.parametrize("unit", ["ms", "us", "ns"])
 def test_replace_makes_its_date_times_as_polars_does(act, monkeypatch, unit, zone):
@@ -139,6 +147,7 @@ def test_replace_makes_its_date_times_as_polars_does(act, monkeypatch, unit, zon
     local = pl.Series(LOCAL_TIMES)
     moments = local.dt.replace_time_zone(zone)  # no clock change skips or repeats them
     fits = local.cast(pl.Datetime(unit), strict=False).is_not_null() & moments.cast(pl.Datetime(unit, zone), strict=False).is_not_null()
+    fits &= _inside_in_utc(LOCAL_TIMES, zone)  # Tafl takes in the years 1 to 9999 in UTC too
     df = pl.DataFrame({"t": moments.filter(fits).cast(pl.Datetime(unit, zone))})
     texts = [value.isoformat(sep=" ") for value, fit in zip(LOCAL_TIMES, fits, strict=True) if fit]
     params = {"columns": ["t"], "match": "whole", "replacements": [{"find": a, "replace": b} for a, b in zip(texts, texts[1:] + texts[:1])]}
@@ -161,7 +170,8 @@ def test_a_date_time_made_from_its_number_is_the_one_polars_makes(unit, zone):
     """Also where the column's unit doesn't hold the local time or its moment exactly (digits below a
     millisecond, nanoseconds before 1677 or after 2262): there it is Polars' own, or its message."""
     dtype = pl.Datetime(unit, zone)
-    moments = None if zone is None else text_plugin._check_clock("t", zone, [("", "")] * len(LOCAL_TIMES), [(t, None) for t in LOCAL_TIMES])
+    inside = [t for t, fit in zip(LOCAL_TIMES, _inside_in_utc(LOCAL_TIMES, zone), strict=True) if fit]
+    moments = None if zone is None else text_plugin._check_clock("t", zone, [("", "")] * len(inside), [(t, None) for t in inside])
 
     def made(make, local):
         try:
@@ -170,7 +180,7 @@ def test_a_date_time_made_from_its_number_is_the_one_polars_makes(unit, zone):
             return f"{type(e).__name__}: {e}"
 
     ours, polars_own = functools.partial(text_plugin._local_lit, dtype=dtype, moments=moments), functools.partial(pl.lit, dtype=dtype)
-    for local in LOCAL_TIMES:
+    for local in inside:
         assert made(ours, local) == made(polars_own, local), local
 
 

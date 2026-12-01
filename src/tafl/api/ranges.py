@@ -9,8 +9,9 @@ instead: the step's setting "Values outside Tafl's ranges" (``outside_param``, s
 typed values, parameters) and in the steps that make new values (formulas, Change type, Fill,
 Replace, Aggregate, Pivot), not on every result.
 
-- Dates and date-times: the years 1 to 9999, in the local time that the grid shows (that of
-  its time zone for a column with one).
+- Dates and date-times: the years 1 to 9999; a date-time with a time zone both by its moment
+  in UTC and in the local time of its zone, which the grid shows (Python holds neither beyond
+  them).
 - Date-times in nanoseconds: from 1677-09-22 to 2262-04-10 (DuckDB keeps the ends of the
   nanoseconds for -infinity and infinity). A step that makes a value beyond them makes the
   column microseconds, when no value has digits below a microsecond.
@@ -182,8 +183,9 @@ def _dates(
 ) -> pl.Series | None:
     """For a column of dates or date-times (not nanoseconds) whose lowest and highest physical
     values are ``low`` and ``high``: None when all are in the years 1 to 9999; with ``cut`` the
-    column cut to them; else an OutsideRange. A column with a time zone is checked in its local
-    time, worked out only for the values near the ends: one far beyond has none (Polars stops)."""
+    column cut to them; else an OutsideRange. A column with a time zone is checked by its moments
+    in UTC (its physical values) and in its local time, worked out only for the values near the
+    ends: Python holds neither beyond the years 1 to 9999 (Polars stops at such a value)."""
     dtype = values.dtype
     first, last = _limits(dtype)
     zone = dtype.time_zone if isinstance(dtype, pl.Datetime) else None
@@ -191,10 +193,10 @@ def _dates(
     if first + margin <= low and high <= last - margin:
         return None
     physical = values.alias("value").to_physical()
-    if zone is None:
-        below, above = physical < first, physical > last
-    else:
-        below, above = _local_outside(physical, dtype, first, last, margin)
+    below, above = physical < first, physical > last  # in UTC for a column with a time zone
+    if zone is not None:
+        local_below, local_above = _local_outside(physical, dtype, first, last, margin)
+        below, above = below | local_below, above | local_above
     count_below, count_above = int(below.sum()), int(above.sum())
     if not count_below and not count_above:
         return None
@@ -202,7 +204,9 @@ def _dates(
         example = physical.filter(below | above)[0]
         message = _dates_message(name, dtype, example, count_below + count_above, cuttable=cuttable)
         raise OutsideRange(message, remedy=CUT if cuttable else None)
-    lowest, highest = (_local_limit(dtype, end) for end in (first, last)) if zone else (first, last)
+    lowest, highest = first, last
+    if zone:  # the first and the last moment that are inside in UTC and in the zone's local time
+        lowest, highest = max(first, _local_limit(dtype, first)), min(last, _local_limit(dtype, last))
     out = pl.select(
         pl.when(pl.lit(below)).then(pl.lit(lowest, dtype=pl.Int64)).when(pl.lit(above)).then(pl.lit(highest, dtype=pl.Int64))
         .otherwise(pl.lit(physical).cast(pl.Int64))
@@ -225,9 +229,11 @@ def _local_outside(physical: pl.Series, dtype: pl.DataType, first: int, last: in
     """For the moments ``physical`` of a column with a time zone: which have a local time before
     the year 1, and which after 9999. Only those within ``margin`` of the ends are worked out in
     local time; those beyond the margin are outside whatever their zone."""
+    from .dtypes import local_datetimes_series
+
     near = ((physical < first + margin) | (physical > last - margin)) & ((physical >= first - margin) & (physical <= last + margin))
     rows = near.fill_null(False).arg_true()
-    local = physical.gather(rows).cast(dtype).dt.replace_time_zone(None).to_physical()
+    local = local_datetimes_series(physical.gather(rows).cast(dtype)).to_physical()
     below = (physical < first - margin).fill_null(False).scatter(rows, (local < first).fill_null(False))
     above = (physical > last + margin).fill_null(False).scatter(rows, (local > last).fill_null(False))
     return below, above
@@ -254,7 +260,7 @@ def _dates_message(name: str | None, dtype: pl.DataType, example: int, count: in
         local = _local_text(example, dtype)
         shown = f"{local} in {zone} ({shown} in UTC)" if local else f"{shown} in UTC"
     values = f"{count:,} value{'s are' if count != 1 else ' is'}"
-    where = f", in the local time of its time zone ({zone})" if zone else ""
+    where = f", in UTC and in the local time of its time zone ({zone})" if zone else ""
     message = f"{_subject(name)}{values} outside the {kind} that Tafl takes in, the years {FIRST_YEAR} to {LAST_YEAR}{where}: e.g. {shown}"
     if cuttable:
         message += (
@@ -274,10 +280,12 @@ def _local_text(physical: int, dtype: pl.DataType) -> str | None:
     the years 1 to 9999 to have one."""
     first, last = _limits(dtype)
     margin = 2 * _DAY_SECONDS * _PER_SECOND[dtype.time_unit]
+    from .dtypes import local_datetimes_series
+
     if not first - margin <= physical <= last + margin:
         return None
-    local = pl.Series([physical], dtype=pl.Int64).cast(dtype).dt.replace_time_zone(None).to_physical()[0]
-    return text_of(local, pl.Datetime(dtype.time_unit))
+    local = local_datetimes_series(pl.Series([physical], dtype=pl.Int64).cast(dtype)).to_physical()[0]
+    return None if local is None else text_of(local, pl.Datetime(dtype.time_unit))
 
 
 def _cut_message(name: str, dtype: pl.DataType, below: int, above: int) -> str:
@@ -397,6 +405,19 @@ def _short(text: str) -> str:
 def typed_date_problem(text: str, column: str) -> str:
     """The message for a typed date or date-time outside the years 1 to 9999."""
     return f"'{_short(text.strip())}' is outside the years {FIRST_YEAR} to {LAST_YEAR} that Tafl takes in (column '{column}')"
+
+
+def typed_moment_problem(text: str, zone: str, moment: int, column: str | None = None) -> str | None:
+    """For a typed local time of the time zone ``zone`` (of a column, named when ``column`` is
+    given) whose moment is ``moment`` (microseconds since 1970 in UTC): the message when that is
+    outside the years 1 to 9999, which Tafl takes in also in UTC, else None."""
+    if not date_outside(moment, pl.Datetime("us")):
+        return None
+    where = f"column '{column}', time zone {zone}" if column is not None else f"time zone {zone}"
+    return (
+        f"'{_short(text.strip())}' is {text_of(moment, pl.Datetime('us'))} in UTC ({where}), outside the years "
+        f"{FIRST_YEAR} to {LAST_YEAR} that Tafl takes in"
+    )
 
 
 # --- decimal numbers ---------------------------------------------------------------------------------

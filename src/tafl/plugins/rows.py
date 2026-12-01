@@ -867,6 +867,8 @@ def _literal(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, 
         # make it a time of 1677
         if dtype.time_zone is not None:
             parsed = _in_zone(parsed, text, column, dtype.time_zone, typed)
+            if (problem := ranges.typed_moment_problem(text, dtype.time_zone, parsed, column)) is not None:
+                raise ranges.OutsideRange(problem)  # in UTC too: Python holds no moment beyond the years 1 to 9999
         return _moment_of(parsed, _PLACES["us"], value)
     if dtype == pl.Time:
         parsed = _parsed("time", value, typed)
@@ -975,7 +977,12 @@ def _with_offset(
     parsed = _parsed("stamp", _spaced(local), typed)  # the local time at that offset
     if parsed is None:
         raise ActionError(f"'{text}' is not a date-time (column '{column}'); use e.g. 31.12.2025 08:30 or 2025-12-31T08:30:00Z")
-    return _moment_of(parsed - minutes * 60_000_000, _PLACES["us"], local)
+    if ranges.date_outside(parsed, pl.Datetime("us")):
+        raise ranges.OutsideRange(ranges.typed_date_problem(text, column))
+    moment = parsed - minutes * 60_000_000
+    if (problem := ranges.typed_moment_problem(text, zone, moment, column)) is not None:
+        raise ranges.OutsideRange(problem)
+    return _moment_of(moment, _PLACES["us"], local)
 
 
 def _time_of_day(value: str, typed: dict[tuple[Any, ...], Any] | None = None) -> bool:

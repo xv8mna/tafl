@@ -636,8 +636,12 @@ def _check_clock(name: str, zone: str, pairs, typed) -> dict[dt.datetime, int]:
     moments = values.dt.replace_time_zone(zone, ambiguous="null", non_existent="null")
     unclear = (moments.is_null() & values.is_not_null()).arg_true()
     if unclear.is_empty():
-        found = zip(typed_texts, moments.to_physical().to_list(), strict=True)
-        return {local: moment for local, moment in found if local is not None}
+        physical = moments.to_physical().to_list()
+        for index, moment in enumerate(physical):  # in UTC too: Python holds no moment beyond the years 1 to 9999
+            text = pairs[index // 2][index % 2]
+            if moment is not None and (problem := ranges.typed_moment_problem(text, zone, moment, name)) is not None:
+                raise ranges.OutsideRange(f"{('Find', 'Replace with')[index % 2]}: {problem}")
+        return {local: moment for local, moment in zip(typed_texts, physical, strict=True) if local is not None}
     index = unclear[0]
     label, text = ("Find", "Replace with")[index % 2], pairs[index // 2][index % 2].strip()
     where = f"in the time zone of column '{name}' ({zone})"
@@ -805,6 +809,10 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
                 value = booleans[text.strip()]
             if value is _OUTSIDE:  # Python has no date of it either
                 raise ranges.OutsideRange(f"'{text.strip()}' is outside the years 1 to 9999 that Tafl takes in")
+            if isinstance(value, _Typed) and value.offset is not None:  # its moment: in UTC too (see _check_clock)
+                moment = (value.local - _EPOCH) // _MICROSECOND - value.offset * 60_000_000
+                if (problem := ranges.typed_moment_problem(text, value.zone, moment)) is not None:
+                    raise ranges.OutsideRange(problem)
             if value is None:
                 return None
             converted.append(value)

@@ -72,7 +72,7 @@ def test_a_time_zone_counts_with_its_local_time():
     tokyo = _times([(LAST_DAY + 1) * US - 3600 * 1_000_000, (LAST_DAY + 1) * US - 9 * 3600 * 1_000_000 - 1], zone="Asia/Tokyo")
     with pytest.raises(OutsideRange) as stop:
         ranges.check_frame(tokyo)
-    assert "1 value is outside the date-times that Tafl takes in, the years 1 to 9999, in the local time of its time zone" in str(stop.value)
+    assert "1 value is outside the date-times that Tafl takes in, the years 1 to 9999, in UTC and in the local time of its time zone" in str(stop.value)
     assert "e.g. 10000-01-01 08:00:00 in Asia/Tokyo (9999-12-31 23:00:00 in UTC)" in str(stop.value)
     warnings = []
     out = ranges.check_frame(tokyo, cuttable=True, cut=True, warn=warnings.append)
@@ -84,6 +84,24 @@ def test_a_time_zone_counts_with_its_local_time():
     far = _times([900 * 10**16, 0], zone="Europe/Berlin")  # about 287,000 years on: it has no local time
     with pytest.raises(OutsideRange, match=r"e.g. 287168-08-24 16:00:00 in UTC$"):
         ranges.check_frame(far)
+
+
+def test_a_time_zone_counts_by_its_moment_in_utc_too():
+    """9999-12-31 23:30 in New York is 10000-01-01 04:30 in UTC: Python holds no such moment (Polars'
+    to_list() ended with a crash), so it is outside, as a formula's date-time with a time zone. The
+    cut makes it the last moment that is inside in both (9999-12-31 18:59:59.999999 there)."""
+    last = (LAST_DAY + 1) * US - 1  # 9999-12-31 23:59:59.999999 in UTC
+    new_york = _times([last + 5 * 3600 * 1_000_000 - 30 * 60 * 1_000_000 + 1, last], zone="America/New_York")
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(new_york)
+    assert "e.g. 9999-12-31 23:30:00 in America/New_York (10000-01-01 04:30:00 in UTC)" in str(stop.value)
+    warnings = []
+    out = ranges.check_frame(new_york, cuttable=True, cut=True, warn=warnings.append)
+    assert out["At"].to_physical().to_list() == [last, last] and out["At"].to_list()[0].year == 9999
+    assert warnings == ["1 value of [At] was cut to 9999-12-31 23:59:59.999999"]
+    early = _times([FIRST_DAY * US - 1, FIRST_DAY * US], zone="Asia/Kolkata")  # 0001-01-01 05:53:27.999999 there (the local mean time)
+    with pytest.raises(OutsideRange, match=r"e\.g\. 0001-01-01 05:53:27\.999999 in Asia/Kolkata \(0000-12-31 23:59:59\.999999 in UTC\)"):
+        ranges.check_frame(early)
 
 
 def test_nanoseconds_beyond_their_days_become_microseconds_unless_digits_would_go():

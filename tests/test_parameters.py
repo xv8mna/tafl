@@ -608,13 +608,36 @@ def test_a_fixed_date_time_whose_local_time_is_beyond_the_years_1_to_9999_is_an_
     ("date value out of range"). It is an error of the parameter now, with a plain message."""
     found = parameters.values(_project(("Far", "9999-12-31 23:30-14:00"), ("Near", "9999-12-31 23:30"), ("Day", "2026-10-01")))
     assert found["Far"] == Failed(
-        "'9999-12-31 23:30-14:00' is in the year 10000 in the local time of this PC, which a date-time parameter has (as "
-        "NOW() in a formula), and Tafl takes in the years 1 to 9999: write it in local time, without the offset"
+        "'9999-12-31 23:30-14:00' is 10000-01-01 13:30:00 UTC, outside the years 1 to 9999 that Tafl takes in (a date-time "
+        "with a time zone also in UTC)"
     )
     assert found["Near"] == Fixed(dt.datetime(9999, 12, 31, 23, 30), "9999-12-31 23:30")
     assert found["Day"] == Fixed(dt.date(2026, 10, 1), "2026-10-01")
     project = _project(("Far", "9999-12-31 23:30-14:00"), ("Later", "={Far}"))
     assert parameters.values(project)["Later"] == Failed("The parameter {Far} has an error: " + found["Far"].message)
+
+
+@pytest.mark.parametrize(
+    ("zone", "text", "message"),
+    [
+        # in UTC beyond the years 1 to 9999, as a formula's TIMESTAMPTZ: also where the local time is inside
+        ("America/New_York", "9999-12-31 23:30-05:00", "'9999-12-31 23:30-05:00' is 10000-01-01 04:30:00 UTC, outside"),
+        ("Asia/Tokyo", "0001-01-01 00:30+05:00", "'0001-01-01 00:30+05:00' is 0000-12-31 19:30:00 UTC, outside"),
+        # inside in UTC, beyond them in the local time of this PC
+        ("Asia/Tokyo", "9999-12-31 20:00+00:00", "'9999-12-31 20:00+00:00' is in the year 10000 in the local time of this PC"),
+        ("America/New_York", "0001-01-01 01:00+00:00", "'0001-01-01 01:00+00:00' is in the year 0 in the local time of this PC"),
+    ],
+)
+def test_a_fixed_date_time_with_an_offset_counts_by_its_moment_in_utc_and_its_local_time(pc_zone, zone, text, message):
+    """Python holds neither beyond the years 1 to 9999 (Polars stops at such a value): both are an
+    error, as for a formula's date-time with a time zone. At the limits the values are kept."""
+    pc_zone(zone)
+    found = parameters.values(_project(("Far", text), ("Edge", "9999-12-31 23:59:59.999999+00:00")))
+    assert found["Far"].message.startswith(message)
+    if zone == "America/New_York":  # 18:59:59.999999 there
+        assert found["Edge"].value == dt.datetime(9999, 12, 31, 18, 59, 59, 999_999)
+    else:  # the year 10000 in Tokyo
+        assert found["Edge"].message.startswith("'9999-12-31 23:59:59.999999+00:00' is in the year 10000 in the local time")
 
 
 def test_a_name_has_at_most_1000_characters():

@@ -1230,6 +1230,31 @@ def test_replace_values_beyond_tafls_ranges(act):
     )
 
 
+@pytest.mark.parametrize("unit", ["ms", "us"])
+def test_replace_with_a_date_time_whose_moment_is_beyond_the_years_1_to_9999_stops(act, unit):
+    """In a column with a time zone west of UTC, 9999-12-31 23:59:59.999999 is in the year 10000 in
+    UTC: Replace stopped with Python's OverflowError. It stops with a plain message now, also typed
+    with an offset, and as a Find; the last moment that Tafl takes in works."""
+    zoned = pl.Series([dt.datetime(2025, 1, 1)], dtype=pl.Datetime(unit)).dt.replace_time_zone("America/New_York")
+    df = pl.DataFrame({"t": zoned})
+
+    def replace(find, new):
+        return act("text.replace", df, {"columns": ["t"], "match": "whole", "replacements": [{"find": find, "replace": new}]})
+
+    with pytest.raises(ActionError) as stop:
+        replace("2025-01-01 00:00", "9999-12-31 23:59:59.999")
+    assert str(stop.value) == (
+        "Replace with: '9999-12-31 23:59:59.999' is 10000-01-01 04:59:59.999 in UTC (column 't', time zone America/New_York), "
+        "outside the years 1 to 9999 that Tafl takes in"
+    )
+    with pytest.raises(ActionError, match=r"^Find: '9999-12-31 20:00' is 10000-01-01 01:00:00 in UTC \(column 't'"):
+        replace("9999-12-31 20:00", "2025-01-02 00:00")
+    with pytest.raises(ActionError, match=r"^Column 't': '9999-12-31T23:59:59-05:00' is 10000-01-01 04:59:59 in UTC \(time zone -05:00\)"):
+        replace("2025-01-01 00:00", "9999-12-31T23:59:59-05:00")
+    out = replace("2025-01-01 00:00", "9999-12-31 18:59:59.999")
+    assert out["t"].dt.convert_time_zone("UTC").dt.replace_time_zone(None).to_physical()[0] == 253_402_300_799_999 * (1000 if unit == "us" else 1)
+
+
 @pytest.mark.parametrize("dtype", [pl.Decimal(10, 2), pl.Int64, pl.Float64])
 def test_replace_with_a_number_of_more_digits_than_tafl_takes_in_stops(act, dtype):
     """1e999999999 as the new value of an exact decimal wrote a billion digits first. Every typed
