@@ -836,6 +836,8 @@ def test_the_check_of_values_of_several_lines_looks_at_them_in_parts(monkeypatch
     mixed = pl.DataFrame({"a": ["x"] * 400 + ['a";b\n"c'], "b": ["y\nz"] * 401})  # the last value: not in quotes in the file
     data = b"".join(b'x;"y\nz"\n' for _ in range(400)) + b'a";b\n"c;"y\nz"\n'
     assert csv_files._mixed_lines(data, mixed)
+    two = b"A;B\n" + b"".join(b'"a\n%d";"b\n%d"\n' % (i, i) for i in range(500))  # values of several lines in two columns, part by part
+    assert not csv_files._mixed_lines(two, pl.read_csv(two, has_header=False, infer_schema=False, separator=";"))
 
 
 def test_the_check_of_values_of_several_lines_takes_little_time(tmp_path):
