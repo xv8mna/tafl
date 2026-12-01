@@ -615,7 +615,7 @@ def test_sqlite_values_that_a_column_of_numbers_would_change_stop(tmp_path, regi
     assert ctx.messages[-1] == ("info", "t: updated 1 row")
 
 
-def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, registry):
+def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, registry, monkeypatch):
     """SQLite wrote a decimal number into a TEXT, VARCHAR or CLOB column as its text of 15 digits:
     0.1 + 0.2 was '0.3', 1/3 '0.333333333333333' and 2^53 '9.00719925474099e+15', which read back as
     other numbers. They go as their shortest text, which gives the number back (a 32-bit number its
@@ -658,6 +658,10 @@ def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, 
     exact = [1e15, 2.5e15, 9.5e-05, 1e-05, 1e-07, 1e300, -0.0, 0.5, 2.0, 123.25, -2.5e-300, 5e-324, 8.030844e-318]
     own = ["1.0e+15", "2.5e+15", "9.5e-05", "1.0e-05", "1.0e-07", "1.0e+300", "0.0", "0.5", "2.0", "123.25", "-2.5e-300",
            "4.94065645841247e-324", "8.03084438754759e-318"]  # below 2^-1022 SQLite's own last digit  # fmt: skip
+    assert stored("TEXT", pl.DataFrame({"K": range(len(exact)), "V": exact})) == own
+    from tafl.plugins import databases
+
+    monkeypatch.setattr(databases, "_TEXTS_AT_ONCE", 4)  # a long column is done in parts: the same texts (also below)
     assert stored("TEXT", pl.DataFrame({"K": range(len(exact)), "V": exact})) == own
     long = [1 / 3 * 1e-5, 2.0**60 + 2**10, 1.6602095061097625e-308]  # 16, 19 and 17 digits (the last below 2^-1022):
     assert [float(text) for text in stored("TEXT", pl.DataFrame({"K": [0, 1, 2], "V": long}))] == long  # their shortest text

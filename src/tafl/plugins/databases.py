@@ -2436,6 +2436,9 @@ def _sqlite_float_texts(
     return (df.with_columns(changes) if changes else df), texts
 
 
+_TEXTS_AT_ONCE = 1 << 16  # decimal numbers whose texts _sqlite_texts makes at once
+
+
 def _sqlite_texts(values: pl.Series) -> pl.Series:
     """The text of each decimal number for a SQLite column of text: SQLite's own (%!.15g: 2.0,
     0.0001, 1.0e+15, 9.5e-05, and 0.0 also for -0.0) where it gives the number back, which it does
@@ -2443,7 +2446,11 @@ def _sqlite_texts(values: pl.Series) -> pl.Series:
     does (0.30000000000000004, where SQLite wrote 0.3). A 32-bit number has the text of its own
     digits (0.1). From 0.0001 to below 10^15 the shortest text is SQLite's where Polars writes it
     without an exponent (as repr does for a 64-bit number; a 32-bit one gets one sooner: 1.5994353e14);
-    the others get it from their digits and exponent (``_sqlite_exponent_texts``)."""
+    the others get it from their digits and exponent (``_sqlite_exponent_texts``), which takes a few
+    times the memory of the texts while they are made: so a long column is done in parts."""
+    if len(values) > _TEXTS_AT_ONCE:
+        parts = range(0, len(values), _TEXTS_AT_ONCE)
+        return pl.concat([_sqlite_texts(values.slice(start, _TEXTS_AT_ONCE)) for start in parts], rechunk=False)
     texts = values.cast(pl.String)
     magnitude = values.abs()
     far = values.is_finite() & ((magnitude >= 1e15) | (magnitude < 1e-4) | texts.str.contains("e", literal=True))
