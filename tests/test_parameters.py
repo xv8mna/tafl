@@ -494,6 +494,21 @@ def test_a_value_that_a_decimal_number_doesnt_keep_is_an_error():
     assert found["Whole"] == Fixed(12345678901234567890, "12345678901234567890") and found["Text"] == "12345678901234567.25"
 
 
+def test_a_fixed_date_time_whose_local_time_is_beyond_the_years_1_to_9999_is_an_error():
+    """A fixed date-time with an offset is the local time of this PC: 9999-12-31 23:30-14:00 is in
+    the year 10000 in every time zone, which stopped the parameters with Python's OverflowError
+    ("date value out of range"). It is an error of the parameter now, with a plain message."""
+    found = parameters.values(_project(("Far", "9999-12-31 23:30-14:00"), ("Near", "9999-12-31 23:30"), ("Day", "2026-10-01")))
+    assert found["Far"] == Failed(
+        "'9999-12-31 23:30-14:00' is in the year 10000 in the local time of this PC, which a date-time parameter has (as "
+        "NOW() in a formula), and Tafl takes in the years 1 to 9999: write it in local time, without the offset"
+    )
+    assert found["Near"] == Fixed(dt.datetime(9999, 12, 31, 23, 30), "9999-12-31 23:30")
+    assert found["Day"] == Fixed(dt.date(2026, 10, 1), "2026-10-01")
+    project = _project(("Far", "9999-12-31 23:30-14:00"), ("Later", "={Far}"))
+    assert parameters.values(project)["Later"] == Failed("The parameter {Far} has an error: " + found["Far"].message)
+
+
 def test_a_name_has_at_most_1000_characters():
     """As every name of a project file: one that is longer would not open again."""
     project = _project(("D" * 1000, "1"), ("E" * 1001, "2"))

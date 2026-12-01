@@ -94,11 +94,13 @@ def _fixed_values(texts: Sequence[str]) -> dict[str, Any]:
     """Fixed values (text -> its ``Fixed``), with one query for all the date-times with a time zone
     among them: one each took about 1.3 ms. A date-time with digits below a microsecond is a
     Failed: a date-time parameter keeps microseconds; so is a value beyond Tafl's ranges
-    (``_in_range``)."""
+    (``_in_range``, and ``_local_years`` for a date-time with an offset)."""
     found: dict[str, Any] = {}
     for text, value in zip(texts, _fixed_all(texts), strict=True):
         if isinstance(value.value, dt.datetime) and _below_microseconds(value.text):
             found[text] = Failed(f"'{value.text}' has {_KEEPS}: write at most 6 digits after the seconds")
+        elif isinstance(value.value, str) and (beyond := _local_years(text)) is not None:  # it stayed text: Python has
+            found[text] = Failed(beyond)  # no date-time of the year 10000
         else:
             found[text] = _in_range(value)
     return found
@@ -328,6 +330,40 @@ def _value(text: str, earlier: Mapping[str, Any], names: Sequence[str], limit: f
     except ActionError as e:
         return Failed(str(e))
     return _calculated(formula, limit)
+
+
+_EPOCH = dt.datetime(1970, 1, 1)
+_MICROSECOND = dt.timedelta(microseconds=1)
+
+
+def _local_years(text: str) -> str | None:
+    """For a fixed date-time with an offset (2026-10-01 08:30+02:00), which is the local time of
+    this PC, as NOW() in a formula: why it can't be one, when that local time is outside the years
+    1 to 9999 that Tafl takes in (9999-12-31 23:30-05:00 is in the year 10000 in Berlin). The
+    local time as formulas work it out (DuckDB's rules), from the moment in microseconds since 1970,
+    which Python's date-times can't give beyond the year 9999. None for other values."""
+    value = text.strip()
+    if not ("T" in value or " " in value):
+        return None
+    try:
+        stamp = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if stamp.utcoffset() is None:
+        return None
+    micros = (stamp.replace(tzinfo=None) - _EPOCH) // _MICROSECOND - stamp.utcoffset() // _MICROSECOND
+    seconds, rest = divmod(micros, 1_000_000)
+    try:
+        sql = "SELECT year(CAST(to_timestamp(?) AS TIMESTAMP) + to_microseconds(?))"  # whole seconds: no digit lost
+        year = expressions._connection().execute(sql, [seconds, rest]).fetchone()[0]
+    except Exception:  # e.g. stopped: the value is worked out as before
+        return None
+    if ranges.FIRST_YEAR <= year <= ranges.LAST_YEAR:
+        return None
+    return (
+        f"'{value}' is in the year {year} in the local time of this PC, which a date-time parameter has (as NOW() in a "
+        "formula), and Tafl takes in the years 1 to 9999: write it in local time, without the offset"
+    )
 
 
 def _in_range(value: Fixed) -> Any:
