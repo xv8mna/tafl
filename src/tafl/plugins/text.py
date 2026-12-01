@@ -242,7 +242,8 @@ def _misfit(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> s
     if dtype.is_numeric():
         numbers = _numbers(texts, dtype, read)
         return next((text for text in texts if numbers[text] is None), None)
-    return next((text for text in texts if _typed_pairs([(text, "")], dtype) is None), None)
+    readings = _readings([(text, "") for text in texts], dtype)
+    return next((text for text in texts if _typed_pairs([(text, "")], dtype, readings=readings) is None), None)
 
 
 def _replace_whole_values(
@@ -308,12 +309,12 @@ def _spaced(text: str) -> str:
     return _T_MINUTES.sub(r"\1 \2", text)
 
 
-def _date_time(text: str):
+def _date_time(text: str, stamps: dict | None = None):
     """A typed date-time, with all its digits and a time zone typed with it (see ``_Typed``), or
-    None when it is none."""
+    None when it is none. ``stamps``: the local times of the step's texts (see ``_readings``)."""
     zoned = _OFFSET.fullmatch(text)
     local_text = text if zoned is None else zoned[1].strip()
-    local = dtypes.parse_datetimes(pl.Series([_spaced(local_text)]))[0]
+    local = _stamp(_spaced(local_text), stamps)
     if local is None:
         return None
     fraction = _FRACTION.search(local_text)
@@ -325,12 +326,42 @@ def _date_time(text: str):
     return _Typed(local, nanos, finer, minutes, zoned[2])
 
 
-def _time_of_day(text: str) -> bool:
+def _time_of_day(text: str, stamps: dict | None = None) -> bool:
     """Whether a typed date has a time of day other than midnight (2025-01-01 08:30), also only
-    below a microsecond: it is no date (as in Filter rows)."""
-    stamp = dtypes.parse_datetimes(pl.Series([text]))[0]
+    below a microsecond: it is no date (as in Filter rows). ``stamps``: see ``_date_time``."""
+    stamp = _stamp(text, stamps)
     fraction = _FRACTION.search(text)
     return stamp is not None and (stamp.time() != dt.time() or (fraction is not None and fraction[1].strip("0") != ""))
+
+
+def _stamp(text: str, stamps: dict | None) -> dt.datetime | None:
+    """A typed local time as ``dtypes.parse_datetimes`` reads it: from ``stamps`` when the step read
+    it with its other texts."""
+    if stamps is not None and text in stamps:
+        return stamps[text]
+    return dtypes.parse_datetimes(pl.Series([text]))[0]
+
+
+def _readings(pairs, dtype: pl.DataType) -> tuple[dict, dict, dict]:
+    """What ``_typed_pairs`` reads of the texts of ``pairs`` for a column of dates, date-times or
+    true/false values (``dtype``), each kind in one query for all of them (4,000 rows of dates took
+    15 s one at a time): the dates (``dtypes.parse_dates``), the local times (``parse_datetimes``, of
+    date-times and of a time of day typed with a date) and the true/false values, by the text that
+    is read."""
+    texts = [text.strip() for pair in pairs for text in pair if text.strip()]
+    days, stamps, booleans = {}, {}, {}
+    if dtype == pl.Date:
+        read = list(dict.fromkeys(_spaced(text) for text in texts))
+        days = dict(zip(read, dtypes.parse_dates(pl.Series(read, dtype=pl.String)).to_list(), strict=True))
+        read = [day for day in read if ":" in day]
+    elif dtype == pl.Datetime:
+        read = list(dict.fromkeys(_spaced(found[1].strip() if (found := _OFFSET.fullmatch(text)) else text) for text in texts))
+    else:
+        read = list(dict.fromkeys(texts))
+        booleans = dict(zip(read, dtypes.parse_booleans(pl.Series(read, dtype=pl.String)).to_list(), strict=True))
+        read = []
+    stamps = dict(zip(read, dtypes.parse_datetimes(pl.Series(read, dtype=pl.String)).to_list(), strict=True))
+    return days, stamps, booleans
 
 
 def _between(value, dtype: pl.Datetime) -> bool:
@@ -597,15 +628,16 @@ def _replace_whole(
     return branches.otherwise(otherwise)
 
 
-def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None):
+def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: tuple | None = None):
     """Find/replace values converted to the column type, or None if one doesn't fit. In a column
     with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``); in a
     column of whole numbers, a whole number that its type can't hold is a ``_Beyond``. ``read``:
-    see ``_numbers``."""
+    see ``_numbers``; ``readings``: see ``_readings``, when the step read the texts already."""
     if not (dtype.is_numeric() or dtype in (pl.Date, pl.Datetime, pl.Boolean)):
         return None
     pairs = list(pairs)
     numbers = _numbers([text for pair in pairs for text in pair], dtype, read) if dtype.is_numeric() else {}
+    days, stamps, booleans = ({}, {}, {}) if dtype.is_numeric() else readings or _readings(pairs, dtype)  # all at once too
     result = []
     for find, new in pairs:
         converted = []
@@ -613,20 +645,19 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None):
             if text.strip() == "":
                 converted.append(None)
                 continue
-            series = None if dtype.is_numeric() else pl.Series([text.strip()])  # numbers: read above, all at once
-            if dtype.is_numeric():
+            if dtype.is_numeric():  # read above, all at once
                 value = numbers[text]
             elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
                 day = _spaced(text.strip())
-                value = None if ":" in day and _time_of_day(day) else dtypes.parse_dates(pl.Series([day]))[0]
+                value = None if ":" in day and _time_of_day(day, stamps) else days[day]
             elif dtype == pl.Datetime and dtype.time_zone and isinstance(text, parameters.DateTimeText):
                 value = _Moment(expressions.moment(text.value, by_fold=True).to_physical()[0])  # one moment, as in Filter rows
             elif dtype == pl.Datetime:
-                value = _date_time(text.strip())
+                value = _date_time(text.strip(), stamps)
                 if isinstance(value, _Typed) and value.offset is not None and isinstance(text, parameters.DateTimeText):
                     value = text.value  # a fixed value with an offset: this PC's local time, as in formulas
             else:
-                value = dtypes.parse_booleans(series)[0]
+                value = booleans[text.strip()]
             if value is None:
                 return None
             converted.append(value)

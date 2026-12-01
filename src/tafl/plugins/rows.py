@@ -101,6 +101,7 @@ def filter_rows(df, p, ctx):
     schema = df.schema  # once: Polars makes it anew for every call, with all columns (seconds for thousands)
     typed: dict[tuple[Any, ...], Any] = {}  # each typed value read once for each type of column (see _typed)
     _read_numbers(_typed_numbers(p.conditions, schema), typed)  # all numbers in one query, before the conditions
+    _read_dates(_typed_dates(p.conditions, schema), typed)  # all dates, date-times, times, true/false values too
     _read_kinds(_compared_texts(p.conditions, schema), typed)  # and what the values compared with texts would be
     # contains, starts and ends on decimal numbers: their text runs Python (see _decimal_tests)
     decimal = [
@@ -226,7 +227,7 @@ def fill(df, p, ctx):
     only written once), the value below, or a fixed value. Empty text counts as empty."""
     schema = df.schema  # once: Polars makes it anew for every call, with all columns (seconds for thousands)
     typed: dict[tuple[Any, ...], Any] = {}  # the fixed value read once for each type of column (see _typed)
-    if p.method == "value":  # for all types of number columns in one query
+    if p.method == "value":  # for all types of number columns in one query (a date or time: once, see _parsed)
         _read_numbers([(p.value, schema[name]) for name in p.columns if name in schema and schema[name].is_numeric()], typed)
     updates = []
     for name in dict.fromkeys(p.columns):  # a column named twice (in a project file) is filled once
@@ -596,7 +597,7 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
         return _literal(text, dtype, column)
     key = _key(text, dtype)
     if key not in typed:
-        typed[key] = _literal(text, dtype, column)
+        typed[key] = _literal(text, dtype, column, typed)
     if typed[key] is _NOT_A_NUMBER:  # read with the others: it stops the step where it is used first
         raise ActionError(_not_a_number(text, column))
     return typed[key]
@@ -629,6 +630,21 @@ def _typed_numbers(conditions: list[Any], schema: pl.Schema) -> list[tuple[str, 
     return found
 
 
+_DATES = (pl.Date, pl.Datetime, pl.Time, pl.Boolean)  # the types whose typed values _read_dates reads
+
+
+def _typed_dates(conditions: list[Any], schema: pl.Schema) -> list[tuple[str, pl.DataType]]:
+    """The values of the ``conditions`` that ``_condition`` reads as dates, date-times, times or
+    true/false values of their columns, with the columns' types (for ``_read_dates``)."""
+    found = []
+    for c in conditions:
+        dtype = schema.get(c.column)
+        if dtype not in _DATES or c.operator in ("empty", "not_empty", *_TEXT_OPERATORS):
+            continue
+        found += [(item, dtype) for item in _items(c.value)] if c.operator in ("in", "not_in") else [(c.value, dtype)]
+    return found
+
+
 def _items(value: str) -> list[str]:
     """The values of is one of and is none of: separated with ; or line breaks."""
     items = [item.strip() for item in re.split(r"[;\n]", value) if item.strip()]
@@ -653,6 +669,87 @@ def _read_numbers(wanted: list[tuple[str, pl.DataType]], typed: dict[tuple[Any, 
         typed[("plain", value)] = plain[value]
     for text, dtype in wanted:
         typed[_key(text, dtype)] = _number(numbers[text.strip()], plain[text.strip()], dtype)
+
+
+def _read_dates(wanted: list[tuple[str, pl.DataType]], typed: dict[tuple[Any, ...], Any]) -> None:
+    """What ``_literal`` reads of values typed for date, date-time, time and true/false columns (texts
+    and the columns' types): each kind in one query for all values of a step, kept in ``typed`` (see
+    ``_parsed``), and the local times of the date-times in the time zones of their columns too:
+    4,000 typed dates took 7 s one at a time. ``_literal`` then reads them from there; a date-time
+    parameter alone, and today and now, it reads itself (they are moments of this PC's clock)."""
+    texts: dict[str, set[str]] = {kind: set() for kind in _ONE}
+    zones: dict[str, set[str]] = {}  # time zone -> the date-times typed for columns with it
+    for text, dtype in wanted:
+        value = text.strip()
+        if dtype not in _DATES or isinstance(text, parameters.DateTimeText) or value.lower() in _WORDS:
+            continue
+        if dtype == pl.Boolean or dtype == pl.Time:
+            texts["bool" if dtype == pl.Boolean else "time"].add(value)
+        elif (zoned := _offset(value)) is not None:
+            texts["stamp"].add(_spaced(zoned[0]))
+        elif dtype == pl.Date:
+            texts["date"].add(_spaced(value))
+            texts["stamp"].update([_spaced(value)] if ":" in value else [])  # for a time of day
+        else:
+            texts["stamp"].add(_spaced(value))
+            if dtype.time_zone is not None:
+                zones.setdefault(dtype.time_zone, set()).add(_spaced(value))
+    for kind, values in texts.items():
+        values = [value for value in values if (kind, value) not in typed]
+        if values:
+            typed.update(zip([(kind, value) for value in values], _ONE[kind](values), strict=True))
+    for zone, values in zones.items():
+        stamps = [stamp for value in values if (stamp := typed[("stamp", value)]) is not None and ("zone", stamp, zone) not in typed]
+        if stamps:
+            typed.update(zip([("zone", stamp, zone) for stamp in stamps], _in_zones(stamps, zone), strict=True))
+
+
+_WORDS = ("today", "heute", "now", "jetzt")  # moments of this PC's clock: read alone (see _literal)
+
+
+def _dates(values: list[str]) -> list[Any]:
+    return dtypes.parse_dates(pl.Series(values, dtype=pl.String)).to_list()
+
+
+def _stamps(values: list[str]) -> list[int | None]:
+    """Typed date-times in microseconds since 1970 (as ``dtypes.parse_datetimes`` reads them), or None."""
+    return dtypes.parse_datetimes(pl.Series(values, dtype=pl.String)).to_physical().to_list()
+
+
+def _times(values: list[str]) -> list[int | None]:
+    """Typed times in nanoseconds since midnight (as ``dtypes.parse_times`` reads them), or None."""
+    return dtypes.parse_times(pl.Series(values, dtype=pl.String)).to_physical().to_list()
+
+
+def _booleans(values: list[str]) -> list[bool | None]:
+    return dtypes.parse_booleans(pl.Series(values, dtype=pl.String)).to_list()
+
+
+_ONE = {"date": _dates, "stamp": _stamps, "time": _times, "bool": _booleans}  # the readings of _read_dates
+
+
+def _parsed(kind: str, value: str, typed: dict[tuple[Any, ...], Any] | None) -> Any:
+    """A typed text read as one ``kind`` of value (see ``_ONE``): from ``typed`` when ``_read_dates``
+    read it with the other values of the step, else on its own (and kept there)."""
+    if typed is not None and (kind, value) in typed:
+        return typed[(kind, value)]
+    found = _ONE[kind]([value])[0]
+    if typed is not None:
+        typed[(kind, value)] = found
+    return found
+
+
+def _in_zones(stamps: list[int], zone: str) -> list[int | str]:
+    """Local times (in microseconds) as moments of the time zone ``zone`` (microseconds since 1970 in
+    UTC); "skips" for a time that a clock change skips there, "repeats" for one that it repeats."""
+    local = pl.Series(stamps, dtype=pl.Int64).cast(pl.Datetime("us"))
+    moments = local.dt.replace_time_zone(zone, ambiguous="null", non_existent="null").to_physical().to_list()
+    unclear = [k for k, moment in enumerate(moments) if moment is None]
+    if unclear:
+        earliest = local.gather(unclear).dt.replace_time_zone(zone, ambiguous="earliest", non_existent="null").to_list()
+        for k, moment in zip(unclear, earliest, strict=True):
+            moments[k] = "skips" if moment is None else "repeats"
+    return moments
 
 
 def _number(number: float | None, plain: str | None, dtype: pl.DataType) -> Any:
@@ -689,7 +786,7 @@ def _plain(text: str, typed: dict[tuple[Any, ...], Any] | None) -> str | None:
     return plain
 
 
-def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
+def _literal(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None = None) -> Any:
     """A value typed by the user, converted to the column's type. A time or a date-time is a
     ``_Moment``, with all its digits: Python's have no nanoseconds (08:30:00.000000001), and a unit
     of Polars holds only some of them; nanoseconds reach only from 1677 to 2262.
@@ -698,7 +795,8 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
     a time zone (``2025-12-31T08:30:00Z``, ``+02:00``) is that moment. A date-time parameter alone (a
     ``DateTimeText``) is a moment of this PC's clock, as in formulas (``{Now}`` is this moment there
     too). ``today`` and ``now`` are in the column's unit. A date with a time of day other than
-    midnight stops the step: a date column has no time to compare it with."""
+    midnight stops the step: a date column has no time to compare it with. ``typed``: the readings
+    of the step's values, all at once (see ``_read_dates``)."""
     value = text.strip()
     if dtype == pl.String:
         return text
@@ -719,35 +817,37 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
         if zoned is not None and isinstance(text, parameters.DateTimeText):  # a fixed value with an offset: its
             value, zoned = parameters.as_text(text.value), None  # value is this PC's local time, as in formulas
         if zoned is not None:
-            return _with_offset(text, *zoned, dtype, column)
+            return _with_offset(text, *zoned, dtype, column, typed)
         shown, value = value, _spaced(value)  # 2025-12-31T08:30 as 2025-12-31 08:30, which the patterns read
         if dtype == pl.Date:
-            parsed = dtypes.parse_dates(pl.Series([value]))[0]
+            parsed = _parsed("date", value, typed)
             if parsed is None:
                 raise ActionError(f"'{text}' is not a date (column '{column}'); use e.g. 31.12.2025 or 2025-12-31")
-            if ":" in value and _time_of_day(value):  # 2025-01-01 08:30: no date of the column equals it
+            if ":" in value and _time_of_day(value, typed):  # 2025-01-01 08:30: no date of the column equals it
                 how = "a parameter with a date, such as =TODAY()" if isinstance(text, parameters.DateTimeText) else "the date alone"
                 raise ActionError(
                     f"'{shown}' has a time of day, but column '{column}' holds dates: use {how}, or make the column "
                     "date-times first (Change type / format)"
                 )
             return parsed
-        parsed = dtypes.parse_datetimes(pl.Series([value]))  # microseconds reach from the year 1 to 9999
-        if parsed.null_count():
+        parsed = _parsed("stamp", value, typed)  # microseconds reach from the year 1 to 9999
+        if parsed is None:
             raise ActionError(
                 f"'{text}' is not a date-time (column '{column}'); use e.g. 31.12.2025 08:30 or 2025-12-31 08:30"
             )
         # the moment of the local time, and the digits below its microseconds: the local time itself can be
         # beyond nanoseconds (2262-04-12 01:00 in Lord Howe is 2262-04-11 14:00 in UTC), where Polars would
         # make it a time of 1677
-        return _moment(parsed if dtype.time_zone is None else _in_zone(parsed, text, column, dtype.time_zone), value)
+        if dtype.time_zone is not None:
+            parsed = _in_zone(parsed, text, column, dtype.time_zone, typed)
+        return _moment_of(parsed, _PLACES["us"], value)
     if dtype == pl.Time:
-        parsed = dtypes.parse_times(pl.Series([value]))
-        if parsed.null_count():
+        parsed = _parsed("time", value, typed)
+        if parsed is None:
             raise ActionError(f"'{text}' is not a time (column '{column}'); use e.g. 08:30 or 08:30:15")
-        return _moment(parsed, value)
+        return _moment_of(parsed, _PLACES["ns"], value)
     if dtype == pl.Boolean:
-        parsed = dtypes.parse_booleans(pl.Series([value]))[0]
+        parsed = _parsed("bool", value, typed)
         if parsed is None:
             raise ActionError(f"'{text}' is not true/false (column '{column}')")
         return parsed
@@ -783,13 +883,18 @@ def _now(dtype: pl.DataType) -> pl.Series:
     return pl.Series([dt.datetime.now(dt.UTC)]).dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit)
 
 
-def _in_zone(parsed: pl.Series, text: str, column: str, zone: str) -> pl.Series:
-    """A typed date-time as the local time of a column's time zone, as the grid shows its values.
-    A time that a clock change skips or repeats there is not one moment: it stops the step."""
-    moment = parsed.dt.replace_time_zone(zone, ambiguous="null", non_existent="null")
-    if moment.null_count():
-        if parsed.dt.replace_time_zone(zone, ambiguous="earliest", non_existent="null").null_count():
-            raise ActionError(f"'{text}' doesn't happen in the time zone of column '{column}' ({zone}): a clock change skips it")
+def _in_zone(parsed: int, text: str, column: str, zone: str, typed: dict[tuple[Any, ...], Any] | None = None) -> int:
+    """A typed date-time (in microseconds) as the local time of a column's time zone, as the grid
+    shows its values: the moment, in microseconds since 1970 in UTC. A time that a clock change
+    skips or repeats there is not one moment: it stops the step. From ``typed`` when
+    ``_read_dates`` read it with the other values of the step."""
+    key = ("zone", parsed, zone)
+    moment = typed[key] if typed is not None and key in typed else _in_zones([parsed], zone)[0]
+    if typed is not None:
+        typed[key] = moment
+    if moment == "skips":
+        raise ActionError(f"'{text}' doesn't happen in the time zone of column '{column}' ({zone}): a clock change skips it")
+    if moment == "repeats":
         raise ActionError(f"'{text}' happens twice in the time zone of column '{column}' ({zone}): a clock change repeats it")
     return moment
 
@@ -816,7 +921,9 @@ def _offset(value: str) -> tuple[str, int, str] | None:
     return found[1].strip(), minutes, found[2]
 
 
-def _with_offset(text: str, local: str, minutes: int, zone: str, dtype: pl.DataType, column: str) -> _Moment:
+def _with_offset(
+    text: str, local: str, minutes: int, zone: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None = None
+) -> _Moment:
     """A typed date-time with a time zone (see ``_offset``): the moment it is, on a column with a
     time zone. A column of dates, or of date-times without a zone, has no moments to compare it
     with: the step stops."""
@@ -827,28 +934,36 @@ def _with_offset(text: str, local: str, minutes: int, zone: str, dtype: pl.DataT
             f"'{text.strip()}' has a time zone ({zone}), but column '{column}' has none: use the date and time "
             "without it, as the grid shows them"
         )
-    parsed = dtypes.parse_datetimes(pl.Series([_spaced(local)]))  # the local time at that offset
-    if parsed.null_count():
+    parsed = _parsed("stamp", _spaced(local), typed)  # the local time at that offset
+    if parsed is None:
         raise ActionError(f"'{text}' is not a date-time (column '{column}'); use e.g. 31.12.2025 08:30 or 2025-12-31T08:30:00Z")
-    return _moment((parsed.to_physical() - minutes * 60_000_000).cast(pl.Datetime("us", "UTC")), local)
+    return _moment_of(parsed - minutes * 60_000_000, _PLACES["us"], local)
 
 
-def _time_of_day(value: str) -> bool:
+def _time_of_day(value: str, typed: dict[tuple[Any, ...], Any] | None = None) -> bool:
     """Whether a typed date has a time of day other than midnight: 2025-01-01 08:30, and one with
     digits below a microsecond only (2025-01-01 00:00:00.000000001)."""
-    stamp = dtypes.parse_datetimes(pl.Series([value]))[0]
+    stamp = _parsed("stamp", value, typed)
     fraction = re.search(r":[0-9]{2}\.([0-9]+)$", value)
-    return stamp is not None and (stamp.time() != dt.time() or (fraction is not None and fraction[1].strip("0") != ""))
+    return stamp is not None and (stamp % _DAY != 0 or (fraction is not None and fraction[1].strip("0") != ""))
+
+
+_DAY = 86_400_000_000  # microseconds
 
 
 def _moment(value: pl.Series, text: str = "") -> _Moment:
     """A date-time or a time (a Series of one) as a ``_Moment``, with the digits of the fraction
     of a second in ``text`` that its unit doesn't hold: Polars leaves them out when it reads it."""
-    places = _PLACES[value.dtype.time_unit if value.dtype == pl.Datetime else "ns"]
+    return _moment_of(value.to_physical()[0], _PLACES[value.dtype.time_unit if value.dtype == pl.Datetime else "ns"], text)
+
+
+def _moment_of(number: int, places: int, text: str = "") -> _Moment:
+    """``_moment`` of a date-time or a time as a number of its unit, which holds ``places`` decimal
+    places of a second (6 for microseconds, 9 for nanoseconds and times)."""
     fraction = re.search(r":[0-9]{2}\.([0-9]+)$", text)
     below = fraction.group(1)[places:] if fraction else ""  # the digits after those of the unit
     nanoseconds = int(below[: 9 - places].ljust(9 - places, "0") or 0)
-    return _Moment(value.to_physical()[0] * 10 ** (9 - places) + nanoseconds, below[9 - places :].strip("0") != "")
+    return _Moment(number * 10 ** (9 - places) + nanoseconds, below[9 - places :].strip("0") != "")
 
 
 def _moment_fill(values: pl.Series, text: str, moment: _Moment, name: str) -> tuple[pl.DataType, pl.Expr]:
