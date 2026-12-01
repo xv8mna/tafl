@@ -732,6 +732,47 @@ def test_filling_a_column_of_fixed_values_with_another_one_says_which_it_holds(a
         act("rows.fill", many, {"columns": ["N"], "method": "value", "value": "x"})
 
 
+CATEGORY_VALUES = ["a", "b", None, "c", "a", "A", " ", "10", "9"]
+CATEGORY_CONDITIONS = [
+    *((op, value) for op in ("=", "!=", ">", ">=", "<", "<=") for value in ("A", "a", "x", "B", " ", "9")),
+    ("in", "A;B"), ("in", "x; 10"), ("not_in", "A"), ("not_in", "x;c"),
+    ("contains", "A"), ("not_contains", "a"), ("starts", "1"), ("ends", "A"), ("empty", ""), ("not_empty", ""),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("dtype", [pl.Categorical, pl.Enum(["a", "b", "c", "A", " ", "10", "9"])], ids=["categorical", "enum"])
+@pytest.mark.parametrize("case_sensitive", [False, True])
+def test_categories_are_compared_as_text(act, dtype, case_sensitive):
+    """Columns of categories (a plugin's Categorical or Enum) are text, as the grid shows them, so
+    Filter rows compares them as it compares text. Before, > and < with a value that is not one of
+    an Enum's categories stopped with "InvalidOperationError: conversion from `str` to `enum`
+    failed", an Enum compared in the order of its categories, "Upper/lower case matters" off was
+    ignored (= 'A' kept no 'a'), and a value of nothing but spaces was not empty."""
+    text = pl.DataFrame({"Name": list("abcdefghi"), "V": pl.Series(CATEGORY_VALUES, dtype=pl.String)})
+    categories = text.with_columns(pl.col("V").cast(dtype))
+    for op, value in CATEGORY_CONDITIONS:
+        options = {"case_sensitive": case_sensitive}
+        text_ctx, categories_ctx = StubContext(), StubContext()
+        expected = act("rows.filter", text, {"conditions": [{"column": "V", "operator": op, "value": value}], **options}, text_ctx)
+        out = act("rows.filter", categories, {"conditions": [{"column": "V", "operator": op, "value": value}], **options}, categories_ctx)
+        assert names(out) == names(expected), (op, value)
+        assert out.schema == categories.schema and categories_ctx.messages == text_ctx.messages, (op, value)
+    assert names(flt(act, categories, ("V", "=", "A"), case_sensitive=case_sensitive)) == (["f"] if case_sensitive else ["a", "e", "f"])
+    assert names(flt(act, categories, ("V", "empty", ""))) == ["c", "g"]
+
+
+def test_an_enum_is_compared_in_the_order_of_its_texts(act):
+    """Not in the order of its categories, which nothing in the window shows: low < medium < high
+    as categories, but high < low < medium as texts, as in a column of text."""
+    df = pl.DataFrame({"Name": list("abcd"), "V": pl.Series(["low", "high", None, "medium"], dtype=pl.Enum(["low", "medium", "high"]))})
+    assert names(flt(act, df, ("V", ">", "low"))) == ["d"]
+    assert names(flt(act, df, ("V", "<=", "LOW"))) == ["a", "b"]
+    assert names(flt(act, df, ("V", ">", "x"))) == []
+    ctx = StubContext()
+    assert names(act("rows.filter", df, {"conditions": [{"column": "V", "operator": ">", "value": "5"}]}, ctx)) == ["a", "b", "d"]
+    assert ctx.warnings and ctx.warnings[0].startswith("Column 'V' holds text, so the condition is greater than '5' compares the texts")
+
+
 @pytest.mark.parametrize(
     ("cells", "unit", "value"),
     [

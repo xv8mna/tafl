@@ -291,6 +291,8 @@ def _condition(
 ) -> pl.Expr:
     column = col(c.column)
     dtype = (df.schema if schema is None else schema)[c.column]
+    if isinstance(dtype, pl.Categorical | pl.Enum):  # categories (from plugins) are text, as the grid shows them
+        column, dtype = column.cast(pl.String), pl.String
     text_column = dtype == pl.String
     op = c.operator
 
