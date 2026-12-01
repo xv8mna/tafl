@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import datetime as dt
 import io
 import math
 import re
@@ -392,9 +393,15 @@ def export_csv(df, p, ctx):
     separator = _separator(p.delimiter)
     if separator == "," and p.decimal == ",":
         raise ActionError("The delimiter and the decimal separator can't both be a comma")
-    for label, fmt in (("Date format", p.date_format), ("Date-time format", p.datetime_format)):
-        if any(digits not in "369" for digits in re.findall(r"%\.?([0-9])f", dtypes.to_strftime(fmt))):  # Polars stops on them
-            raise ActionError(f"{label} '{fmt}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)")
+    if p.date_format and pl.Date in df.schema.dtypes() and not _writes_dates(dtypes.to_strftime(p.date_format)):
+        raise ActionError(
+            f"Date format '{p.date_format}' can't write a date: a date has no time of day and no fractions of a second "
+            "(the date-time format writes those). Use codes such as dd.mm.yyyy"
+        )
+    if any(digits not in "369" for digits in re.findall(r"%\.?([0-9])f", dtypes.to_strftime(p.datetime_format))):  # Polars stops
+        raise ActionError(
+            f"Date-time format '{p.datetime_format}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)"
+        )
     if p.skip_empty and df.height == 0:
         ctx.log("Not exported: the table is empty")
         return
@@ -561,6 +568,20 @@ def _utf8_counts(raw: bytes) -> tuple[int, int]:
 
 def _separator(choice: str) -> str:
     return "\t" if choice == "tab" else choice
+
+
+_A_DATE = pl.Series([dt.date(2001, 2, 3)])
+
+
+def _writes_dates(code: str) -> bool:
+    """Whether Polars writes dates with the strftime ``code``: not with a part of a time of day
+    (hh, mm after them, ss, .000, am/pm) nor a number format (0.00), where it stops with a
+    technical error of its own."""
+    try:
+        _A_DATE.dt.strftime(code)
+    except pl.exceptions.ComputeError:
+        return False
+    return True
 
 
 def _describe_separator(separator: str) -> str:

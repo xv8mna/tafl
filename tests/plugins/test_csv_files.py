@@ -1144,3 +1144,18 @@ def test_export_writes_the_digits_of_a_fraction_after_a_comma(act, tmp_path):
         with pytest.raises(ActionError) as raised:
             act("csv.export", df, {"file": str(path), "datetime_format": fmt})
         assert str(raised.value) == f"Date-time format '{fmt}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)"
+
+
+@pytest.mark.parametrize("fmt", ["dd.mm.yyyy,000", "dd.mm.yyyy.000", "dd.mm.yyyy hh:mm", "yyyy-mm-dd ss", "0.00"])
+def test_export_with_a_date_format_that_writes_no_date_stops_plainly(act, tmp_path, fmt):
+    """A date has no time of day: a date format with one (or with a fraction of a second, or a number
+    format) stopped with a technical message about NaiveDate. A table without dates isn't stopped."""
+    path = tmp_path / "out.csv"
+    with pytest.raises(ActionError) as raised:
+        act("csv.export", pl.DataFrame({"Day": [dt.date(2026, 1, 1)]}), {"file": str(path), "date_format": fmt})
+    assert str(raised.value) == (
+        f"Date format '{fmt}' can't write a date: a date has no time of day and no fractions of a second (the date-time "
+        "format writes those). Use codes such as dd.mm.yyyy"
+    )
+    act("csv.export", pl.DataFrame({"N": [1]}), {"file": str(path), "date_format": fmt})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["N", "1"]
