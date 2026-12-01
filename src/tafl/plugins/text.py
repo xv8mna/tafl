@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import re
 from typing import NamedTuple
 
@@ -68,6 +69,8 @@ def replace(df, p, ctx):
                         _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
                         units[dtype] = _new_unit(name, dtype, pairs, kinds[dtype])
+                    if kinds[dtype] is not None and dtype.is_integer():
+                        _check_whole(name, dtype, pairs, kinds[dtype])
                 typed[name] = kinds[dtype]
                 if units.get(dtype) is not None:  # as Fill empty values: the column holds all new values, with all digits
                     changed[name] = (dtype, *units[dtype])
@@ -557,6 +560,10 @@ def _replace_whole(
                 condition = column.is_null()
             elif isinstance(dtype, pl.Datetime) and _between(find_value, dtype):  # no value of the column equals it
                 condition = pl.lit(False)
+            elif isinstance(find_value, _Beyond):  # a whole number that the column's type can't hold: in no cell
+                condition = pl.lit(False)
+            elif dtype.is_integer():  # with all its digits, also beyond 2^63
+                condition = column == pl.lit(find_value, dtype=dtype)
             elif isinstance(find_value, _Moment):  # a date-time parameter: the moment it holds, in the column's unit (as below)
                 condition = column == pl.lit(find_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype, strict=False)
             elif isinstance(find_value, _Typed):  # digits below a microsecond, or a time zone typed with it
@@ -583,8 +590,9 @@ def _replace_whole(
 
 def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None):
     """Find/replace values converted to the column type, or None if one doesn't fit. In a column
-    with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``).
-    ``read``: see ``_numbers``."""
+    with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``); in a
+    column of whole numbers, a whole number that its type can't hold is a ``_Beyond``. ``read``:
+    see ``_numbers``."""
     if not (dtype.is_numeric() or dtype in (pl.Date, pl.Datetime, pl.Boolean)):
         return None
     pairs = list(pairs)
@@ -617,6 +625,13 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None):
     return result
 
 
+class _Beyond(NamedTuple):
+    """A whole number typed in Find or Replace with that the type of a column of whole numbers can't
+    hold (300 for 0 to 255): no cell has it, and as a new value it stops the step."""
+
+    number: int
+
+
 def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> dict[str, object]:
     """The numbers typed in Find and Replace with (``texts``) in the type ``dtype`` of a column of
     numbers, read all at once (one at a time, 4,000 rows took 32 s), as in Filter rows and Fill
@@ -634,11 +649,44 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
         if isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
             value = dtypes.exact_decimal(plain)
             found[text] = value if value is not None and _fits(value, dtype) else None
-        elif dtype.is_integer():  # all digits, also beyond 15
-            found[text] = whole if number is not None and number.is_integer() else None
+        elif dtype.is_integer():
+            found[text] = _whole(number, whole, plain, dtype)
         else:
             found[text] = number
     return found
+
+
+def _whole(number: float | None, whole: int | None, plain: str | None, dtype: pl.DataType) -> int | _Beyond | None:
+    """A number typed for a column of whole numbers: its whole number with all its digits (``whole``
+    as ``dtypes.parse_integers`` reads it; beyond 2^63 or with an exponent, from the exact digits of
+    ``plain``, as Filter rows reads it), or a ``_Beyond`` when the column's type can't hold it; None
+    for one with decimal places (``number``: its decimal number)."""
+    if number is None or not number.is_integer():
+        return None
+    if whole is None:
+        exact = dtypes.exact_decimal(plain)
+        if exact is None or exact != exact.to_integral_value():
+            return None
+        whole = int(exact)
+    low, high = _limits(dtype)
+    return whole if low <= whole <= high else _Beyond(whole)
+
+
+@functools.lru_cache(maxsize=32)
+def _limits(dtype: pl.DataType) -> tuple[int, int]:
+    """The lowest and the highest value of a whole-number column."""
+    return pl.select(low=dtype.min(), high=dtype.max()).row(0)
+
+
+def _check_whole(name: str, dtype: pl.DataType, pairs, typed) -> None:
+    """Whole cell values in the column ``name`` of whole numbers: a Replace with that its type
+    ``dtype`` can't hold (300 for 0 to 255, ``_Beyond`` in ``typed``) stops the step. The column's
+    type is the range of its new values: a technical message stopped the step before, and a number
+    beyond 2^63 made the column text."""
+    for (_, new), (_, value) in zip(pairs, typed, strict=True):
+        if isinstance(value, _Beyond):
+            low, high = _limits(dtype)
+            raise ActionError(f"Replace with: '{new.strip()}' doesn't fit column '{name}': it holds whole numbers from {low} to {high}")
 
 
 def _fits(value, dtype: pl.Decimal) -> bool:

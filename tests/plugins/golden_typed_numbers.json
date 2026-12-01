@@ -5447,5 +5447,290 @@
 ]
 }
 },
-"changed": {}
+"changed": {
+"Int64": {
+"9223372036854775808": {
+"find": "Int64 ",
+"new": "stop: Replace with: '9223372036854775808' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"-9223372036854775809": {
+"find": "Int64 ",
+"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"18446744073709551615": {
+"find": "Int64 ",
+"new": "stop: Replace with: '18446744073709551615' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"18446744073709551616": {
+"find": "Int64 ",
+"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"170141183460469231731687303715884105727": {
+"find": "Int64 ",
+"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"340282366920938463463374607431768211456": {
+"find": "Int64 ",
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"10000000000000000000000000000000000000000": {
+"find": "Int64 ",
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"123456789012345678901234567890123456789": {
+"find": "Int64 ",
+"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"1e18": {
+"find": "Int64 ",
+"new": "Int64 2=1000000000000000000"
+},
+"1e19": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1e19' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"1e20": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1e20' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+},
+"1e308": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from -9223372036854775808 to 9223372036854775807"
+}
+},
+"UInt8": {
+"-1": {
+"new": "stop: Replace with: '-1' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"300": {
+"new": "stop: Replace with: '300' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"-129": {
+"new": "stop: Replace with: '-129' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1000": {
+"new": "stop: Replace with: '1000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"9007199254740993": {
+"new": "stop: Replace with: '9007199254740993' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"9223372036854775807": {
+"new": "stop: Replace with: '9223372036854775807' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"9223372036854775808": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '9223372036854775808' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"-9223372036854775809": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"18446744073709551615": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '18446744073709551615' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"18446744073709551616": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"170141183460469231731687303715884105727": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"340282366920938463463374607431768211456": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"10000000000000000000000000000000000000000": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"9223372036854775806,5": {
+"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"123456789012345678901234567890123456789": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"-3,00": {
+"new": "stop: Replace with: '-3,00' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1.000": {
+"new": "stop: Replace with: '1.000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1.234.567": {
+"new": "stop: Replace with: '1.234.567' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1 000": {
+"new": "stop: Replace with: '1 000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1\u00a0000": {
+"new": "stop: Replace with: '1\u00a0000' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"12.345": {
+"new": "stop: Replace with: '12.345' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1.000-": {
+"new": "stop: Replace with: '1.000-' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"-\u20ac3,00": {
+"new": "stop: Replace with: '-\u20ac3,00' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"3,00-": {
+"new": "stop: Replace with: '3,00-' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1e3": {
+"new": "stop: Replace with: '1e3' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1E3": {
+"new": "stop: Replace with: '1E3' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1e+3": {
+"new": "stop: Replace with: '1e+3' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"-1.5e2": {
+"new": "stop: Replace with: '-1.5e2' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1e18": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '1e18' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1e19": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '1e19' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1e20": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '1e20' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"1e308": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+},
+"01067": {
+"new": "stop: Replace with: '01067' doesn't fit column 'V': it holds whole numbers from 0 to 255"
+}
+},
+"UInt64": {
+"-1": {
+"new": "stop: Replace with: '-1' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"-129": {
+"new": "stop: Replace with: '-129' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"9223372036854775808": {
+"find": "UInt64 6=7",
+"new": "UInt64 2=9223372036854775808"
+},
+"-9223372036854775809": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '-9223372036854775809' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"18446744073709551615": {
+"find": "UInt64 7=7",
+"new": "UInt64 2=18446744073709551615"
+},
+"18446744073709551616": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '18446744073709551616' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"170141183460469231731687303715884105727": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '170141183460469231731687303715884105727' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"340282366920938463463374607431768211456": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"10000000000000000000000000000000000000000": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"123456789012345678901234567890123456789": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '123456789012345678901234567890123456789' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"-3,00": {
+"new": "stop: Replace with: '-3,00' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"1.000-": {
+"new": "stop: Replace with: '1.000-' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"-\u20ac3,00": {
+"new": "stop: Replace with: '-\u20ac3,00' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"3,00-": {
+"new": "stop: Replace with: '3,00-' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"-1.5e2": {
+"new": "stop: Replace with: '-1.5e2' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"1e18": {
+"find": "UInt64 ",
+"new": "UInt64 2=1000000000000000000"
+},
+"1e19": {
+"find": "UInt64 ",
+"new": "UInt64 2=10000000000000000000"
+},
+"1e20": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1e20' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+},
+"1e308": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from 0 to 18446744073709551615"
+}
+},
+"Int128": {
+"9223372036854775808": {
+"find": "Int128 6=7",
+"new": "Int128 2=9223372036854775808"
+},
+"-9223372036854775809": {
+"find": "Int128 ",
+"new": "Int128 2=-9223372036854775809"
+},
+"18446744073709551615": {
+"find": "Int128 7=7",
+"new": "Int128 2=18446744073709551615"
+},
+"18446744073709551616": {
+"find": "Int128 ",
+"new": "Int128 2=18446744073709551616"
+},
+"170141183460469231731687303715884105727": {
+"find": "Int128 9=7",
+"new": "Int128 2=170141183460469231731687303715884105727"
+},
+"340282366920938463463374607431768211456": {
+"find": "Int128 ",
+"new": "stop: Replace with: '340282366920938463463374607431768211456' doesn't fit column 'V': it holds whole numbers from -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727"
+},
+"10000000000000000000000000000000000000000": {
+"find": "Int128 ",
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': it holds whole numbers from -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727"
+},
+"123456789012345678901234567890123456789": {
+"find": "Int128 ",
+"new": "Int128 2=123456789012345678901234567890123456789"
+},
+"1e18": {
+"find": "Int128 ",
+"new": "Int128 2=1000000000000000000"
+},
+"1e19": {
+"find": "Int128 ",
+"new": "Int128 2=10000000000000000000"
+},
+"1e20": {
+"find": "Int128 ",
+"new": "Int128 2=100000000000000000000"
+},
+"1e308": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1e308' doesn't fit column 'V': it holds whole numbers from -170141183460469231731687303715884105728 to 170141183460469231731687303715884105727"
+}
+}
+}
 }

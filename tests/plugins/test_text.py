@@ -1,4 +1,5 @@
 import datetime as dt
+import re
 import subprocess
 import sys
 import threading
@@ -658,11 +659,55 @@ def test_replace_of_a_whole_date_time_at_a_clock_change_stops_with_a_message(act
 
 @pytest.mark.parametrize("find", ["300", "-1", "2"])
 def test_replace_of_a_whole_number_compares_as_before_in_a_narrow_column(act, find):
-    """Only a column with a time zone compares in its own type: a Find of 300 or -1 doesn't stop
-    the step in a column of small whole numbers (0 to 255), it finds nothing, as before."""
+    """A Find that the column's type can't hold (300 or -1 for small whole numbers, 0 to 255) is in
+    no cell: the step doesn't stop, as before."""
     df = pl.DataFrame({"n": pl.Series([1, 2, 200], dtype=pl.UInt8)})
     out = replace(act, df, ["n"], [(find, "5")], match="whole")
     assert out.schema == df.schema and out["n"].to_list() == ([1, 5, 200] if find == "2" else [1, 2, 200])
+
+
+@pytest.mark.parametrize(
+    ("dtype", "inside", "beyond"),
+    [
+        (pl.UInt8, ["255", "0"], ["256", "-1", "1e3"]),
+        (pl.Int8, ["127", "-128"], ["128", "-129"]),
+        (pl.Int64, [str(2**63 - 1), "-" + str(2**63), "1e18"], [str(2**63), "1e19"]),
+        (pl.UInt64, [str(2**64 - 1), "1e19"], [str(2**64), "-1"]),
+        (pl.Int128, [str(2**127 - 1), "-" + str(2**127), str(2**64)], [str(2**127), "1" + "0" * 40]),
+    ],
+)
+def test_replace_with_a_whole_number_that_the_column_cant_hold_stops_with_its_range(act, dtype, inside, beyond):
+    """The column's type is the range of a new whole number: up to its limit the value is written, just
+    beyond it the step stops with a plain message. Before, Polars' words stopped it (300 in a column of
+    0 to 255), and a number beyond 2^63 made the column text, "because ... isn't an integer"."""
+    low, high = pl.select(low=dtype.min(), high=dtype.max()).row(0)
+    df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=dtype)})
+    for value in inside:
+        ctx = StubContext()
+        out = replace(act, df, ["n"], [("2", value)], ctx, match="whole")
+        assert out.schema == df.schema and out["n"].to_list() == [1, int(Decimal(value)), None] and not ctx.warnings
+    for value in beyond:
+        message = f"Replace with: '{value}' doesn't fit column 'n': it holds whole numbers from {low} to {high}"
+        with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+            replace(act, df, ["n"], [("2", value)], match="whole")
+        assert replace(act, df, ["n"], [(value, "7")], match="whole").equals(df)  # as a Find: in no cell
+    other = replace(act, df, ["n"], [("2", beyond[0]), ("x", "y")], match="whole")  # text anyway: then its text
+    assert other["n"].to_list() == ["1", beyond[0], None]
+
+
+def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):
+    """As Filter rows: the highest value of a column of unsigned 64-bit numbers is found and kept in
+    its type. Before, the column became text, "because '18446744073709551615' isn't an integer"."""
+    top = 2**64 - 1
+    df = pl.DataFrame({"u": pl.Series([1, top, None], dtype=pl.UInt64)})
+    ctx = StubContext()
+    out = replace(act, df, ["u"], [(str(top), "7"), ("1", str(top))], ctx, match="whole")
+    assert out.schema == df.schema and out["u"].to_list() == [top, 7, None] and not ctx.warnings
+    kept = act("rows.filter", df, {"conditions": [{"column": "u", "operator": "=", "value": str(top)}]})
+    assert kept["u"].to_list() == [top]
+    ctx = StubContext()  # a text that isn't a whole number still makes the column text, and now names itself
+    assert replace(act, df, ["u"], [(str(top), "7"), ("1,5", "2")], ctx, match="whole")["u"].dtype == pl.String
+    assert ctx.warnings == ["'u' was converted to text because '1,5' isn't an integer"]
 
 
 def replaced_rows(out: pl.DataFrame) -> list[int]:

@@ -2,7 +2,10 @@
 0.7.0 for a list of typed numbers in columns of 7 number types are kept in a file
 (``golden_typed_numbers.json``: "results"), with the planned changes since then ("changed"). Since
 0.7.1 a step reads all its typed numbers in one query (4,000 of them took 12 to 32 s one at a
-time): the results stay the same.
+time): the other results stay the same. The changes of 0.7.1: in a column of whole numbers,
+Replace reads a whole number by the column's type, as Filter rows does (beyond 2^63, and with an
+exponent: before, the column became text, "because ... isn't an integer"), and a Replace with that
+the column's type can't hold stops the step with a plain message (before, Polars' words or text).
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""
