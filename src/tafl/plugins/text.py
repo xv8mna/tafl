@@ -545,18 +545,20 @@ def _replace_whole(
                 condition = column == pl.lit(find_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype, strict=False)
             elif isinstance(find_value, _Typed):  # digits below a microsecond, or a time zone typed with it
                 condition = column == _exact(find_value, dtype)
-            elif isinstance(dtype, pl.Datetime):  # the local time of the zone, as the grid shows it, in the column's unit:
-                # Polars compares nanoseconds with microseconds in microseconds (08:30 would find 08:30:00.000000001);
-                # beyond the unit (nanoseconds before 1677 or after 2262) it is empty, and finds no cell
-                condition = column == pl.lit(find_value, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype, strict=False)
+            elif isinstance(dtype, pl.Datetime):  # the local time of the zone, as the grid shows it
+                literal = pl.lit(find_value, dtype=pl.Datetime("us", dtype.time_zone))
+                # in nanoseconds: Polars compares them with microseconds in microseconds (08:30 would find
+                # 08:30:00.000000001); beyond them (before 1677 or after 2262) it is empty, and finds no cell
+                condition = column == (literal.cast(dtype, strict=False) if dtype.time_unit == "ns" else literal)
             else:
                 condition = column == find_value
             if isinstance(new_value, _Moment):
                 value = pl.lit(new_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)
             elif isinstance(new_value, _Typed):
                 value = _exact(new_value, dtype)
-            elif isinstance(dtype, pl.Datetime):  # in microseconds first: Polars makes a nanosecond one through UTC, which
-                value = pl.lit(new_value, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)  # fails near 2262 in Berlin
+            elif isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns":  # in microseconds first: Polars makes a
+                # nanosecond one through UTC, which fails near 2262 in Berlin
+                value = pl.lit(new_value, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)
             else:
                 value = pl.lit(new_value, dtype=dtype)
         branches = pl.when(condition).then(value) if branches is None else branches.when(condition).then(value)
