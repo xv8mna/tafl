@@ -4,6 +4,7 @@ import time
 from decimal import Decimal
 
 import polars as pl
+import pytest
 from PySide6.QtCore import QLocale, Qt
 
 from tafl.api.dtypes import text_expr
@@ -312,14 +313,15 @@ def test_large_frames_are_read_in_blocks(qapp):
     assert model.data(model.index(12_345, 0)) == "12345"
 
 
-def test_a_value_that_python_cant_hold_doesnt_fail_its_block(qapp):
+@pytest.mark.parametrize("names", [("At", "Day"), ("^a.*$", "*")])  # also names that Polars reads as patterns
+def test_a_value_that_python_cant_hold_doesnt_fail_its_block(qapp, names):
     """A date-time whose local time is in the year 10000 (9999-12-31 23:00 in UTC is
     08:00 in Tokyo) failed the block of 256 rows with an OverflowError: the grid showed none of
     them. Tafl takes in no such value, but a plugin can make one: each cell of the block shows now,
     that one as its text in UTC; a date of the year 0 too."""
     model = model_for(QLocale(QLocale.Language.English, QLocale.Country.UnitedKingdom))
-    zoned = pl.Series("At", [253_402_297_200_000_000, 0, None], dtype=pl.Int64).cast(pl.Datetime("us", "Asia/Tokyo"))
-    year0 = pl.Series("Day", [-719_163, 0, None], dtype=pl.Int32).cast(pl.Date)
+    zoned = pl.Series(names[0], [253_402_297_200_000_000, 0, None], dtype=pl.Int64).cast(pl.Datetime("us", "Asia/Tokyo"))
+    year0 = pl.Series(names[1], [-719_163, 0, None], dtype=pl.Int32).cast(pl.Date)
     model.set_frame(pl.DataFrame([pl.Series("n", [1, 2, 3]), zoned, year0]))
     assert [model.text(row, 0) for row in range(3)] == ["1", "2", "3"]
     assert model.text(0, 1) == "9999-12-31 23:00:00 in UTC (beyond the years 1 to 9999 in Asia/Tokyo)"
@@ -328,4 +330,4 @@ def test_a_value_that_python_cant_hold_doesnt_fail_its_block(qapp):
     tip = model.data(model.index(0, 1), Qt.ItemDataRole.ToolTipRole)
     assert tip == tooltip_text("9999-12-31 23:00:00 in UTC (beyond the years 1 to 9999 in Asia/Tokyo)", LONG_TIP_LINES)
     copy = model.copier()
-    assert copy(model.frame["Day"]) == ["0000-12-31", "01/01/1970", ""]
+    assert copy(model.frame[names[1]]) == ["0000-12-31", "01/01/1970", ""]

@@ -301,6 +301,43 @@ for _too_big in (False, True):
         return r.step("calc.aggregate", df, {"group_by": ["g"], "calculations": [{"function": "sum", "column": r["F"], "name": r["N"]}]})
 
 
+@case("calc.aggregate sum of time spans of L beyond 10,000 years into N", "L", "N", refused=True)
+def _(r):
+    """The sum of the group 1 is longer than the 10,000 years that Tafl takes in: the message names N."""
+    spans = pl.Series([2 * 10**14, 2 * 10**14, 1], dtype=pl.Int64).cast(pl.Duration("ms"))  # about 6,300 years each
+    df = named(pl.DataFrame({"g": [1, 1, 2], "abc": [1, 2, 3], "x": [5, 6, 7], "L": spans}), r)
+    return r.step("calc.aggregate", df, {"group_by": ["g"], "calculations": [{"function": "sum", "column": r["L"], "name": r["N"]}]})
+
+
+case("columns.change_type S with 1e400 to number", "S", refused=True)(
+    lambda r: r.step(
+        "columns.change_type",
+        named(pl.DataFrame({"abc": [1, 2], "S": ["1,5", "1e400"], "x": [3, 4]}), r),
+        {"columns": [{"column": r["S"], "type": "number", "format": ""}], "decimal": ","},
+    )
+)
+
+
+@case("parquet.import D in nanoseconds of 2262-04-11, which become microseconds", "D")
+def _(r):
+    """Beyond the days that nanoseconds hold whole: microseconds, without a digit lost."""
+    path = r.folder / "in.parquet"
+    stamps = pl.Series([9_223_286_400_000_000_000, None], dtype=pl.Int64).cast(pl.Datetime("ns"))  # 2262-04-11 00:00
+    named(pl.DataFrame({"abc": [1, 2], "D": stamps, "x": ["a", "b"]}), r).write_parquet(path)
+    return r.step("parquet.import", None, {"file": str(path)})
+
+
+@case("parquet.import D with a time zone, cut at the end of the year 9999", "D")
+def _(r):
+    """9999-12-31 23:30 in New York is in the year 10000 in UTC: the cut makes it the last moment
+    that is inside in both, with a warning that names D."""
+    path = r.folder / "in.parquet"
+    last = 253_402_300_799_999_999  # 9999-12-31 23:59:59.999999 in UTC, in microseconds
+    moments = pl.Series([last + 4 * 3600 * 1_000_000, 0], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+    named(pl.DataFrame({"abc": [1, 2], "D": moments.dt.convert_time_zone("America/New_York"), "x": ["a", "b"]}), r).write_parquet(path)
+    return r.step("parquet.import", None, {"file": str(path), "outside": "cut"})
+
+
 # rows
 
 for _operator, _value in (("=", "2"), (">", "1"), ("empty", ""), ("in", "1;3")):
@@ -711,9 +748,10 @@ for _role in ("K", "S", "F", "D", "T"):
     case(f"excel.import header {_role}", _role)(lambda r: r.step("excel.import", None, {"file": str(_workbook(r))}))
 
 
-@case("parquet.import whole numbers of 128 bits beyond 38 digits in K and K2", "K", "K2")
+@case("parquet.import whole numbers of 128 bits beyond 38 digits in K and K2", "K", "K2", refused=True)
 def _(r):
-    """K (Int128) and K2 (UInt128) each have a number of more than 38 digits: they become text, with a warning."""
+    """K (Int128) and K2 (UInt128) each have a number of more than 38 digits, beyond the exact
+    numbers that Tafl takes in: the import stops, and its message names the column."""
     path = r.folder / "in.parquet"
     frame = pl.DataFrame(
         {

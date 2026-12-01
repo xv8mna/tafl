@@ -45,7 +45,7 @@ import polars as pl
 
 from . import params as P
 from .errors import ActionError
-from .names import cols
+from .names import col
 
 FIRST_YEAR, LAST_YEAR = 1, 9999
 # The nanoseconds since 1970 (UTC) of 1677-09-22 00:00:00 and of 2262-04-10 23:59:59.999999999
@@ -126,7 +126,9 @@ def check_frame(
     columns = [(name, dtype) for name, dtype in df.schema.items() if dtype in (pl.Date, pl.Datetime, pl.Duration)]
     if not columns or not df.height:
         return df
-    physical = df.select(cols([name for name, _ in columns])).select(pl.all().to_physical())  # a frame's min: quick for thousands
+    # a frame's min: quick for thousands; with names of its own (its min and max name each column, and
+    # Polars reads a name like * or ^a.*$ as a pattern there)
+    physical = df.select(col(name).to_physical().alias(f"c{k}") for k, (name, _) in enumerate(columns))
     lows, highs = physical.min().row(0), physical.max().row(0)
     changed = []
     for k, (name, _dtype) in enumerate(columns):
@@ -144,7 +146,7 @@ def check_values(s: pl.Series, column: str | None = None) -> pl.Series:
     e.g. for a formula's result)."""
     if s.dtype not in (pl.Date, pl.Datetime, pl.Duration):
         return s
-    physical = s.to_physical()
+    physical = s.alias("value").to_physical()  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
     fitted = _fitted(s, column, physical.min(), physical.max(), cuttable=False)
     return s if fitted is None else fitted.alias(s.name)
 
@@ -327,7 +329,7 @@ def _nanoseconds(values: pl.Series, name: str | None, low: int, high: int) -> pl
             f"microseconds, which reach further, {finer.len():,} value{'s' if finer.len() != 1 else ''} would lose "
             f"{'its' if finer.len() == 1 else 'their'} digits below a microsecond (e.g. {text_of(finer[0], values.dtype)})"
         )
-    return values.dt.cast_time_unit("us")
+    return values.alias("value").dt.cast_time_unit("us").alias(values.name)  # a fixed name (see check_values)
 
 
 def check_spans(values: pl.Series, name: str | None, low: int | None = None, high: int | None = None) -> None:
@@ -335,6 +337,7 @@ def check_spans(values: pl.Series, name: str | None, low: int | None = None, hig
     lowest and highest physical values, if they are known)."""
     if values.dtype != pl.Duration:
         return
+    values = values.alias("value")  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
     if low is None or high is None:
         physical = values.to_physical()
         low, high = physical.min(), physical.max()
@@ -392,7 +395,7 @@ def _civil(days: int) -> str:
 def date_outside(value: Any, dtype: pl.DataType) -> bool:
     """Whether one typed date or date-time (a Series of one, or its physical value) is outside
     the years 1 to 9999 (in the column's unit, without a zone)."""
-    physical = value.to_physical()[0] if isinstance(value, pl.Series) else value
+    physical = value.alias("value").to_physical()[0] if isinstance(value, pl.Series) else value
     first, last = _limits(dtype)
     return physical is not None and not first <= physical <= last
 
@@ -401,7 +404,7 @@ def dates_outside(values: pl.Series) -> pl.Series:
     """For typed dates or date-times without a time zone (a Series, as read from text): True where
     one is outside the years 1 to 9999, which Python's dates don't reach either."""
     first, last = _limits(values.dtype)
-    physical = values.to_physical()
+    physical = values.alias("value").to_physical()
     return ((physical < first) | (physical > last)).fill_null(False)
 
 
@@ -435,9 +438,9 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     """For numbers read from text: True where the decimal number of a text written with digits
     is infinite (beyond 1.7976931348623157e308), or nearer to 0 than 2.2250738585072014e-308 while
     the text has a digit other than 0 (1e-400 becomes 0). The words nan, inf and infinity are what
-    they say."""
+    they say. The mask is named "outside": a Series method reads a name like ^a.*$ as a pattern."""
     numbers = numbers.alias("number").cast(pl.Float64)
-    outside = pl.repeat(False, numbers.len(), eager=True).alias(texts.name)
+    outside = pl.repeat(False, numbers.len(), eager=True).alias("outside")
     # only an infinite number, 0 or one below the smallest can be one: the texts of those are looked at
     rows = (numbers.is_infinite() | (numbers.abs() < FLOAT_SMALLEST)).fill_null(False).arg_true()
     if not rows.len():

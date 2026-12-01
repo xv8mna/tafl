@@ -301,7 +301,7 @@ def _unshown(value: pl.Series) -> Unshown:
     if dtype in (pl.Date, pl.Datetime):
         zone = f" {dtype.time_zone}" if isinstance(dtype, pl.Datetime) and dtype.time_zone else ""
         local = " in UTC (beyond the years 1 to 9999 in" + zone + ")" if zone else ""
-        return Unshown(ranges.text_of(value.to_physical()[0], dtype) + local)
+        return Unshown(ranges.text_of(value.alias("value").to_physical()[0], dtype) + local)  # a fixed name: see tafl.api.names
     return Unshown("(no text)")
 
 
