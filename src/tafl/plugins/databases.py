@@ -2070,8 +2070,17 @@ _WHOLE_NUMBER_TYPES = {"tinyint", "smallint", "int", "integer", "bigint", "bit"}
 
 def _value_text(values: pl.Series) -> str:
     """The first of ``values`` as an example in a message, as Tafl writes it (0.0000000001, not
-    Python's 1E-10)."""
-    return pl.select(dtypes.text_expr(pl.lit(values.head(1)), values.dtype)).item()
+    Python's 1E-10). A decimal number of more digits (1e308 has 309) with an exponent and up to 15
+    of the digits Tafl shows (a 32-bit number's own), as the grid shows the smallest ones: 1E+308,
+    -1.79769313486232E+308, 1E-300."""
+    text = pl.select(dtypes.text_expr(pl.lit(values.head(1)), values.dtype)).item()
+    if values.dtype.is_float() and len(text.lstrip("-")) > _LONGEST_NUMBER:
+        digits, exponent = f"{decimal.Decimal(text):.14E}".split("E")
+        text = f"{digits.rstrip('0').rstrip('.')}E{exponent}"
+    return text
+
+
+_LONGEST_NUMBER = 40  # characters of a number in a message, also of every value of a decimal(38, s)
 
 
 def _check_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str, str], table: str) -> None:
@@ -2220,7 +2229,7 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
                 f"({kind}), but {source} has longer ones (e.g. {example}). {_wider_decimal(digits, scale)}"
             )
         if held:  # money and smallmoney: their own range
-            raise ActionError(_money_message(target, table, kind, source, str(example)))
+            raise ActionError(_money_message(target, table, kind, source, str(example), max(len(str(abs(low))), len(str(abs(high))))))
         raise ActionError(
             f"The column {target} of {table} ({kind}) can't take whole numbers outside {_BIGINT[0]:,} to {_BIGINT[1]:,}, "
             f"and {source} has some (e.g. {example}). Change the column's type in the database, e.g. to decimal(38, 0)."
@@ -2276,11 +2285,16 @@ def _wider_decimal(needed: int, scale: int) -> str:
     return "Change the column's type in the database, e.g. to float, which keeps about 15 digits."
 
 
-def _money_message(target: str, table: str, kind: str, source: str, example: str) -> str:
+def _money_message(target: str, table: str, kind: str, source: str, example: str, needed: int) -> str:
+    """The message for values beyond a money or smallmoney column, whose longest has ``needed``
+    digits before the point: the advice is a decimal with the 4 decimal places of money, or one
+    with fewer for longer numbers, or a float beyond 38 digits (``_wider_decimal``)."""
     least, most = _MONEY_RANGES[_kind(kind)[0]]
+    scale = 4  # of money
+    advice = f"Change the column's type in the database, e.g. to decimal(38, {scale})."
     return (
         f"The column {target} of {table} holds numbers from {least:,} to {most:,} ({kind}), but {source} has others (e.g. "
-        f"{example}). Change the column's type in the database, e.g. to decimal(38, 4)."
+        f"{example}). {advice if needed + scale <= _MOST_DIGITS else _wider_decimal(needed, scale)}"
     )
 
 
@@ -2319,7 +2333,9 @@ def _fit_decimal_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[st
                 least, most = _MONEY_RANGES[base]
                 beyond = [v for v, r in rounded.items() if not least <= r <= most]
                 if beyond:
-                    raise ActionError(_money_message(target, table, kind, source, _value_text(values.filter(values == beyond[0]))))
+                    example = _value_text(values.filter(values == beyond[0]))
+                    needed = max(_digits_before_point(r) for r in rounded.values())
+                    raise ActionError(_money_message(target, table, kind, source, example, needed))
                 continue
             digits = size - scale  # before the point
             beyond = [v for v, r in rounded.items() if _digits_before_point(r) > digits]
@@ -2335,10 +2351,12 @@ def _fit_decimal_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[st
             if low < least or high > most:
                 example = high if high > most else low
                 held = "0 and 1" if base == "bit" else f"whole numbers from {least:,} to {most:,}"
+                # as the driver passes them (1e38 is 10^38, of 39 digits): a decimal holds up to 38, a float all of them
+                longest = max(_digits_before_point(decimal.Decimal(repr(v))) for v in (low, high))
+                fitting = "float" if longest > _MOST_DIGITS else _fitting_whole_type(int(low), int(high), pl.Int64)
                 raise ActionError(
                     f"The column {target} of {table} holds {held} ({kind}), but {source} has others (e.g. "
-                    f"{_value_text(values.filter(values == example))}). Change the column's type in the database, e.g. to "
-                    f"{_fitting_whole_type(int(low), int(high), pl.Int64)}."
+                    f"{_value_text(values.filter(values == example))}). Change the column's type in the database, e.g. to {fitting}."
                 )
 
 
@@ -2431,7 +2449,8 @@ def _fit_decimals(df: pl.DataFrame, names: dict[str, str], types: dict[str, str]
                 if least <= low and high <= most:
                     continue
                 example = _value_text(column.slice(rounded.arg_max() if high > most else rounded.arg_min(), 1))
-                raise ActionError(_money_message(target, table, kind, source, example))
+                needed = max(_digits_before_point(low), _digits_before_point(high))
+                raise ActionError(_money_message(target, table, kind, source, example, needed))
             digits = size - scale  # before the point
             if max(_digits_before_point(low), _digits_before_point(high)) <= digits:
                 continue

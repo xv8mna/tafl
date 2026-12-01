@@ -446,6 +446,21 @@ def test_sqlite_takes_a_table_of_its_most_columns(tmp_path):
     assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-800:]}"
 
 
+def test_a_long_decimal_number_is_short_in_a_message():
+    """A decimal number of more than 40 characters as Tafl writes it (1e308 has 309 digits) shows in
+    a message with an exponent and up to 15 of its digits, as the grid shows the smallest ones; a
+    32-bit number with its own digits (1E-40, not 9.99994610111476E-41)."""
+    from tafl.plugins.databases import _value_text
+
+    shown = {
+        1e308: "1E+308", -1.7976931348623157e308: "-1.79769313486232E+308", 1e40: "1E+40", 1e-300: "1E-300",
+        1e39: "1" + "0" * 39, 123.5: "123.5", 1e-10: "0.0000000001",  # 40 characters at most: as before
+    }  # fmt: skip
+    assert {value: _value_text(pl.Series([value])) for value in shown} == shown
+    assert _value_text(pl.Series([1e-40], dtype=pl.Float32)) == "1E-40"
+    assert _value_text(pl.Series([0.1], dtype=pl.Float32)) == "0.1"
+
+
 def test_sqlite_exact_decimals_keep_their_digits(db, registry):
     """Exact decimals (e.g. from Parquet or SQL Server) go to SQLite as texts with all their
     digits. A new table gets INTEGER or REAL for them when that keeps every value of the type,
@@ -711,7 +726,7 @@ _NUMBER_LIMITS = [  # the column's type, values it takes, values just beyond, th
     ("decimal(4,2)", [99, -99], [100], _SHORT.format(2, r"decimal\(4,2\)", 100) + r"Make the column wider in the database, e\.g\. decimal\(38, 2\)\.$"),
     ("decimal(4,2)", [99.994, -0.145], [99.995], _SHORT.format(2, r"decimal\(4,2\)", r"99\.995") + r"Make the column wider"),  # 100.00 when rounded
     ("decimal(38,30)", [99_999_999], [10**9], _SHORT.format(8, r"decimal\(38,30\)", 10**9) + r"Change the column's type in the database, e\.g\. to decimal\(38, 28\), which has fewer decimal places\.$"),
-    ("decimal(38,0)", [1e37], [1e40], _SHORT.format(38, r"decimal\(38,0\)", "1" + "0" * 40) + r"Change the column's type in the database, e\.g\. to float, which keeps about 15 digits\.$"),
+    ("decimal(38,0)", [1e37], [1e40], _SHORT.format(38, r"decimal\(38,0\)", r"1E\+40") + r"Change the column's type in the database, e\.g\. to float, which keeps about 15 digits\.$"),
     ("smallmoney", [214_748, -214_748], [214_749], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", 214749)),
     ("smallmoney", [214_748.3647, -214_748.3648], [214_748.36475], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", r"214748\.36475")),
     ("money", [922_337_203_685_477, -922_337_203_685_477], [922_337_203_685_478], _MONEY.format("-922,337,203,685,477.5808", "922,337,203,685,477.5807", "money", 922337203685478)),
@@ -813,6 +828,55 @@ def test_sqlserver_whole_numbers_that_a_float_or_real_column_holds_exactly_are_w
                     registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | _MODES[mode], ctx)
             with ctx.database("server") as db:
                 assert db.read(f"SELECT COUNT(*) AS n FROM {name}").item() == 0, (kind, values.dtype)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+_WHOLE = r"holds whole numbers from -2,147,483,648 to 2,147,483,647 \(int\), but V has others"
+_MONEY_RANGE = r"holds numbers from -922,337,203,685,477\.5808 to 922,337,203,685,477\.5807 \(money\), but V has others"
+_LONG_NUMBERS = [  # the column's type, the values, the message for them, the type it advises
+    ("int", [1e308, 1.0], _WHOLE + r" \(e\.g\. 1E\+308\)\. Change the column's type in the database, e\.g\. to float\.$", "float"),
+    ("bit", [-1.7976931348623157e308, 1.0], r"holds 0 and 1 \(bit\), but V has others \(e\.g\. -1\.79769313486232E\+308\)\. "
+     r"Change the column's type in the database, e\.g\. to float\.$", "float"),
+    ("int", [1e38, 1.0], _WHOLE + r" \(e\.g\. 1(0){38}\)\. Change the column's type in the database, e\.g\. to float\.$", "float"),
+    ("int", [9.99999999999999e37, 1.0], _WHOLE + r" \(e\.g\. 99999999999999900000000000000000000000\)\. Change the column's "
+     r"type in the database, e\.g\. to decimal\(38, 0\)\.$", "decimal(38, 0)"),
+    ("money", [1e36, 1.0], _MONEY_RANGE + r" \(e\.g\. 1(0){36}\)\. Change the column's type in the database, e\.g\. to "
+     r"decimal\(38, 1\), which has fewer decimal places\.$", "decimal(38, 1)"),
+    ("money", [-1e300, 1.0], _MONEY_RANGE + r" \(e\.g\. -1E\+300\)\. Change the column's type in the database, e\.g\. to float, "
+     r"which keeps about 15 digits\.$", "float"),
+    ("money", pl.Series([decimal.Decimal(10**35), decimal.Decimal(1)], dtype=pl.Decimal(38, 0)), _MONEY_RANGE + r" \(e\.g\. 1(0){35}\)\. Change the "
+     r"column's type in the database, e\.g\. to decimal\(38, 2\), which has fewer decimal places\.$", "decimal(38, 2)"),
+    ("int", [1e-300, 1.0], r"holds whole numbers \(int\), but V has decimals \(e\.g\. 1E-300\): they would be cut off\.", "float"),
+]  # fmt: skip
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_the_advice_for_long_numbers_holds_them(registry):
+    """For decimal numbers of 10^38 or more, an int, bit or money column was told to become
+    decimal(38, 0) or decimal(38, 4), which can't hold them, and the example of 1e308 had 309 digits.
+    The advice is a type that holds them (a float beyond 38 digits, a decimal with fewer decimal
+    places for money), and a number of more than 40 characters is shown with an exponent. Changed
+    as the message says, the column takes the values."""
+    ctx, name = _sqlserver()
+    try:
+        for kind, values, message, advised in _LONG_NUMBERS:
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V {kind})")
+            data = pl.DataFrame({"K": [1, 2], "V": values})
+            for mode in ("insert", "upsert"):
+                keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+                with pytest.raises(ActionError, match=rf"^The column V of {name} " + message):
+                    registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+            if kind == "int" and values[0] == 1e-300:
+                continue  # decimals: no type to advise
+            with ctx.database("server") as db:
+                db.execute(f"ALTER TABLE {name} ALTER COLUMN V {advised}")
+            registry.actions["db.export"](data, {"connection": "server", "table": name}, ctx)
+            with ctx.database("server") as db:
+                assert db.read(f"SELECT COUNT(*) AS n FROM {name} WHERE V IS NOT NULL").item() == 2, (kind, advised)
     finally:
         with ctx.database("server") as db:
             db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
