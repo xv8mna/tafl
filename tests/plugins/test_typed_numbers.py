@@ -221,16 +221,22 @@ def readings(monkeypatch) -> list[int]:
     return calls
 
 
-def test_a_step_reads_its_typed_numbers_in_one_query(act, readings):
+def test_a_step_reads_its_typed_numbers_in_one_query(act, readings, monkeypatch):
     """A query for each value took a millisecond or more: Filter rows with 4,000 typed numbers 12 s,
     is one of with 5,000 numbers on 1M rows 14 s, 4,000 rows of Replace in a number column 32 s."""
     amounts = pl.Series([n / 4 for n in range(10)])
     df = pl.DataFrame({"Id": list(range(10)), "Amount": amounts, "Exact": amounts.cast(pl.Decimal(38, 2)), "Text": [str(n) for n in range(10)]})
     conditions = [{"column": "Id", "operator": "=", "value": str(n)} for n in range(4000)]
+    conditions += [{"column": "Id", "operator": ">", "value": f"{n},5"} for n in range(4000)]  # not a whole number
     conditions += [{"column": "Amount", "operator": ">", "value": f"{n},25"} for n in range(4000)]
     conditions += [{"column": "Exact", "operator": "in", "value": ";".join(str(n) for n in range(4000))}]
+    queries = []
+    select = pl.select
+    monkeypatch.setattr(pl, "select", lambda *a, **k: queries.append(1) or select(*a, **k))
     assert act("rows.filter", df, {"conditions": conditions, "match": "any"}).height == 10
-    assert readings == [8000]  # the different texts
+    assert readings == [12000]  # the different texts
+    assert len(queries) < 10  # nor any other query for each value (the range of a column's type, for example)
+    monkeypatch.setattr(pl, "select", select)
     readings.clear()
     texts = [{"column": "Text", "operator": ">", "value": f"{n},5"} for n in range(4000)]  # a hint: they would be numbers
     ctx = StubContext()
