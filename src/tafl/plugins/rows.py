@@ -99,6 +99,8 @@ def filter_rows(df, p, ctx):
     """
     schema = df.schema  # once: Polars makes it anew for every call, with all columns (seconds for thousands)
     typed: dict[tuple[Any, ...], Any] = {}  # each typed value read once for each type of column (see _typed)
+    _read_numbers(_typed_numbers(p.conditions, schema), typed)  # all numbers in one query, before the conditions
+    _read_kinds(_compared_texts(p.conditions, schema), typed)  # and what the values compared with texts would be
     # contains, starts and ends on decimal numbers: their text runs Python (see _decimal_tests)
     decimal = [
         index
@@ -223,6 +225,8 @@ def fill(df, p, ctx):
     only written once), the value below, or a fixed value. Empty text counts as empty."""
     schema = df.schema  # once: Polars makes it anew for every call, with all columns (seconds for thousands)
     typed: dict[tuple[Any, ...], Any] = {}  # the fixed value read once for each type of column (see _typed)
+    if p.method == "value":  # for all types of number columns in one query
+        _read_numbers([(p.value, schema[name]) for name in p.columns if name in schema and schema[name].is_numeric()], typed)
     updates = []
     for name in dict.fromkeys(p.columns):  # a column named twice (in a project file) is filled once
         dtype = schema[name]
@@ -265,7 +269,7 @@ def fill(df, p, ctx):
                     f"'{p.value}' doesn't fit column '{name}': with it the column holds decimal numbers, which keep "
                     f"about 15 digits, but it has longer whole numbers (e.g. {rounded} would become {int(float(rounded))})"
                 )
-            if (becomes := _rounded_typed(p.value, value, dtype)) is not None:
+            if (becomes := _rounded_typed(p.value, value, dtype, typed)) is not None:
                 raise ActionError(
                     f"'{p.value}' doesn't fit column '{name}': with it the column holds decimal numbers, which keep "
                     f"about 15 digits, so it would become {becomes}"
@@ -320,9 +324,7 @@ def _condition(
         column = column.str.to_lowercase()
 
     if op in ("in", "not_in"):
-        items = [item.strip() for item in re.split(r"[;\n]", c.value) if item.strip()]
-        if isinstance(c.value, parameters.DateTimeText):  # a date-time parameter alone: its value goes with it (see _literal)
-            items = [parameters.DateTimeText(items[0], c.value.value)]
+        items = _items(c.value)
         values = [i.lower() if text_column and not case_sensitive else _typed(i, dtype, c.column, typed) for i in items]
         if isinstance(dtype, pl.Decimal):  # values the column can't hold aren't in it
             values = [v for v in (_on_scale(v, dtype.scale) for v in values) if v is not None]
@@ -337,7 +339,7 @@ def _condition(
         return found if op == "in" else (~found).fill_null(True)
 
     if text_column:
-        if op in (">", ">=", "<", "<=") and warn is not None and (kind := _reads_as(c.value)) is not None:
+        if op in (">", ">=", "<", "<=") and warn is not None and (kind := _kind(c.value, typed)) is not None:
             shown = c.value.strip()
             how = "change the column's type before this step (Change type / format)"
             if kind == "time":  # Change type makes no times: a formula does
@@ -351,7 +353,7 @@ def _condition(
     else:
         value = _typed(c.value, dtype, c.column, typed)
         if dtype.is_integer() and not _holds(dtype, value):  # no whole number the column holds: with all its digits
-            exact = dtypes.parse_decimal(c.value.strip(), dtypes.decimal_separator(c.value.strip()))
+            exact = _exact(c.value, typed)
             if exact is not None:
                 compared = _whole_comparison(column, op, exact, dtype)
                 return compared.fill_null(True) if op == "!=" else compared
@@ -617,16 +619,15 @@ def _rounded_with(values: pl.Series, value: Any) -> int | None:
     return rounded[0] if rounded.len() else None
 
 
-def _rounded_typed(text: str, value: Any, dtype: pl.DataType) -> int | str | None:
+def _rounded_typed(text: str, value: Any, dtype: pl.DataType, typed: dict[tuple[Any, ...], Any] | None = None) -> int | str | None:
     """What a typed number ``value`` becomes when it makes a whole-number column decimal numbers
     (Float64) and they can't keep it, as ``_rounded_with`` checks the column's values:
     12345678901234567891 becomes 12345678901234567168, 1234567890123456.78 becomes
     1234567890123456.8 (as the cell shows it). None when it stays as it is, also when the cell
-    shows it as it was typed (0.1, 10 followed by 37 zeros)."""
-    typed = text.strip()
+    shows it as it was typed (0.1, 10 followed by 37 zeros). ``typed``: see ``_exact``."""
     if not dtype.is_integer() or not isinstance(value, float) or not abs(value) < float("inf"):
         return None
-    exact = dtypes.parse_decimal(typed, dtypes.decimal_separator(typed))
+    exact = _exact(text, typed)
     if exact is None or exact in (Decimal(value), Decimal(repr(value))):
         return None
     return int(value) if value.is_integer() else pl.select(dtypes.text_expr(pl.lit(value), pl.Float64)).item()
@@ -634,16 +635,95 @@ def _rounded_typed(text: str, value: Any, dtype: pl.DataType) -> int | str | Non
 
 def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None) -> Any:
     """``_literal``, kept in ``typed`` for the next column of the same type: reading a value takes
-    Polars a millisecond or more, and a step can have thousands of columns."""
+    Polars a millisecond or more, and a step can have thousands of columns (``_read_numbers``
+    reads the numbers of a step before, all at once)."""
     if typed is None:
         return _literal(text, dtype, column)
-    # a date-time parameter (DateTimeText) is a moment: not the same as its text, and the first of two moments
-    # with one local time (its fold, in the hour that a clock change repeats) not the same as the second
-    fold = text.value.fold if isinstance(text, parameters.DateTimeText) else None
-    key = (type(text), text, fold, dtype)
+    key = _key(text, dtype)
     if key not in typed:
         typed[key] = _literal(text, dtype, column)
+    if typed[key] is _NOT_A_NUMBER:  # read with the others: it stops the step where it is used first
+        raise ActionError(_not_a_number(text, column))
     return typed[key]
+
+
+def _key(text: str, dtype: pl.DataType) -> tuple[Any, ...]:
+    """The key of a typed value in ``typed`` (see ``_typed``): a date-time parameter (DateTimeText) is
+    a moment: not the same as its text, and the first of two moments with one local time (its fold,
+    in the hour that a clock change repeats) not the same as the second."""
+    fold = text.value.fold if isinstance(text, parameters.DateTimeText) else None
+    return (type(text), text, fold, dtype)
+
+
+_NOT_A_NUMBER = object()  # in ``typed``: a text that ``_read_numbers`` couldn't read as a number
+
+
+def _not_a_number(text: str, column: str) -> str:
+    return f"'{text}' is not a number (column '{column}')"
+
+
+def _typed_numbers(conditions: list[Any], schema: pl.Schema) -> list[tuple[str, pl.DataType]]:
+    """The values of the ``conditions`` that ``_condition`` reads as numbers of their columns, with
+    the columns' types (for ``_read_numbers``)."""
+    found = []
+    for c in conditions:
+        dtype = schema.get(c.column)
+        if dtype is None or not dtype.is_numeric() or c.operator in ("empty", "not_empty", *_TEXT_OPERATORS):
+            continue
+        found += [(item, dtype) for item in _items(c.value)] if c.operator in ("in", "not_in") else [(c.value, dtype)]
+    return found
+
+
+def _items(value: str) -> list[str]:
+    """The values of is one of and is none of: separated with ; or line breaks."""
+    items = [item.strip() for item in re.split(r"[;\n]", value) if item.strip()]
+    if isinstance(value, parameters.DateTimeText):  # a date-time parameter alone: its value goes with it (see _literal)
+        items = [parameters.DateTimeText(items[0], value.value)]
+    return items
+
+
+def _read_numbers(wanted: list[tuple[str, pl.DataType]], typed: dict[tuple[Any, ...], Any]) -> None:
+    """``_typed`` of values typed for number columns (text and the column's type), all read in one
+    query (``dtypes.parse_typed_numbers``) and kept in ``typed``: 4,000 of them took 12 s one at a
+    time. A text that is no number is kept as such; it stops the step where it is used first, as
+    when it was read there. The text of each number is kept too (see ``_exact``)."""
+    wanted = [(text, dtype) for text, dtype in wanted if (type(text), text, dtype) not in typed]
+    texts = list(dict.fromkeys(text.strip() for text, _ in wanted))
+    if not texts:
+        return
+    read = dtypes.parse_typed_numbers(texts)
+    numbers = dict(zip(texts, read["number"], strict=True))
+    plain = dict(zip(texts, read["plain"], strict=True))
+    for value in texts:
+        typed[("plain", value)] = plain[value]
+    for text, dtype in wanted:
+        typed[_key(text, dtype)] = _number(numbers[text.strip()], plain[text.strip()], dtype)
+
+
+def _number(number: float | None, plain: str | None, dtype: pl.DataType) -> Any:
+    """A number typed for a column of numbers (see ``_literal``), from its decimal number ``number``
+    and the text ``plain`` that it was read from (``dtypes.parse_typed_numbers``), as the column's
+    type compares it: an exact decimal for exact decimals, a whole number with all its digits for
+    whole numbers; ``_NOT_A_NUMBER`` for a text that is no number."""
+    if number is None:
+        return _NOT_A_NUMBER
+    if isinstance(dtype, pl.Decimal):  # exact decimals: all digits
+        exact = dtypes.exact_decimal(plain)
+        return number if exact is None else exact
+    if dtype.is_integer() and number.is_integer():  # all digits, also beyond 15
+        whole = _whole(dtypes.exact_decimal(plain), dtype)
+        return number if whole is None else whole
+    return number
+
+
+def _exact(text: str, typed: dict[tuple[Any, ...], Any] | None) -> Decimal | None:
+    """A typed number (without the spaces around it) as an exact decimal with all its digits, as
+    ``dtypes.parse_decimal`` reads it; None when it is no number. From ``typed`` when
+    ``_read_numbers`` read it."""
+    value = text.strip()
+    if typed is not None and ("plain", value) in typed:
+        return dtypes.exact_decimal(typed[("plain", value)])
+    return dtypes.parse_decimal(value, dtypes.decimal_separator(value))
 
 
 def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
@@ -659,16 +739,11 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
     value = text.strip()
     if dtype == pl.String:
         return text
-    if dtype.is_numeric():
-        number = dtypes.parse_numbers(pl.Series([value]), dtypes.decimal_separator(value))[0]
-        if number is None:
-            raise ActionError(f"'{text}' is not a number (column '{column}')")
-        if isinstance(dtype, pl.Decimal):  # exact decimals: all digits
-            exact = dtypes.parse_decimal(value, dtypes.decimal_separator(value))
-            return number if exact is None else exact
-        if dtype.is_integer() and number.is_integer():  # all digits, also beyond 15
-            whole = _whole(value, dtype)
-            return number if whole is None else whole
+    if dtype.is_numeric():  # as _read_numbers reads many
+        read = dtypes.parse_typed_numbers([value])
+        number = _number(read["number"][0], read["plain"][0], dtype)
+        if number is _NOT_A_NUMBER:
+            raise ActionError(_not_a_number(text, column))
         return number
     if dtype == pl.Date or dtype == pl.Datetime:
         if value.lower() in ("today", "heute"):
@@ -952,10 +1027,10 @@ def _formula_text(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
-def _whole(value: str, dtype: pl.DataType) -> int | None:
-    """A typed whole number with all its digits. None when it has decimal places, or when neither
-    an Int64 nor the column can hold it: it is then beyond all values of the column."""
-    number = dtypes.parse_decimal(value, dtypes.decimal_separator(value))
+def _whole(number: Decimal | None, dtype: pl.DataType) -> int | None:
+    """A typed whole number (as an exact decimal) with all its digits. None when it has decimal
+    places, or when neither an Int64 nor the column can hold it: it is then beyond all values of
+    the column."""
     if number is None or number != number.to_integral_value():
         return None
     if -(2**63) <= number < 2**63:
@@ -964,6 +1039,7 @@ def _whole(value: str, dtype: pl.DataType) -> int | None:
     return int(number) if low <= number <= high else None
 
 
+@functools.lru_cache(maxsize=32)  # a query: once for each type, not for each of thousands of conditions
 def _limits(dtype: pl.DataType) -> tuple[int, int]:
     """The lowest and the highest value of a whole-number column."""
     return pl.select(low=dtype.min(), high=dtype.max()).row(0)
@@ -976,16 +1052,37 @@ def _holds(dtype: pl.DataType, value: Any) -> bool:
     return isinstance(value, int) and low <= value <= high
 
 
-@functools.lru_cache(maxsize=256)  # a step can compare thousands of columns with one value
-def _reads_as(text: str) -> str | None:
+_ORDERING = (">", ">=", "<", "<=")
+
+
+def _compared_texts(conditions: list[Any], schema: pl.Schema) -> list[str]:
+    """The values that ``_condition`` compares with text columns by their order (>, >=, <, <=): it
+    says when one would be a date, a time or a number in a column of them (see ``_kind``)."""
+    return [c.value for c in conditions if c.operator in _ORDERING and schema.get(c.column) == pl.String]
+
+
+def _read_kinds(texts: list[str], typed: dict[tuple[Any, ...], Any]) -> None:
+    """``_kind`` of the ``texts``, all read at once and kept in ``typed``: 4,000 of them took 16 s
+    one at a time."""
+    texts = [text for text in dict.fromkeys(texts) if ("kind", text) not in typed]
+    if not texts:
+        return
+    values = [text.strip() for text in texts]
+    dates = dtypes.parse_dates(pl.Series([_spaced(value) for value in values], dtype=pl.String))  # 2025-12-31T08:30 too
+    times = dtypes.parse_times(pl.Series(values, dtype=pl.String))
+    numbers = dtypes.parse_typed_numbers(values)["number"]
+    for text, value, date, time, number in zip(texts, values, dates, times, numbers, strict=True):
+        kind = "date" if date is not None else "time" if time is not None else None
+        if kind is None and re.search("[0-9]", value) and number is not None:  # nan, inf, infinity have no digit
+            kind = "number"
+        typed[("kind", text)] = kind
+
+
+def _kind(text: str, typed: dict[tuple[Any, ...], Any] | None) -> str | None:
     """What a typed value would be in a column of dates, times or numbers: "date" (31.03.2026, also
     with a time), "time" (08:30, 8:30:15) or "number" (-16, 1.234,5); None for other text, also for
-    the words that Polars reads as numbers (nan, inf, infinity): a number has a digit."""
-    value = text.strip()
-    if dtypes.parse_dates(pl.Series([_spaced(value)]))[0] is not None:
-        return "date"
-    if dtypes.parse_times(pl.Series([value]))[0] is not None:
-        return "time"
-    if not re.search("[0-9]", value):
-        return None
-    return "number" if dtypes.parse_numbers(pl.Series([value]), dtypes.decimal_separator(value))[0] is not None else None
+    the words that Polars reads as numbers (nan, inf, infinity): a number has a digit. From
+    ``typed`` when ``_read_kinds`` read it with the other values of the step."""
+    typed = {} if typed is None else typed
+    _read_kinds([text], typed)
+    return typed[("kind", text)]

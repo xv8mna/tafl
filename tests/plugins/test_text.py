@@ -588,11 +588,11 @@ def test_a_stop_takes_effect_while_replace_reads_the_rows_for_a_second_type_of_c
     cancel, calls = threading.Event(), []
     read = text_plugin._typed_pairs
 
-    def stop_in_the_second_reading(pairs, dtype):
+    def stop_in_the_second_reading(pairs, dtype, *more):
         calls.append(f"read for {dtype}")
         if sum(call.startswith("read") for call in calls) == 2:
             cancel.set()  # Stop while the rows are read for the second type
-        result = read(pairs, dtype)
+        result = read(pairs, dtype, *more)
         calls.append("returned")
         return result
 

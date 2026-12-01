@@ -14,7 +14,7 @@ import datetime as dt
 import functools
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal
 
@@ -157,12 +157,42 @@ def parse_decimal(text: str, decimal: str = ",") -> Decimal | None:
     """One number typed as text -> an exact decimal (Python's Decimal), e.g. to compare it with
     a Decimal column: it keeps all the digits, ``parse_numbers`` about 15. None when the text
     isn't a number."""
-    plain = _apply(pl.Series([text], dtype=pl.String), _number_text(_VALUE, decimal))[0]
+    return exact_decimal(_apply(pl.Series([text], dtype=pl.String), _number_text(_VALUE, decimal))[0])
+
+
+def exact_decimal(plain: str | None) -> Decimal | None:
+    """A number as ``parse_typed_numbers`` writes it ("plain": 1234.5, -1e5) -> an exact decimal
+    with all its digits (1e5 as 100000), as ``parse_decimal`` reads a text. None when it isn't a
+    finite number. Python alone, no query."""
     try:
         number = Decimal(plain)
     except (ArithmeticError, TypeError, ValueError):  # not a number
         return None
     return Decimal(format(number, "f")) if number.is_finite() else None  # 1e5 as 100000
+
+
+def parse_typed_numbers(texts: Sequence[str]) -> pl.DataFrame:
+    """Numbers typed into the settings of steps (a value of Filter rows, Fill empty values or
+    Replace), all read in one query: one row per text, with "number" (a decimal number, as
+    ``parse_numbers`` reads it), "integer" (a whole number, as ``parse_integers``) and "plain" (the
+    number as it is read: without spaces, currency signs and thousands separators, with a leading
+    minus and a point; ``exact_decimal`` makes it an exact decimal, as ``parse_decimal`` reads the
+    text). Each text has its own decimal separator (see ``decimal_separator``), from the text as it
+    is; the number is read without the spaces around it (Python's ``str.strip``). Empty values where
+    a text is no number. A query for each value took a millisecond or more: thousands of values in
+    a step took seconds."""
+    values = [str(text) for text in texts]
+    read = pl.DataFrame(
+        [pl.Series("value", values, dtype=pl.String), pl.Series("stripped", [value.strip() for value in values], dtype=pl.String)]
+    ).select(
+        bare=_bare_number(pl.col("value")),
+        comma=_number_text(pl.col("stripped"), ","),
+        point=_number_text(pl.col("stripped"), "."),
+    )
+    plain = [comma if _separator(bare or "") == "," else point for bare, comma, point in read.iter_rows()]
+    return pl.DataFrame([pl.Series("plain", plain, dtype=pl.String)]).select(
+        number=pl.col("plain").cast(pl.Float64, strict=False), integer=_integer(pl.col("plain")), plain=pl.col("plain")
+    )
 
 
 def parse_integers(s: pl.Series, decimal: str = ",") -> pl.Series:
@@ -566,8 +596,12 @@ def decimal_separator(text: str) -> str:
     1.0000 are decimals, 1.000 and 1.234.567 thousands). That is decided without spaces, currency
     signs and a minus at the end, as the number is read (-€1.000, 1.000 € and 1.000- are -1000,
     1000 and -1000, as 1.000 is 1000). The result goes to ``parse_numbers``, ``parse_decimal`` and
-    ``parse_integers``."""
-    value = _apply(pl.Series([text], dtype=pl.String), _bare_number(_VALUE))[0] or ""
+    ``parse_integers``; ``parse_typed_numbers`` reads many typed numbers in one query."""
+    return _separator(_apply(pl.Series([text], dtype=pl.String), _bare_number(_VALUE))[0] or "")
+
+
+def _separator(value: str) -> str:
+    """``decimal_separator`` of a number from ``_bare_number``."""
     comma, point = value.rfind(","), value.rfind(".")
     if comma >= 0 and point >= 0:
         return "," if comma > point else "."

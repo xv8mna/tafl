@@ -55,6 +55,7 @@ def replace(df, p, ctx):
         pairs = written
     schema = dict(df.schema)  # made once: for a wide table that takes a while (a date-time column can get a finer unit)
     typed = {}  # Whole cell value: the values of the pairs in the type of a column, None when one doesn't fit
+    read = {}  # the numbers of the pairs, read once for all types of columns (see _numbers)
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
         units = {}  # of a type of date-time column: another unit that its new values need, with the first of them
@@ -62,7 +63,7 @@ def replace(df, p, ctx):
         for name in columns:
             if (dtype := schema[name]) != pl.String:
                 if dtype not in kinds:
-                    kinds[dtype] = _typed_pairs(_each(pairs, ctx), dtype)
+                    kinds[dtype] = _typed_pairs(_each(pairs, ctx), dtype, read)
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
                         _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
@@ -73,8 +74,9 @@ def replace(df, p, ctx):
         df = _new_units(df, schema, changed)
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
+        misfits = {}  # the first value that doesn't fit, for each type of column (see _made_text)
         for name in columns:
-            if schema[name] != pl.String and typed[name] is None and (warning := _made_text(name, schema[name], _each(pairs, ctx))):
+            if schema[name] != pl.String and typed[name] is None and (warning := _made_text(name, schema[name], _each(pairs, ctx), misfits, read)):
                 ctx.warn(warning)
         return _replace_whole_values(df, columns, schema, typed, pairs, p.case_sensitive, ctx)
     for start in range(0, len(pairs), _ROWS_AT_ONCE):  # each group on the result of the rows before it
@@ -208,21 +210,35 @@ def _with_texts(df: pl.DataFrame, names: list[str], schema: pl.Schema, step: str
 _A_VALUE = {"integer": "an integer", "number": "a number", "date": "a date", "date-time": "a date-time", "true/false": "true or false"}
 
 
-def _made_text(name: str, dtype: pl.DataType, pairs) -> str | None:
+def _made_text(name: str, dtype: pl.DataType, pairs, misfits: dict | None = None, read: dict | None = None) -> str | None:
     """The warning when Replace of whole values makes the column ``name`` (of type ``dtype``)
     text: a Find or Replace with isn't a value of its type, or the type is one that the step
-    doesn't keep. None for categories: their type is called text already."""
+    doesn't keep. None for categories: their type is called text already. ``misfits``: the first
+    value that doesn't fit, kept for each type of column (thousands of columns can have one);
+    ``read``: see ``_numbers``."""
     label = dtypes.type_label(dtype)
     if label == "text":
         return None
     if label not in _A_VALUE:  # a time, a time span, binary values, an empty column, ...
         return f"'{name}' was converted to text: Replace keeps the type only of numbers, dates, date-times and true/false values"
-    for text in (text for pair in pairs for text in pair if text.strip()):
-        if _typed_pairs([(text, "")], dtype) is None:
-            if isinstance(dtype, pl.Decimal) and dtypes.parse_decimal(text.strip(), dtypes.decimal_separator(text)) is not None:
-                return f"'{name}' was converted to text because '{text}' has more digits than the column's exact decimals hold"
-            return f"'{name}' was converted to text because '{text}' isn't {_A_VALUE[label]}"
-    return f"'{name}' was converted to text"
+    misfits = {} if misfits is None else misfits
+    if dtype not in misfits:
+        misfits[dtype] = _misfit([text for pair in pairs for text in pair if text.strip()], dtype, read)
+    text = misfits[dtype]
+    if text is None:
+        return f"'{name}' was converted to text"
+    if isinstance(dtype, pl.Decimal) and dtypes.parse_decimal(text.strip(), dtypes.decimal_separator(text)) is not None:
+        return f"'{name}' was converted to text because '{text}' has more digits than the column's exact decimals hold"
+    return f"'{name}' was converted to text because '{text}' isn't {_A_VALUE[label]}"
+
+
+def _misfit(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> str | None:
+    """The first of the ``texts`` (not empty) that isn't a value of the type ``dtype``; numbers are
+    read all at once (``read``: see ``_numbers``)."""
+    if dtype.is_numeric():
+        numbers = _numbers(texts, dtype, read)
+        return next((text for text in texts if numbers[text] is None), None)
+    return next((text for text in texts if _typed_pairs([(text, "")], dtype) is None), None)
 
 
 def _replace_whole_values(
@@ -565,11 +581,14 @@ def _replace_whole(
     return branches.otherwise(otherwise)
 
 
-def _typed_pairs(pairs, dtype: pl.DataType):
+def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None):
     """Find/replace values converted to the column type, or None if one doesn't fit. In a column
-    with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``)."""
+    with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``).
+    ``read``: see ``_numbers``."""
     if not (dtype.is_numeric() or dtype in (pl.Date, pl.Datetime, pl.Boolean)):
         return None
+    pairs = list(pairs)
+    numbers = _numbers([text for pair in pairs for text in pair], dtype, read) if dtype.is_numeric() else {}
     result = []
     for find, new in pairs:
         converted = []
@@ -577,16 +596,9 @@ def _typed_pairs(pairs, dtype: pl.DataType):
             if text.strip() == "":
                 converted.append(None)
                 continue
-            series = pl.Series([text.strip()])
-            decimal = dtypes.decimal_separator(text)  # as in Filter rows and Fill: 1.000 is 1000, 1.5 one and a half
-            if isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
-                value = dtypes.parse_decimal(text.strip(), decimal)
-                if value is not None and not _fits(value, dtype):
-                    value = None
-            elif dtype.is_numeric():
-                value = dtypes.parse_numbers(series, decimal)[0]
-                if value is not None and dtype.is_integer():  # all digits, also beyond 15
-                    value = dtypes.parse_integers(series, decimal)[0] if value.is_integer() else None
+            series = None if dtype.is_numeric() else pl.Series([text.strip()])  # numbers: read above, all at once
+            if dtype.is_numeric():
+                value = numbers[text]
             elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
                 day = _spaced(text.strip())
                 value = None if ":" in day and _time_of_day(day) else dtypes.parse_dates(pl.Series([day]))[0]
@@ -603,6 +615,30 @@ def _typed_pairs(pairs, dtype: pl.DataType):
             converted.append(value)
         result.append(tuple(converted))
     return result
+
+
+def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> dict[str, object]:
+    """The numbers typed in Find and Replace with (``texts``) in the type ``dtype`` of a column of
+    numbers, read all at once (one at a time, 4,000 rows took 32 s), as in Filter rows and Fill
+    empty values: 1.000 is 1000, 1.5 one and a half. None for a text that isn't a value of the type
+    (the column becomes text); empty texts are left out. ``read``: the texts read so far in the step
+    (``dtypes.parse_typed_numbers``), for the columns of other types."""
+    read = {} if read is None else read
+    texts = [text for text in dict.fromkeys(texts) if text.strip()]
+    if missing := [text for text in texts if text not in read]:
+        parsed = dtypes.parse_typed_numbers(missing)
+        read.update(zip(missing, zip(parsed["number"], parsed["integer"], parsed["plain"], strict=True), strict=True))
+    found: dict[str, object] = {}
+    for text in texts:
+        number, whole, plain = read[text]
+        if isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
+            value = dtypes.exact_decimal(plain)
+            found[text] = value if value is not None and _fits(value, dtype) else None
+        elif dtype.is_integer():  # all digits, also beyond 15
+            found[text] = whole if number is not None and number.is_integer() else None
+        else:
+            found[text] = number
+    return found
 
 
 def _fits(value, dtype: pl.Decimal) -> bool:

@@ -504,6 +504,38 @@ def test_the_decimal_separator_of_a_typed_number(text, number):
     assert dtypes.parse_decimal(text, dtypes.decimal_separator(text)) == Decimal(str(number))
 
 
+TYPED = [
+    "1.000", "1.234.567", "-1.000", " 1.000 ", "1.5", "1.0000", "0.500", "1,5", "1,000", "1.234,5", "1,234.5", "7", "-€1.000",
+    "1.000 €", "1.000-", "€ 1.234,5", "$1,234.5", "1e3", "-1,5e2", "1e400", "1e-400", "9223372036854775807", "9223372036854775808",
+    "18446744073709551615", "12345678901234567890123,45", "0,1", ",5", "", " ", "x", "1x", "nan", "inf", "1_000", "١٢٣",
+    "\x1c1.000", "1 000", "3--", "1.2.3",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("strip", [True, False])
+def test_typed_numbers_are_read_all_at_once_as_one_at_a_time(strip):
+    """parse_typed_numbers reads what decimal_separator, parse_numbers, parse_integers and parse_decimal
+    read of each text, in one query: the separator from the text as it is, the number without the spaces
+    around it (Python's strip, which takes control characters at the ends too)."""
+    texts = [text.strip() for text in TYPED] if strip else TYPED
+    read = dtypes.parse_typed_numbers(texts)
+    assert read.columns == ["number", "integer", "plain"] and read.height == len(texts)
+    for text, number, integer, plain in zip(texts, read["number"], read["integer"], read["plain"], strict=True):
+        decimal = dtypes.decimal_separator(text)
+        one = pl.Series([text.strip()])
+        expected = dtypes.parse_numbers(one, decimal)[0]
+        assert number == expected or (number != number and expected != expected), text  # NaN as NaN
+        assert integer == dtypes.parse_integers(one, decimal)[0], text
+        assert str(dtypes.exact_decimal(plain)) == str(dtypes.parse_decimal(text.strip(), decimal)), text  # also 1.50 as 1.50
+    assert dtypes.parse_typed_numbers([]).height == 0
+
+
+def test_the_exact_decimal_of_a_read_number():
+    assert dtypes.exact_decimal("1e5") == Decimal(100000) and str(dtypes.exact_decimal("1e5")) == "100000"
+    assert str(dtypes.exact_decimal("-1.50")) == "-1.50"
+    assert [dtypes.exact_decimal(text) for text in ("inf", "nan", "", "x", None)] == [None] * 5
+
+
 def test_rounded_to_whole_of_exact_decimals_near_their_38_digits():
     """Polars rounds an exact decimal in its own type: -9999999999999999999999999999.9999999999 of
     a decimal(38, 10) would need 39 digits, and stopped with "overflow in decimal rounding"."""

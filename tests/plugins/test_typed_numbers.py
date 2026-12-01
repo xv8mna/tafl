@@ -1,0 +1,253 @@
+"""Numbers typed into Filter rows, Fill empty values and Replace (Whole cell value): the results of
+0.7.0 for a list of typed numbers in columns of 7 number types are kept in a file
+(``golden_typed_numbers.json``: "results"), with the planned changes since then ("changed"). Since
+0.7.1 a step reads all its typed numbers in one query (4,000 of them took 12 to 32 s one at a
+time): the results stay the same.
+
+For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
+this file: it writes the current results into the file, with no changes."""
+
+import json
+import os
+import re
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from tafl.api import ActionError, dtypes
+from tafl.api.testing import StubContext
+
+GOLDEN = Path(__file__).resolve().parent / "golden_typed_numbers.json"
+UPDATE = "TAFL_UPDATE_GOLDEN"
+
+TEXTS = [
+    # whole numbers, also beyond the types of the columns
+    "0", "7", "-1", "+1", "300", "-129", "1000", "9007199254740993", "9223372036854775807", "9223372036854775808",
+    "-9223372036854775809", "18446744073709551615", "18446744073709551616", "170141183460469231731687303715884105727",
+    "340282366920938463463374607431768211456", "1" + "0" * 40,
+    # decimal numbers, with either separator
+    "1,5", "1.5", "-1,5", ",5", ".5", "5,", "0,1", "0.1", "1234,5", "1234.50", "1234567890123456,78",
+    "0.1234567890123456789", "9223372036854775806,5", "1.00000000000000001", "7,00", "7.000001",
+    # exact decimals with many digits
+    "1,50", "1234.567", "12345678901234567890123456789012345,67", "123456789012345678901234567890123456789", "0.001",
+    "-3,00", "99999999,99",
+    # thousands separators
+    "1.000", "1,000", "1.0000", "1.234,5", "1,234.5", "1.234.567", "1,234,567.89", "1 000", "1 000", "1 234,5",
+    "12.345", "0.500", "1.000-",
+    # currency signs and signs
+    "€7", "7 €", "-€3,00", "$1.234,50", "£12.50", "3,00-", "--3", "+-3", "€", "-",
+    # exponents
+    "1e3", "1E3", "1e+3", "1e-3", "-1.5e2", "1,5e2", "1e18", "1e19", "1e20", "1e308", "1e309", "1e400", "-1e400",
+    "1e-400", "0e400", "5e-324", "1.55e1",
+    # empty and other text
+    "", " ", "\t", " 7 ", "x", "1x", "1,2,3", "1.2.3", "nan", "inf", "-inf", "infinity", "1_000", "١٢٣",
+    "\x1c1.000", "01067", "0x10", "1\n000",
+]
+
+# The values of the column of each type; the first is empty, for Fill empty values
+COLUMNS = {
+    "Int64": pl.Series([None, 0, 1, -1, 7, 300, 1000, 1500, 1234, 9007199254740993, 2**63 - 1, -(2**63)], dtype=pl.Int64),
+    "UInt8": pl.Series([None, 0, 1, 7, 200, 255], dtype=pl.UInt8),
+    "UInt64": pl.Series([None, 0, 1, 7, 1000, 2**63 - 1, 2**63, 2**64 - 1], dtype=pl.UInt64),
+    "Int128": pl.Series([None, 0, 1, -1, 7, 1000, 2**63, 2**64 - 1, 2**100, 2**127 - 1, -(2**127)], dtype=pl.Int128),
+    "Float64": pl.Series([None, 0.0, 1.0, 1.5, -1.5, 0.1, 7.0, 1000.0, 1234.5, 1e18, 1e308, float("inf"), 5e-324], dtype=pl.Float64),
+    "Decimal(38, 2)": pl.Series(
+        [None, *(Decimal(v) for v in ("0", "1", "1.5", "-1.5", "0.1", "7", "1000", "1234.5", "-3", "1234567890123456.78"))],
+        dtype=pl.Decimal(38, 2),
+    ),
+    "Decimal(10, 0)": pl.Series([None, *(Decimal(v) for v in ("0", "1", "7", "1000", "1234", "9999999999", "-9999999999"))], dtype=pl.Decimal(10, 0)),
+}
+
+OPERATIONS = ("=", ">", "in", "fill", "find", "new")  # the order of the results of a text in the file
+
+
+def shown(value) -> str:
+    """A value of a result, with its kind: 7, 7.0, d7.00 (an exact decimal), '7' (a text)."""
+    if isinstance(value, Decimal):
+        return f"d{value}"
+    return repr(value)
+
+
+def settings(operation: str, text: str, columns: list[str]) -> tuple[str, dict]:
+    """The step that uses ``text`` in the ``columns``: Filter rows (=, >, is one of the text and 7, any
+    condition), Fill empty values, or Replace (Find the text and Replace with 7; or Find 1 and
+    Replace with the text)."""
+    if operation in ("=", ">", "in"):
+        value = f"{text}; 7" if operation == "in" else text
+        return "rows.filter", {"conditions": [{"column": c, "operator": operation, "value": value} for c in columns], "match": "any"}
+    if operation == "fill":
+        return "rows.fill", {"columns": columns, "method": "value", "value": text}
+    pair = {"find": text, "replace": "7"} if operation == "find" else {"find": "1", "replace": text}
+    return "text.replace", {"columns": columns, "match": "whole", "replacements": [pair]}
+
+
+def run(act, operation: str, text: str, frame: pl.DataFrame, columns: list[str]) -> tuple[pl.DataFrame | str, list[str]]:
+    """The step's result and warnings, or the message that stopped it."""
+    action, params = settings(operation, text, columns)
+    ctx = StubContext()
+    try:
+        return act(action, frame, params, ctx), ctx.warnings
+    except ActionError as e:
+        return f"stop: {e}", []
+    except Exception as e:  # noqa: BLE001 - in 0.7.0 Polars' own words stopped some steps
+        return f"error: {type(e).__name__}", []
+
+
+def described(operation: str, values: pl.Series, out: pl.DataFrame, rows: pl.Series | None, warnings: list[str]) -> str:
+    """A result as the file keeps it: the rows that Filter rows keeps, or the type and the changed
+    values of Fill empty values and Replace; with the warnings."""
+    notes = "".join(f" | {warning}" for warning in warnings)
+    if operation in ("=", ">", "in"):
+        return "rows " + " ".join(str(n) for n in rows) + notes
+    new = out.head(values.len())
+    if new.dtype == pl.String:  # as text: the cells whose text is another one
+        changed = [(n, v) for n, (old, v) in enumerate(zip(values, new, strict=True)) if v != (None if old is None else str(old))]
+    else:
+        changed = [(n, v) for n, (old, v) in enumerate(zip(values, new, strict=True)) if shown(v) != shown(old)]
+    return f"{new.dtype} " + " ".join(f"{n}={shown(v)}" for n, v in changed) + notes
+
+
+def alone(act, column: str, text: str, operation: str) -> str:
+    """The result of the step on the column of type ``column`` alone (named V)."""
+    values = COLUMNS[column]
+    frame = pl.DataFrame({"V": values, "N": list(range(values.len()))})
+    out, warnings = run(act, operation, text, frame, ["V"])
+    if isinstance(out, str):
+        return out
+    return described(operation, values, out["V"], out["N"], warnings)
+
+
+NAMES = {column: f"V{k}" for k, column in enumerate(COLUMNS)}  # the columns in a step on all types
+
+
+def together(act, text: str, operation: str) -> dict[str, str]:
+    """The results of one step on the columns of all types, where that gives the results of each
+    column alone, in a fraction of the time: Filter rows keeps a row by the condition on its own
+    block of rows (the other columns are empty there), Fill empty values and Replace change each
+    column on its own. When the step stops for a column, that is the column's result (its message
+    names it V), and the step runs again on the others; a stop that names no column (Polars' own
+    words in 0.7.0) runs the step on each column alone."""
+    found: dict[str, str] = {}
+    left = list(COLUMNS)
+    while left:
+        names = [NAMES[column] for column in left]
+        if operation in ("=", ">", "in"):
+            blocks = []
+            for k, column in enumerate(left):
+                values = COLUMNS[column]
+                empty = {NAMES[other]: pl.Series([None] * values.len(), dtype=COLUMNS[other].dtype) for other in left}
+                blocks.append(pl.DataFrame({**empty, NAMES[column]: values, "B": [k] * values.len(), "N": list(range(values.len()))}))
+            frame = pl.concat(blocks)
+        else:
+            height = max(COLUMNS[column].len() for column in left)
+            frame = pl.DataFrame([COLUMNS[c].extend_constant(None, height - COLUMNS[c].len()).alias(NAMES[c]) for c in left])
+        out, warnings = run(act, operation, text, frame, names)
+        if isinstance(out, str):
+            named = [column for column in left if f"'{NAMES[column]}'" in out]
+            if len(named) != 1:
+                found.update((column, alone(act, column, text, operation)) for column in left)
+                return found
+            found[named[0]] = out.replace(f"'{NAMES[named[0]]}'", "'V'")
+            left.remove(named[0])
+            continue
+        for k, column in enumerate(left):
+            name = NAMES[column]
+            own = [re.sub(rf"^'{name}' ", "'V' ", w) for w in warnings if w.startswith(f"'{name}' ")]
+            rows = out.filter(pl.col("B") == k)["N"] if operation in ("=", ">", "in") else None
+            found[column] = described(operation, COLUMNS[column], out[name], rows, own)
+        assert all(w.startswith(tuple(f"'{n}' " for n in names)) for w in warnings)  # each one names its column
+        return found
+    return found
+
+
+def current_results(act) -> dict[str, dict[str, list[str]]]:
+    found = {column: {text: [""] * len(OPERATIONS) for text in TEXTS} for column in COLUMNS}
+    for text in TEXTS:
+        for index, operation in enumerate(OPERATIONS):
+            for column, result in together(act, text, operation).items():
+                found[column][text][index] = result
+    return found
+
+
+@pytest.fixture(scope="module")
+def results(registry):
+    def act(action_id, df, params, ctx):
+        return registry.actions[action_id](df, params, ctx)
+
+    return current_results(act)
+
+
+def test_typed_numbers_give_the_results_of_0_7_0(results):
+    """Whole numbers, decimal numbers, exact decimals, both decimal separators, exponents, thousands
+    separators, currency signs, empty and invalid values, in Filter rows (=, >, is one of), Fill
+    empty values and Replace (as Find and as Replace with): the results of 0.7.0, but for the
+    planned changes."""
+    if os.environ.get(UPDATE) == "1":
+        current = {"results": results, "changed": {}}
+        GOLDEN.write_text(json.dumps(current, indent=0, ensure_ascii=True) + "\n", encoding="ascii", newline="\n")
+    golden = json.loads(GOLDEN.read_text(encoding="ascii"))
+    expected = golden["results"]
+    for column, by_text in golden["changed"].items():
+        for text, by_operation in by_text.items():
+            for operation, now in by_operation.items():
+                assert expected[column][text][OPERATIONS.index(operation)] != now, (column, text, operation)  # a real change
+                expected[column][text][OPERATIONS.index(operation)] = now
+    differences = [
+        f"{column} {text!r} {operation}: {was!r} -> {now!r}"
+        for column in COLUMNS
+        for text in TEXTS
+        for operation, was, now in zip(OPERATIONS, expected[column][text], results[column][text], strict=True)
+        if was != now
+    ]
+    assert not differences, f"{len(differences)} results changed:\n  " + "\n  ".join(differences[:30])
+
+
+@pytest.fixture
+def readings(monkeypatch) -> list[int]:
+    """The queries that read typed numbers (``dtypes.parse_typed_numbers``): the texts of each."""
+    calls = []
+    read = dtypes.parse_typed_numbers
+
+    def counted(texts):
+        calls.append(len(texts))
+        return read(texts)
+
+    monkeypatch.setattr(dtypes, "parse_typed_numbers", counted)
+    return calls
+
+
+def test_a_step_reads_its_typed_numbers_in_one_query(act, readings):
+    """A query for each value took a millisecond or more: Filter rows with 4,000 typed numbers 12 s,
+    is one of with 5,000 numbers on 1M rows 14 s, 4,000 rows of Replace in a number column 32 s."""
+    amounts = pl.Series([n / 4 for n in range(10)])
+    df = pl.DataFrame({"Id": list(range(10)), "Amount": amounts, "Exact": amounts.cast(pl.Decimal(38, 2)), "Text": [str(n) for n in range(10)]})
+    conditions = [{"column": "Id", "operator": "=", "value": str(n)} for n in range(4000)]
+    conditions += [{"column": "Amount", "operator": ">", "value": f"{n},25"} for n in range(4000)]
+    conditions += [{"column": "Exact", "operator": "in", "value": ";".join(str(n) for n in range(4000))}]
+    assert act("rows.filter", df, {"conditions": conditions, "match": "any"}).height == 10
+    assert readings == [8000]  # the different texts
+    readings.clear()
+    texts = [{"column": "Text", "operator": ">", "value": f"{n},5"} for n in range(4000)]  # a hint: they would be numbers
+    ctx = StubContext()
+    assert act("rows.filter", df, {"conditions": texts, "match": "any"}, ctx).height == 9  # "0" is before "0,5"
+    assert readings == [4000] and len(ctx.warnings) == 4
+    readings.clear()
+    pairs = [{"find": str(n), "replace": str(n * 10)} for n in range(4000)]
+    replaced = act("text.replace", df, {"columns": ["Id", "Amount", "Exact"], "match": "whole", "replacements": pairs})
+    assert replaced["Id"].to_list() == [n * 10 for n in range(10)] and replaced.schema == df.schema
+    assert readings == [len({text for pair in pairs for text in pair.values()})]
+    readings.clear()
+    wide = pl.DataFrame({f"c{k}": pl.Series([None, 1], dtype=(pl.Int64, pl.Float64, pl.Int32, pl.Decimal(38, 2))[k % 4]) for k in range(4000)})
+    filled = act("rows.fill", wide, {"columns": wide.columns, "method": "value", "value": "7"})
+    assert filled.row(0) == (7, 7.0, 7, Decimal("7.00")) * 1000 and readings == [1]
+
+
+def test_the_list_covers_the_kinds_of_typed_numbers():
+    """Each kind of typed number is in the list, and the file has a result for each of them."""
+    golden = json.loads(GOLDEN.read_text(encoding="ascii"))["results"]
+    assert set(golden) == set(COLUMNS)
+    assert all(set(by_text) == set(TEXTS) for by_text in golden.values())
+    for kind in ("1,5", "1.5", "1.000", "1,234.5", "1e3", "1e400", "", "x", "€7", "18446744073709551615"):
+        assert kind in TEXTS

@@ -1,0 +1,5451 @@
+{
+"results": {
+"Int64": {
+"0": [
+"rows 1",
+"rows 2 4 5 6 7 8 9 10",
+"rows 1 4",
+"Int64 0=0",
+"Int64 1=7",
+"Int64 2=0"
+],
+"7": [
+"rows 4",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=7",
+"Int64 ",
+"Int64 2=7"
+],
+"-1": [
+"rows 3",
+"rows 1 2 4 5 6 7 8 9 10",
+"rows 3 4",
+"Int64 0=-1",
+"Int64 3=7",
+"Int64 2=-1"
+],
+"+1": [
+"rows 2",
+"rows 4 5 6 7 8 9 10",
+"rows 2 4",
+"Int64 0=1",
+"Int64 2=7",
+"Int64 "
+],
+"300": [
+"rows 5",
+"rows 6 7 8 9 10",
+"rows 4 5",
+"Int64 0=300",
+"Int64 5=7",
+"Int64 2=300"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=-129",
+"Int64 ",
+"Int64 2=-129"
+],
+"1000": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"9007199254740993": [
+"rows 9",
+"rows 10",
+"rows 4 9",
+"Int64 0=9007199254740993",
+"Int64 9=7",
+"Int64 2=9007199254740993"
+],
+"9223372036854775807": [
+"rows 10",
+"rows ",
+"rows 4 10",
+"Int64 0=9223372036854775807",
+"Int64 10=7",
+"Int64 2=9223372036854775807"
+],
+"9223372036854775808": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '9223372036854775808' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '9223372036854775808' isn't an integer",
+"String 2='9223372036854775808' | 'V' was converted to text because '9223372036854775808' isn't an integer"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11",
+"rows 4",
+"stop: '-9223372036854775809' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '-9223372036854775809' isn't an integer",
+"String 2='-9223372036854775809' | 'V' was converted to text because '-9223372036854775809' isn't an integer"
+],
+"18446744073709551615": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '18446744073709551615' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '18446744073709551615' isn't an integer",
+"String 2='18446744073709551615' | 'V' was converted to text because '18446744073709551615' isn't an integer"
+],
+"18446744073709551616": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '18446744073709551616' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '18446744073709551616' isn't an integer",
+"String 2='18446744073709551616' | 'V' was converted to text because '18446744073709551616' isn't an integer"
+],
+"170141183460469231731687303715884105727": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '170141183460469231731687303715884105727' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer",
+"String 2='170141183460469231731687303715884105727' | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '340282366920938463463374607431768211456' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer",
+"String 2='340282366920938463463374607431768211456' | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer",
+"String 2='10000000000000000000000000000000000000000' | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer"
+],
+"1,5": [
+"rows ",
+"rows 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1,5' isn't an integer",
+"String 2='1,5' | 'V' was converted to text because '1,5' isn't an integer"
+],
+"1.5": [
+"rows ",
+"rows 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '1.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1.5' isn't an integer",
+"String 2='1.5' | 'V' was converted to text because '1.5' isn't an integer"
+],
+"-1,5": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '-1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '-1,5' isn't an integer",
+"String 2='-1,5' | 'V' was converted to text because '-1,5' isn't an integer"
+],
+",5": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: ',5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because ',5' isn't an integer",
+"String 2=',5' | 'V' was converted to text because ',5' isn't an integer"
+],
+".5": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '.5' isn't an integer",
+"String 2='.5' | 'V' was converted to text because '.5' isn't an integer"
+],
+"5,": [
+"rows ",
+"rows 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=5",
+"Int64 ",
+"Int64 2=5"
+],
+"0,1": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '0,1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '0,1' isn't an integer",
+"String 2='0,1' | 'V' was converted to text because '0,1' isn't an integer"
+],
+"0.1": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '0.1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '0.1' isn't an integer",
+"String 2='0.1' | 'V' was converted to text because '0.1' isn't an integer"
+],
+"1234,5": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '1234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1234,5' isn't an integer",
+"String 2='1234,5' | 'V' was converted to text because '1234,5' isn't an integer"
+],
+"1234.50": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '1234.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1234.50' isn't an integer",
+"String 2='1234.50' | 'V' was converted to text because '1234.50' isn't an integer"
+],
+"1234567890123456,78": [
+"rows ",
+"rows 9 10",
+"rows 4",
+"stop: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1234567890123456,78' isn't an integer",
+"String 2='1234567890123456,78' | 'V' was converted to text because '1234567890123456,78' isn't an integer"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '0.1234567890123456789' isn't an integer",
+"String 2='0.1234567890123456789' | 'V' was converted to text because '0.1234567890123456789' isn't an integer"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows 10",
+"rows 4",
+"stop: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"Int64 10=7",
+"Int64 2=9223372036854775807"
+],
+"1.00000000000000001": [
+"rows ",
+"rows 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"Int64 2=7",
+"Int64 "
+],
+"7,00": [
+"rows 4",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=7",
+"Int64 ",
+"Int64 2=7"
+],
+"7.000001": [
+"rows ",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"stop: '7.000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '7.000001' isn't an integer",
+"String 2='7.000001' | 'V' was converted to text because '7.000001' isn't an integer"
+],
+"1,50": [
+"rows ",
+"rows 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '1,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1,50' isn't an integer",
+"String 2='1,50' | 'V' was converted to text because '1,50' isn't an integer"
+],
+"1234.567": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '1234.567' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1234.567' isn't an integer",
+"String 2='1234.567' | 'V' was converted to text because '1234.567' isn't an integer"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer",
+"String 2='12345678901234567890123456789012345,67' | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer",
+"String 2='123456789012345678901234567890123456789' | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer"
+],
+"0.001": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '0.001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '0.001' isn't an integer",
+"String 2='0.001' | 'V' was converted to text because '0.001' isn't an integer"
+],
+"-3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=-3",
+"Int64 ",
+"Int64 2=-3"
+],
+"99999999,99": [
+"rows ",
+"rows 9 10",
+"rows 4",
+"stop: '99999999,99' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '99999999,99' isn't an integer",
+"String 2='99999999,99' | 'V' was converted to text because '99999999,99' isn't an integer"
+],
+"1.000": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"1,000": [
+"rows 2",
+"rows 4 5 6 7 8 9 10",
+"rows 2 4",
+"Int64 0=1",
+"Int64 2=7",
+"Int64 "
+],
+"1.0000": [
+"rows 2",
+"rows 4 5 6 7 8 9 10",
+"rows 2 4",
+"Int64 0=1",
+"Int64 2=7",
+"Int64 "
+],
+"1.234,5": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '1.234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1.234,5' isn't an integer",
+"String 2='1.234,5' | 'V' was converted to text because '1.234,5' isn't an integer"
+],
+"1,234.5": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '1,234.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1,234.5' isn't an integer",
+"String 2='1,234.5' | 'V' was converted to text because '1,234.5' isn't an integer"
+],
+"1.234.567": [
+"rows ",
+"rows 9 10",
+"rows 4",
+"Int64 0=1234567",
+"Int64 ",
+"Int64 2=1234567"
+],
+"1,234,567.89": [
+"rows ",
+"rows 9 10",
+"rows 4",
+"stop: '1,234,567.89' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1,234,567.89' isn't an integer",
+"String 2='1,234,567.89' | 'V' was converted to text because '1,234,567.89' isn't an integer"
+],
+"1 000": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"1\u00a0000": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"1\u202f234,5": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '1\u202f234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1\u202f234,5' isn't an integer",
+"String 2='1\\u202f234,5' | 'V' was converted to text because '1\u202f234,5' isn't an integer"
+],
+"12.345": [
+"rows ",
+"rows 9 10",
+"rows 4",
+"Int64 0=12345",
+"Int64 ",
+"Int64 2=12345"
+],
+"0.500": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '0.500' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '0.500' isn't an integer",
+"String 2='0.500' | 'V' was converted to text because '0.500' isn't an integer"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=-1000",
+"Int64 ",
+"Int64 2=-1000"
+],
+"\u20ac7": [
+"rows 4",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=7",
+"Int64 ",
+"Int64 2=7"
+],
+"7 \u20ac": [
+"rows 4",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=7",
+"Int64 ",
+"Int64 2=7"
+],
+"-\u20ac3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=-3",
+"Int64 ",
+"Int64 2=-3"
+],
+"$1.234,50": [
+"rows ",
+"rows 7 9 10",
+"rows 4",
+"stop: '$1.234,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '$1.234,50' isn't an integer",
+"String 2='$1.234,50' | 'V' was converted to text because '$1.234,50' isn't an integer"
+],
+"\u00a312.50": [
+"rows ",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"stop: '\u00a312.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '\u00a312.50' isn't an integer",
+"String 2='\u00a312.50' | 'V' was converted to text because '\u00a312.50' isn't an integer"
+],
+"3,00-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=-3",
+"Int64 ",
+"Int64 2=-3"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '--3' isn't an integer",
+"String 2='--3' | 'V' was converted to text because '--3' isn't an integer"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '+-3' isn't an integer",
+"String 2='+-3' | 'V' was converted to text because '+-3' isn't an integer"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u20ac' isn't an integer",
+"String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't an integer"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String  | 'V' was converted to text because '-' isn't an integer",
+"String 2='-' | 'V' was converted to text because '-' isn't an integer"
+],
+"1e3": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"1E3": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"1e+3": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 6=7",
+"Int64 2=1000"
+],
+"1e-3": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '1e-3' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1e-3' isn't an integer",
+"String 2='1e-3' | 'V' was converted to text because '1e-3' isn't an integer"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=-150",
+"Int64 ",
+"Int64 2=-150"
+],
+"1,5e2": [
+"rows ",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=150",
+"Int64 ",
+"Int64 2=150"
+],
+"1e18": [
+"rows ",
+"rows 10",
+"rows 4",
+"Int64 0=1000000000000000000",
+"String  | 'V' was converted to text because '1e18' isn't an integer",
+"String 2='1e18' | 'V' was converted to text because '1e18' isn't an integer"
+],
+"1e19": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e19' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1e19' isn't an integer",
+"String 2='1e19' | 'V' was converted to text because '1e19' isn't an integer"
+],
+"1e20": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e20' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1e20' isn't an integer",
+"String 2='1e20' | 'V' was converted to text because '1e20' isn't an integer"
+],
+"1e308": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1e308' isn't an integer",
+"String 2='1e308' | 'V' was converted to text because '1e308' isn't an integer"
+],
+"1e309": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e309' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1e309' isn't an integer",
+"String 2='1e309' | 'V' was converted to text because '1e309' isn't an integer"
+],
+"1e400": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1e400' isn't an integer",
+"String 2='1e400' | 'V' was converted to text because '1e400' isn't an integer"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11",
+"rows 4",
+"stop: '-1e400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '-1e400' isn't an integer",
+"String 2='-1e400' | 'V' was converted to text because '-1e400' isn't an integer"
+],
+"1e-400": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '1e-400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"Int64 1=7",
+"Int64 2=0"
+],
+"0e400": [
+"rows 1",
+"rows 2 4 5 6 7 8 9 10",
+"rows 1 4",
+"Int64 0=0",
+"Int64 1=7",
+"Int64 2=0"
+],
+"5e-324": [
+"rows ",
+"rows 2 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '5e-324' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '5e-324' isn't an integer",
+"String 2='5e-324' | 'V' was converted to text because '5e-324' isn't an integer"
+],
+"1.55e1": [
+"rows ",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"stop: '1.55e1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '1.55e1' isn't an integer",
+"String 2='1.55e1' | 'V' was converted to text because '1.55e1' isn't an integer"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 4",
+"stop: '' is not a number (column 'V')",
+"Int64 0=7",
+"Int64 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 4",
+"stop: ' ' is not a number (column 'V')",
+"Int64 0=7",
+"Int64 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 4",
+"stop: '\t' is not a number (column 'V')",
+"Int64 0=7",
+"Int64 2=None"
+],
+" 7 ": [
+"rows 4",
+"rows 5 6 7 8 9 10",
+"rows 4",
+"Int64 0=7",
+"Int64 ",
+"Int64 2=7"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String  | 'V' was converted to text because 'x' isn't an integer",
+"String 2='x' | 'V' was converted to text because 'x' isn't an integer"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1x' isn't an integer",
+"String 2='1x' | 'V' was converted to text because '1x' isn't an integer"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1,2,3' isn't an integer",
+"String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't an integer"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1.2.3' isn't an integer",
+"String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't an integer"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: 'nan' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because 'nan' isn't an integer",
+"String 2='nan' | 'V' was converted to text because 'nan' isn't an integer"
+],
+"inf": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: 'inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because 'inf' isn't an integer",
+"String 2='inf' | 'V' was converted to text because 'inf' isn't an integer"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11",
+"rows 4",
+"stop: '-inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because '-inf' isn't an integer",
+"String 2='-inf' | 'V' was converted to text because '-inf' isn't an integer"
+],
+"infinity": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+"String  | 'V' was converted to text because 'infinity' isn't an integer",
+"String 2='infinity' | 'V' was converted to text because 'infinity' isn't an integer"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1_000' isn't an integer",
+"String 2='1_000' | 'V' was converted to text because '1_000' isn't an integer"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer",
+"String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer"
+],
+"\u001c1.000": [
+"rows 6",
+"rows 7 8 9 10",
+"rows 4 6",
+"Int64 0=1000",
+"Int64 2=7",
+"Int64 "
+],
+"01067": [
+"rows ",
+"rows 7 8 9 10",
+"rows 4",
+"Int64 0=1067",
+"Int64 ",
+"Int64 2=1067"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String  | 'V' was converted to text because '0x10' isn't an integer",
+"String 2='0x10' | 'V' was converted to text because '0x10' isn't an integer"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 4",
+"stop: '1\n000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1\n000' isn't an integer",
+"String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't an integer"
+]
+},
+"UInt8": {
+"0": [
+"rows 1",
+"rows 2 3 4 5",
+"rows 1 3",
+"UInt8 0=0",
+"UInt8 1=7",
+"UInt8 2=0"
+],
+"7": [
+"rows 3",
+"rows 4 5",
+"rows 3",
+"UInt8 0=7",
+"UInt8 ",
+"UInt8 2=7"
+],
+"-1": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-1",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"+1": [
+"rows 2",
+"rows 3 4 5",
+"rows 2 3",
+"UInt8 0=1",
+"UInt8 2=7",
+"UInt8 "
+],
+"300": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=300",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-129",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1000": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"9007199254740993": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt64 0=9007199254740993",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"9223372036854775807": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt64 0=9223372036854775807",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"9223372036854775808": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=9.223372036854776e+18 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '9223372036854775808' isn't an integer",
+"String 2='9223372036854775808' | 'V' was converted to text because '9223372036854775808' isn't an integer"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"stop: '-9223372036854775809' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become -9223372036854775808",
+"String  | 'V' was converted to text because '-9223372036854775809' isn't an integer",
+"String 2='-9223372036854775809' | 'V' was converted to text because '-9223372036854775809' isn't an integer"
+],
+"18446744073709551615": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '18446744073709551615' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 18446744073709551616",
+"String  | 'V' was converted to text because '18446744073709551615' isn't an integer",
+"String 2='18446744073709551615' | 'V' was converted to text because '18446744073709551615' isn't an integer"
+],
+"18446744073709551616": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1.8446744073709552e+19 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '18446744073709551616' isn't an integer",
+"String 2='18446744073709551616' | 'V' was converted to text because '18446744073709551616' isn't an integer"
+],
+"170141183460469231731687303715884105727": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '170141183460469231731687303715884105727' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 170141183460469231731687303715884105728",
+"String  | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer",
+"String 2='170141183460469231731687303715884105727' | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=3.402823669209385e+38 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer",
+"String 2='340282366920938463463374607431768211456' | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1e+40 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer",
+"String 2='10000000000000000000000000000000000000000' | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer"
+],
+"1,5": [
+"rows ",
+"rows 3 4 5",
+"rows 3",
+"Float64 0=1.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1,5' isn't an integer",
+"String 2='1,5' | 'V' was converted to text because '1,5' isn't an integer"
+],
+"1.5": [
+"rows ",
+"rows 3 4 5",
+"rows 3",
+"Float64 0=1.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1.5' isn't an integer",
+"String 2='1.5' | 'V' was converted to text because '1.5' isn't an integer"
+],
+"-1,5": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Float64 0=-1.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '-1,5' isn't an integer",
+"String 2='-1,5' | 'V' was converted to text because '-1,5' isn't an integer"
+],
+",5": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because ',5' isn't an integer",
+"String 2=',5' | 'V' was converted to text because ',5' isn't an integer"
+],
+".5": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '.5' isn't an integer",
+"String 2='.5' | 'V' was converted to text because '.5' isn't an integer"
+],
+"5,": [
+"rows ",
+"rows 3 4 5",
+"rows 3",
+"UInt8 0=5",
+"UInt8 ",
+"UInt8 2=5"
+],
+"0,1": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.1 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '0,1' isn't an integer",
+"String 2='0,1' | 'V' was converted to text because '0,1' isn't an integer"
+],
+"0.1": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.1 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '0.1' isn't an integer",
+"String 2='0.1' | 'V' was converted to text because '0.1' isn't an integer"
+],
+"1234,5": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1234,5' isn't an integer",
+"String 2='1234,5' | 'V' was converted to text because '1234,5' isn't an integer"
+],
+"1234.50": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1234.50' isn't an integer",
+"String 2='1234.50' | 'V' was converted to text because '1234.50' isn't an integer"
+],
+"1234567890123456,78": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 1234567890123456.8",
+"String  | 'V' was converted to text because '1234567890123456,78' isn't an integer",
+"String 2='1234567890123456,78' | 'V' was converted to text because '1234567890123456,78' isn't an integer"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"stop: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 0.12345678901234568",
+"String  | 'V' was converted to text because '0.1234567890123456789' isn't an integer",
+"String 2='0.1234567890123456789' | 'V' was converted to text because '0.1234567890123456789' isn't an integer"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 9223372036854775808",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1.00000000000000001": [
+"rows ",
+"rows 3 4 5",
+"rows 3",
+"stop: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 1",
+"UInt8 2=7",
+"UInt8 "
+],
+"7,00": [
+"rows 3",
+"rows 4 5",
+"rows 3",
+"UInt8 0=7",
+"UInt8 ",
+"UInt8 2=7"
+],
+"7.000001": [
+"rows ",
+"rows 4 5",
+"rows 3",
+"Float64 0=7.000001 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '7.000001' isn't an integer",
+"String 2='7.000001' | 'V' was converted to text because '7.000001' isn't an integer"
+],
+"1,50": [
+"rows ",
+"rows 3 4 5",
+"rows 3",
+"Float64 0=1.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1,50' isn't an integer",
+"String 2='1,50' | 'V' was converted to text because '1,50' isn't an integer"
+],
+"1234.567": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.567 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1234.567' isn't an integer",
+"String 2='1234.567' | 'V' was converted to text because '1234.567' isn't an integer"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 12345678901234568964337362356142080",
+"String  | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer",
+"String 2='12345678901234567890123456789012345,67' | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 123456789012345684699646211807260966912",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer",
+"String 2='123456789012345678901234567890123456789' | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer"
+],
+"0.001": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.001 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '0.001' isn't an integer",
+"String 2='0.001' | 'V' was converted to text because '0.001' isn't an integer"
+],
+"-3,00": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-3",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"99999999,99": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=99999999.99 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '99999999,99' isn't an integer",
+"String 2='99999999,99' | 'V' was converted to text because '99999999,99' isn't an integer"
+],
+"1.000": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1,000": [
+"rows 2",
+"rows 3 4 5",
+"rows 2 3",
+"UInt8 0=1",
+"UInt8 2=7",
+"UInt8 "
+],
+"1.0000": [
+"rows 2",
+"rows 3 4 5",
+"rows 2 3",
+"UInt8 0=1",
+"UInt8 2=7",
+"UInt8 "
+],
+"1.234,5": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1.234,5' isn't an integer",
+"String 2='1.234,5' | 'V' was converted to text because '1.234,5' isn't an integer"
+],
+"1,234.5": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1,234.5' isn't an integer",
+"String 2='1,234.5' | 'V' was converted to text because '1,234.5' isn't an integer"
+],
+"1.234.567": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt32 0=1234567",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1,234,567.89": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234567.89 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1,234,567.89' isn't an integer",
+"String 2='1,234,567.89' | 'V' was converted to text because '1,234,567.89' isn't an integer"
+],
+"1 000": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1\u00a0000": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1\u202f234,5": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1\u202f234,5' isn't an integer",
+"String 2='1\\u202f234,5' | 'V' was converted to text because '1\u202f234,5' isn't an integer"
+],
+"12.345": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=12345",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"0.500": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '0.500' isn't an integer",
+"String 2='0.500' | 'V' was converted to text because '0.500' isn't an integer"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"\u20ac7": [
+"rows 3",
+"rows 4 5",
+"rows 3",
+"UInt8 0=7",
+"UInt8 ",
+"UInt8 2=7"
+],
+"7 \u20ac": [
+"rows 3",
+"rows 4 5",
+"rows 3",
+"UInt8 0=7",
+"UInt8 ",
+"UInt8 2=7"
+],
+"-\u20ac3,00": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-3",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"$1.234,50": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1234.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '$1.234,50' isn't an integer",
+"String 2='$1.234,50' | 'V' was converted to text because '$1.234,50' isn't an integer"
+],
+"\u00a312.50": [
+"rows ",
+"rows 4 5",
+"rows 3",
+"Float64 0=12.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '\u00a312.50' isn't an integer",
+"String 2='\u00a312.50' | 'V' was converted to text because '\u00a312.50' isn't an integer"
+],
+"3,00-": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-3",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '--3' isn't an integer",
+"String 2='--3' | 'V' was converted to text because '--3' isn't an integer"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '+-3' isn't an integer",
+"String 2='+-3' | 'V' was converted to text because '+-3' isn't an integer"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u20ac' isn't an integer",
+"String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't an integer"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String  | 'V' was converted to text because '-' isn't an integer",
+"String 2='-' | 'V' was converted to text because '-' isn't an integer"
+],
+"1e3": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1E3": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1e+3": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1e-3": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=0.001 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1e-3' isn't an integer",
+"String 2='1e-3' | 'V' was converted to text because '1e-3' isn't an integer"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Int16 0=-150",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"1,5e2": [
+"rows ",
+"rows 4 5",
+"rows 3",
+"UInt8 0=150",
+"UInt8 ",
+"UInt8 2=150"
+],
+"1e18": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt64 0=1000000000000000000",
+"String  | 'V' was converted to text because '1e18' isn't an integer",
+"String 2='1e18' | 'V' was converted to text because '1e18' isn't an integer"
+],
+"1e19": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1e+19 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1e19' isn't an integer",
+"String 2='1e19' | 'V' was converted to text because '1e19' isn't an integer"
+],
+"1e20": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1e+20 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1e20' isn't an integer",
+"String 2='1e20' | 'V' was converted to text because '1e20' isn't an integer"
+],
+"1e308": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=1e+308 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1e308' isn't an integer",
+"String 2='1e308' | 'V' was converted to text because '1e308' isn't an integer"
+],
+"1e309": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=inf 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1e309' isn't an integer",
+"String 2='1e309' | 'V' was converted to text because '1e309' isn't an integer"
+],
+"1e400": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=inf 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1e400' isn't an integer",
+"String 2='1e400' | 'V' was converted to text because '1e400' isn't an integer"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Float64 0=-inf 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '-1e400' isn't an integer",
+"String 2='-1e400' | 'V' was converted to text because '-1e400' isn't an integer"
+],
+"1e-400": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"stop: '1e-400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 0",
+"UInt8 1=7",
+"UInt8 2=0"
+],
+"0e400": [
+"rows 1",
+"rows 2 3 4 5",
+"rows 1 3",
+"UInt8 0=0",
+"UInt8 1=7",
+"UInt8 2=0"
+],
+"5e-324": [
+"rows ",
+"rows 2 3 4 5",
+"rows 3",
+"Float64 0=5e-324 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '5e-324' isn't an integer",
+"String 2='5e-324' | 'V' was converted to text because '5e-324' isn't an integer"
+],
+"1.55e1": [
+"rows ",
+"rows 4 5",
+"rows 3",
+"Float64 0=15.5 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '1.55e1' isn't an integer",
+"String 2='1.55e1' | 'V' was converted to text because '1.55e1' isn't an integer"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 3",
+"stop: '' is not a number (column 'V')",
+"UInt8 0=7",
+"UInt8 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 3",
+"stop: ' ' is not a number (column 'V')",
+"UInt8 0=7",
+"UInt8 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 3",
+"stop: '\t' is not a number (column 'V')",
+"UInt8 0=7",
+"UInt8 2=None"
+],
+" 7 ": [
+"rows 3",
+"rows 4 5",
+"rows 3",
+"UInt8 0=7",
+"UInt8 ",
+"UInt8 2=7"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String  | 'V' was converted to text because 'x' isn't an integer",
+"String 2='x' | 'V' was converted to text because 'x' isn't an integer"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1x' isn't an integer",
+"String 2='1x' | 'V' was converted to text because '1x' isn't an integer"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1,2,3' isn't an integer",
+"String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't an integer"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1.2.3' isn't an integer",
+"String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't an integer"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=nan 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because 'nan' isn't an integer",
+"String 2='nan' | 'V' was converted to text because 'nan' isn't an integer"
+],
+"inf": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=inf 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because 'inf' isn't an integer",
+"String 2='inf' | 'V' was converted to text because 'inf' isn't an integer"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5",
+"rows 3",
+"Float64 0=-inf 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because '-inf' isn't an integer",
+"String 2='-inf' | 'V' was converted to text because '-inf' isn't an integer"
+],
+"infinity": [
+"rows ",
+"rows ",
+"rows 3",
+"Float64 0=inf 1=0.0 2=1.0 3=7.0 4=200.0 5=255.0",
+"String  | 'V' was converted to text because 'infinity' isn't an integer",
+"String 2='infinity' | 'V' was converted to text because 'infinity' isn't an integer"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1_000' isn't an integer",
+"String 2='1_000' | 'V' was converted to text because '1_000' isn't an integer"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer",
+"String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer"
+],
+"\u001c1.000": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1000",
+"UInt8 2=7",
+"UInt8 "
+],
+"01067": [
+"rows ",
+"rows ",
+"rows 3",
+"UInt16 0=1067",
+"UInt8 ",
+"error: InvalidOperationError"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String  | 'V' was converted to text because '0x10' isn't an integer",
+"String 2='0x10' | 'V' was converted to text because '0x10' isn't an integer"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 3",
+"stop: '1\n000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1\n000' isn't an integer",
+"String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't an integer"
+]
+},
+"UInt64": {
+"0": [
+"rows 1",
+"rows 2 3 4 5 6 7",
+"rows 1 3",
+"UInt64 0=0",
+"UInt64 1=7",
+"UInt64 2=0"
+],
+"7": [
+"rows 3",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=7",
+"UInt64 ",
+"UInt64 2=7"
+],
+"-1": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-1' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"+1": [
+"rows 2",
+"rows 3 4 5 6 7",
+"rows 2 3",
+"UInt64 0=1",
+"UInt64 2=7",
+"UInt64 "
+],
+"300": [
+"rows ",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=300",
+"UInt64 ",
+"UInt64 2=300"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-129' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"1000": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"9007199254740993": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"UInt64 0=9007199254740993",
+"UInt64 ",
+"UInt64 2=9007199254740993"
+],
+"9223372036854775807": [
+"rows 5",
+"rows 6 7",
+"rows 3 5",
+"UInt64 0=9223372036854775807",
+"UInt64 5=7",
+"UInt64 2=9223372036854775807"
+],
+"9223372036854775808": [
+"rows 6",
+"rows 7",
+"rows 3 6",
+"UInt64 0=9223372036854775808",
+"String 6='7' | 'V' was converted to text because '9223372036854775808' isn't an integer",
+"String 2='9223372036854775808' | 'V' was converted to text because '9223372036854775808' isn't an integer"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-9223372036854775809' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '-9223372036854775809' isn't an integer",
+"String 2='-9223372036854775809' | 'V' was converted to text because '-9223372036854775809' isn't an integer"
+],
+"18446744073709551615": [
+"rows 7",
+"rows ",
+"rows 3 7",
+"UInt64 0=18446744073709551615",
+"String 7='7' | 'V' was converted to text because '18446744073709551615' isn't an integer",
+"String 2='18446744073709551615' | 'V' was converted to text because '18446744073709551615' isn't an integer"
+],
+"18446744073709551616": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '18446744073709551616' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '18446744073709551616' isn't an integer",
+"String 2='18446744073709551616' | 'V' was converted to text because '18446744073709551616' isn't an integer"
+],
+"170141183460469231731687303715884105727": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '170141183460469231731687303715884105727' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer",
+"String 2='170141183460469231731687303715884105727' | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '340282366920938463463374607431768211456' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer",
+"String 2='340282366920938463463374607431768211456' | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer",
+"String 2='10000000000000000000000000000000000000000' | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer"
+],
+"1,5": [
+"rows ",
+"rows 3 4 5 6 7",
+"rows 3",
+"stop: '1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1,5' isn't an integer",
+"String 2='1,5' | 'V' was converted to text because '1,5' isn't an integer"
+],
+"1.5": [
+"rows ",
+"rows 3 4 5 6 7",
+"rows 3",
+"stop: '1.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1.5' isn't an integer",
+"String 2='1.5' | 'V' was converted to text because '1.5' isn't an integer"
+],
+"-1,5": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '-1,5' isn't an integer",
+"String 2='-1,5' | 'V' was converted to text because '-1,5' isn't an integer"
+],
+",5": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: ',5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because ',5' isn't an integer",
+"String 2=',5' | 'V' was converted to text because ',5' isn't an integer"
+],
+".5": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '.5' isn't an integer",
+"String 2='.5' | 'V' was converted to text because '.5' isn't an integer"
+],
+"5,": [
+"rows ",
+"rows 3 4 5 6 7",
+"rows 3",
+"UInt64 0=5",
+"UInt64 ",
+"UInt64 2=5"
+],
+"0,1": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '0,1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '0,1' isn't an integer",
+"String 2='0,1' | 'V' was converted to text because '0,1' isn't an integer"
+],
+"0.1": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '0.1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '0.1' isn't an integer",
+"String 2='0.1' | 'V' was converted to text because '0.1' isn't an integer"
+],
+"1234,5": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1234,5' isn't an integer",
+"String 2='1234,5' | 'V' was converted to text because '1234,5' isn't an integer"
+],
+"1234.50": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1234.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1234.50' isn't an integer",
+"String 2='1234.50' | 'V' was converted to text because '1234.50' isn't an integer"
+],
+"1234567890123456,78": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1234567890123456,78' isn't an integer",
+"String 2='1234567890123456,78' | 'V' was converted to text because '1234567890123456,78' isn't an integer"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '0.1234567890123456789' isn't an integer",
+"String 2='0.1234567890123456789' | 'V' was converted to text because '0.1234567890123456789' isn't an integer"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"UInt64 5=7",
+"UInt64 2=9223372036854775807"
+],
+"1.00000000000000001": [
+"rows ",
+"rows 3 4 5 6 7",
+"rows 3",
+"stop: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"UInt64 2=7",
+"UInt64 "
+],
+"7,00": [
+"rows 3",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=7",
+"UInt64 ",
+"UInt64 2=7"
+],
+"7.000001": [
+"rows ",
+"rows 4 5 6 7",
+"rows 3",
+"stop: '7.000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '7.000001' isn't an integer",
+"String 2='7.000001' | 'V' was converted to text because '7.000001' isn't an integer"
+],
+"1,50": [
+"rows ",
+"rows 3 4 5 6 7",
+"rows 3",
+"stop: '1,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1,50' isn't an integer",
+"String 2='1,50' | 'V' was converted to text because '1,50' isn't an integer"
+],
+"1234.567": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1234.567' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1234.567' isn't an integer",
+"String 2='1234.567' | 'V' was converted to text because '1234.567' isn't an integer"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer",
+"String 2='12345678901234567890123456789012345,67' | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '123456789012345678901234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer",
+"String 2='123456789012345678901234567890123456789' | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer"
+],
+"0.001": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '0.001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '0.001' isn't an integer",
+"String 2='0.001' | 'V' was converted to text because '0.001' isn't an integer"
+],
+"-3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-3,00' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"99999999,99": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '99999999,99' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '99999999,99' isn't an integer",
+"String 2='99999999,99' | 'V' was converted to text because '99999999,99' isn't an integer"
+],
+"1.000": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"1,000": [
+"rows 2",
+"rows 3 4 5 6 7",
+"rows 2 3",
+"UInt64 0=1",
+"UInt64 2=7",
+"UInt64 "
+],
+"1.0000": [
+"rows 2",
+"rows 3 4 5 6 7",
+"rows 2 3",
+"UInt64 0=1",
+"UInt64 2=7",
+"UInt64 "
+],
+"1.234,5": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1.234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1.234,5' isn't an integer",
+"String 2='1.234,5' | 'V' was converted to text because '1.234,5' isn't an integer"
+],
+"1,234.5": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1,234.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1,234.5' isn't an integer",
+"String 2='1,234.5' | 'V' was converted to text because '1,234.5' isn't an integer"
+],
+"1.234.567": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"UInt64 0=1234567",
+"UInt64 ",
+"UInt64 2=1234567"
+],
+"1,234,567.89": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1,234,567.89' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1,234,567.89' isn't an integer",
+"String 2='1,234,567.89' | 'V' was converted to text because '1,234,567.89' isn't an integer"
+],
+"1 000": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"1\u00a0000": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"1\u202f234,5": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '1\u202f234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1\u202f234,5' isn't an integer",
+"String 2='1\\u202f234,5' | 'V' was converted to text because '1\u202f234,5' isn't an integer"
+],
+"12.345": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"UInt64 0=12345",
+"UInt64 ",
+"UInt64 2=12345"
+],
+"0.500": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '0.500' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '0.500' isn't an integer",
+"String 2='0.500' | 'V' was converted to text because '0.500' isn't an integer"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '1.000-' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"\u20ac7": [
+"rows 3",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=7",
+"UInt64 ",
+"UInt64 2=7"
+],
+"7 \u20ac": [
+"rows 3",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=7",
+"UInt64 ",
+"UInt64 2=7"
+],
+"-\u20ac3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-\u20ac3,00' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"$1.234,50": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"stop: '$1.234,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '$1.234,50' isn't an integer",
+"String 2='$1.234,50' | 'V' was converted to text because '$1.234,50' isn't an integer"
+],
+"\u00a312.50": [
+"rows ",
+"rows 4 5 6 7",
+"rows 3",
+"stop: '\u00a312.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '\u00a312.50' isn't an integer",
+"String 2='\u00a312.50' | 'V' was converted to text because '\u00a312.50' isn't an integer"
+],
+"3,00-": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '3,00-' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '--3' isn't an integer",
+"String 2='--3' | 'V' was converted to text because '--3' isn't an integer"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '+-3' isn't an integer",
+"String 2='+-3' | 'V' was converted to text because '+-3' isn't an integer"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u20ac' isn't an integer",
+"String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't an integer"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String  | 'V' was converted to text because '-' isn't an integer",
+"String 2='-' | 'V' was converted to text because '-' isn't an integer"
+],
+"1e3": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"1E3": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"1e+3": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 4=7",
+"UInt64 2=1000"
+],
+"1e-3": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '1e-3' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1e-3' isn't an integer",
+"String 2='1e-3' | 'V' was converted to text because '1e-3' isn't an integer"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-1.5e2' doesn't fit column 'V': with numbers below 0 the column holds whole numbers up to 9223372036854775807, but it has bigger ones (e.g. 18446744073709551615)",
+"UInt64 ",
+"error: InvalidOperationError"
+],
+"1,5e2": [
+"rows ",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=150",
+"UInt64 ",
+"UInt64 2=150"
+],
+"1e18": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"UInt64 0=1000000000000000000",
+"String  | 'V' was converted to text because '1e18' isn't an integer",
+"String 2='1e18' | 'V' was converted to text because '1e18' isn't an integer"
+],
+"1e19": [
+"rows ",
+"rows 7",
+"rows 3",
+"UInt64 0=10000000000000000000",
+"String  | 'V' was converted to text because '1e19' isn't an integer",
+"String 2='1e19' | 'V' was converted to text because '1e19' isn't an integer"
+],
+"1e20": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e20' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1e20' isn't an integer",
+"String 2='1e20' | 'V' was converted to text because '1e20' isn't an integer"
+],
+"1e308": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1e308' isn't an integer",
+"String 2='1e308' | 'V' was converted to text because '1e308' isn't an integer"
+],
+"1e309": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e309' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1e309' isn't an integer",
+"String 2='1e309' | 'V' was converted to text because '1e309' isn't an integer"
+],
+"1e400": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1e400' isn't an integer",
+"String 2='1e400' | 'V' was converted to text because '1e400' isn't an integer"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-1e400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '-1e400' isn't an integer",
+"String 2='-1e400' | 'V' was converted to text because '-1e400' isn't an integer"
+],
+"1e-400": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '1e-400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"UInt64 1=7",
+"UInt64 2=0"
+],
+"0e400": [
+"rows 1",
+"rows 2 3 4 5 6 7",
+"rows 1 3",
+"UInt64 0=0",
+"UInt64 1=7",
+"UInt64 2=0"
+],
+"5e-324": [
+"rows ",
+"rows 2 3 4 5 6 7",
+"rows 3",
+"stop: '5e-324' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '5e-324' isn't an integer",
+"String 2='5e-324' | 'V' was converted to text because '5e-324' isn't an integer"
+],
+"1.55e1": [
+"rows ",
+"rows 4 5 6 7",
+"rows 3",
+"stop: '1.55e1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '1.55e1' isn't an integer",
+"String 2='1.55e1' | 'V' was converted to text because '1.55e1' isn't an integer"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 3",
+"stop: '' is not a number (column 'V')",
+"UInt64 0=7",
+"UInt64 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 3",
+"stop: ' ' is not a number (column 'V')",
+"UInt64 0=7",
+"UInt64 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 3",
+"stop: '\t' is not a number (column 'V')",
+"UInt64 0=7",
+"UInt64 2=None"
+],
+" 7 ": [
+"rows 3",
+"rows 4 5 6 7",
+"rows 3",
+"UInt64 0=7",
+"UInt64 ",
+"UInt64 2=7"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String  | 'V' was converted to text because 'x' isn't an integer",
+"String 2='x' | 'V' was converted to text because 'x' isn't an integer"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1x' isn't an integer",
+"String 2='1x' | 'V' was converted to text because '1x' isn't an integer"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1,2,3' isn't an integer",
+"String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't an integer"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1.2.3' isn't an integer",
+"String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't an integer"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: 'nan' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because 'nan' isn't an integer",
+"String 2='nan' | 'V' was converted to text because 'nan' isn't an integer"
+],
+"inf": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: 'inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because 'inf' isn't an integer",
+"String 2='inf' | 'V' was converted to text because 'inf' isn't an integer"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because '-inf' isn't an integer",
+"String 2='-inf' | 'V' was converted to text because '-inf' isn't an integer"
+],
+"infinity": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)",
+"String  | 'V' was converted to text because 'infinity' isn't an integer",
+"String 2='infinity' | 'V' was converted to text because 'infinity' isn't an integer"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1_000' isn't an integer",
+"String 2='1_000' | 'V' was converted to text because '1_000' isn't an integer"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer",
+"String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer"
+],
+"\u001c1.000": [
+"rows 4",
+"rows 5 6 7",
+"rows 3 4",
+"UInt64 0=1000",
+"UInt64 2=7",
+"UInt64 "
+],
+"01067": [
+"rows ",
+"rows 5 6 7",
+"rows 3",
+"UInt64 0=1067",
+"UInt64 ",
+"UInt64 2=1067"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String  | 'V' was converted to text because '0x10' isn't an integer",
+"String 2='0x10' | 'V' was converted to text because '0x10' isn't an integer"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 3",
+"stop: '1\n000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1\n000' isn't an integer",
+"String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't an integer"
+]
+},
+"Int128": {
+"0": [
+"rows 1",
+"rows 2 4 5 6 7 8 9",
+"rows 1 4",
+"Int128 0=0",
+"Int128 1=7",
+"Int128 2=0"
+],
+"7": [
+"rows 4",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=7",
+"Int128 ",
+"Int128 2=7"
+],
+"-1": [
+"rows 3",
+"rows 1 2 4 5 6 7 8 9",
+"rows 3 4",
+"Int128 0=-1",
+"Int128 3=7",
+"Int128 2=-1"
+],
+"+1": [
+"rows 2",
+"rows 4 5 6 7 8 9",
+"rows 2 4",
+"Int128 0=1",
+"Int128 2=7",
+"Int128 "
+],
+"300": [
+"rows ",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=300",
+"Int128 ",
+"Int128 2=300"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-129",
+"Int128 ",
+"Int128 2=-129"
+],
+"1000": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"9007199254740993": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"Int128 0=9007199254740993",
+"Int128 ",
+"Int128 2=9007199254740993"
+],
+"9223372036854775807": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"Int128 0=9223372036854775807",
+"Int128 ",
+"Int128 2=9223372036854775807"
+],
+"9223372036854775808": [
+"rows 6",
+"rows 7 8 9",
+"rows 4 6",
+"Int128 0=9223372036854775808",
+"String 6='7' | 'V' was converted to text because '9223372036854775808' isn't an integer",
+"String 2='9223372036854775808' | 'V' was converted to text because '9223372036854775808' isn't an integer"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-9223372036854775809",
+"String  | 'V' was converted to text because '-9223372036854775809' isn't an integer",
+"String 2='-9223372036854775809' | 'V' was converted to text because '-9223372036854775809' isn't an integer"
+],
+"18446744073709551615": [
+"rows 7",
+"rows 8 9",
+"rows 4 7",
+"Int128 0=18446744073709551615",
+"String 7='7' | 'V' was converted to text because '18446744073709551615' isn't an integer",
+"String 2='18446744073709551615' | 'V' was converted to text because '18446744073709551615' isn't an integer"
+],
+"18446744073709551616": [
+"rows ",
+"rows 8 9",
+"rows 4",
+"Int128 0=18446744073709551616",
+"String  | 'V' was converted to text because '18446744073709551616' isn't an integer",
+"String 2='18446744073709551616' | 'V' was converted to text because '18446744073709551616' isn't an integer"
+],
+"170141183460469231731687303715884105727": [
+"rows 9",
+"rows ",
+"rows 4 9",
+"Int128 0=170141183460469231731687303715884105727",
+"String 9='7' | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer",
+"String 2='170141183460469231731687303715884105727' | 'V' was converted to text because '170141183460469231731687303715884105727' isn't an integer"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '340282366920938463463374607431768211456' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer",
+"String 2='340282366920938463463374607431768211456' | 'V' was converted to text because '340282366920938463463374607431768211456' isn't an integer"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer",
+"String 2='10000000000000000000000000000000000000000' | 'V' was converted to text because '10000000000000000000000000000000000000000' isn't an integer"
+],
+"1,5": [
+"rows ",
+"rows 4 5 6 7 8 9",
+"rows 4",
+"stop: '1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1,5' isn't an integer",
+"String 2='1,5' | 'V' was converted to text because '1,5' isn't an integer"
+],
+"1.5": [
+"rows ",
+"rows 4 5 6 7 8 9",
+"rows 4",
+"stop: '1.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1.5' isn't an integer",
+"String 2='1.5' | 'V' was converted to text because '1.5' isn't an integer"
+],
+"-1,5": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"stop: '-1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '-1,5' isn't an integer",
+"String 2='-1,5' | 'V' was converted to text because '-1,5' isn't an integer"
+],
+",5": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: ',5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because ',5' isn't an integer",
+"String 2=',5' | 'V' was converted to text because ',5' isn't an integer"
+],
+".5": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '.5' isn't an integer",
+"String 2='.5' | 'V' was converted to text because '.5' isn't an integer"
+],
+"5,": [
+"rows ",
+"rows 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=5",
+"Int128 ",
+"Int128 2=5"
+],
+"0,1": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '0,1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '0,1' isn't an integer",
+"String 2='0,1' | 'V' was converted to text because '0,1' isn't an integer"
+],
+"0.1": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '0.1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '0.1' isn't an integer",
+"String 2='0.1' | 'V' was converted to text because '0.1' isn't an integer"
+],
+"1234,5": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1234,5' isn't an integer",
+"String 2='1234,5' | 'V' was converted to text because '1234,5' isn't an integer"
+],
+"1234.50": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1234.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1234.50' isn't an integer",
+"String 2='1234.50' | 'V' was converted to text because '1234.50' isn't an integer"
+],
+"1234567890123456,78": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1234567890123456,78' isn't an integer",
+"String 2='1234567890123456,78' | 'V' was converted to text because '1234567890123456,78' isn't an integer"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '0.1234567890123456789' isn't an integer",
+"String 2='0.1234567890123456789' | 'V' was converted to text because '0.1234567890123456789' isn't an integer"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"Int128 ",
+"Int128 2=9223372036854775807"
+],
+"1.00000000000000001": [
+"rows ",
+"rows 4 5 6 7 8 9",
+"rows 4",
+"stop: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"Int128 2=7",
+"Int128 "
+],
+"7,00": [
+"rows 4",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=7",
+"Int128 ",
+"Int128 2=7"
+],
+"7.000001": [
+"rows ",
+"rows 5 6 7 8 9",
+"rows 4",
+"stop: '7.000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '7.000001' isn't an integer",
+"String 2='7.000001' | 'V' was converted to text because '7.000001' isn't an integer"
+],
+"1,50": [
+"rows ",
+"rows 4 5 6 7 8 9",
+"rows 4",
+"stop: '1,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1,50' isn't an integer",
+"String 2='1,50' | 'V' was converted to text because '1,50' isn't an integer"
+],
+"1234.567": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1234.567' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1234.567' isn't an integer",
+"String 2='1234.567' | 'V' was converted to text because '1234.567' isn't an integer"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows 9",
+"rows 4",
+"stop: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer",
+"String 2='12345678901234567890123456789012345,67' | 'V' was converted to text because '12345678901234567890123456789012345,67' isn't an integer"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows 9",
+"rows 4",
+"Int128 0=123456789012345678901234567890123456789",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer",
+"String 2='123456789012345678901234567890123456789' | 'V' was converted to text because '123456789012345678901234567890123456789' isn't an integer"
+],
+"0.001": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '0.001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '0.001' isn't an integer",
+"String 2='0.001' | 'V' was converted to text because '0.001' isn't an integer"
+],
+"-3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-3",
+"Int128 ",
+"Int128 2=-3"
+],
+"99999999,99": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '99999999,99' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '99999999,99' isn't an integer",
+"String 2='99999999,99' | 'V' was converted to text because '99999999,99' isn't an integer"
+],
+"1.000": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"1,000": [
+"rows 2",
+"rows 4 5 6 7 8 9",
+"rows 2 4",
+"Int128 0=1",
+"Int128 2=7",
+"Int128 "
+],
+"1.0000": [
+"rows 2",
+"rows 4 5 6 7 8 9",
+"rows 2 4",
+"Int128 0=1",
+"Int128 2=7",
+"Int128 "
+],
+"1.234,5": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1.234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1.234,5' isn't an integer",
+"String 2='1.234,5' | 'V' was converted to text because '1.234,5' isn't an integer"
+],
+"1,234.5": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1,234.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1,234.5' isn't an integer",
+"String 2='1,234.5' | 'V' was converted to text because '1,234.5' isn't an integer"
+],
+"1.234.567": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"Int128 0=1234567",
+"Int128 ",
+"Int128 2=1234567"
+],
+"1,234,567.89": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1,234,567.89' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1,234,567.89' isn't an integer",
+"String 2='1,234,567.89' | 'V' was converted to text because '1,234,567.89' isn't an integer"
+],
+"1 000": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"1\u00a0000": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"1\u202f234,5": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '1\u202f234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1\u202f234,5' isn't an integer",
+"String 2='1\\u202f234,5' | 'V' was converted to text because '1\u202f234,5' isn't an integer"
+],
+"12.345": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"Int128 0=12345",
+"Int128 ",
+"Int128 2=12345"
+],
+"0.500": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '0.500' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '0.500' isn't an integer",
+"String 2='0.500' | 'V' was converted to text because '0.500' isn't an integer"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-1000",
+"Int128 ",
+"Int128 2=-1000"
+],
+"\u20ac7": [
+"rows 4",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=7",
+"Int128 ",
+"Int128 2=7"
+],
+"7 \u20ac": [
+"rows 4",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=7",
+"Int128 ",
+"Int128 2=7"
+],
+"-\u20ac3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-3",
+"Int128 ",
+"Int128 2=-3"
+],
+"$1.234,50": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"stop: '$1.234,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '$1.234,50' isn't an integer",
+"String 2='$1.234,50' | 'V' was converted to text because '$1.234,50' isn't an integer"
+],
+"\u00a312.50": [
+"rows ",
+"rows 5 6 7 8 9",
+"rows 4",
+"stop: '\u00a312.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '\u00a312.50' isn't an integer",
+"String 2='\u00a312.50' | 'V' was converted to text because '\u00a312.50' isn't an integer"
+],
+"3,00-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-3",
+"Int128 ",
+"Int128 2=-3"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '--3' isn't an integer",
+"String 2='--3' | 'V' was converted to text because '--3' isn't an integer"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '+-3' isn't an integer",
+"String 2='+-3' | 'V' was converted to text because '+-3' isn't an integer"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u20ac' isn't an integer",
+"String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't an integer"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String  | 'V' was converted to text because '-' isn't an integer",
+"String 2='-' | 'V' was converted to text because '-' isn't an integer"
+],
+"1e3": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"1E3": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"1e+3": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 5=7",
+"Int128 2=1000"
+],
+"1e-3": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '1e-3' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1e-3' isn't an integer",
+"String 2='1e-3' | 'V' was converted to text because '1e-3' isn't an integer"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9",
+"rows 4",
+"Int128 0=-150",
+"Int128 ",
+"Int128 2=-150"
+],
+"1,5e2": [
+"rows ",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=150",
+"Int128 ",
+"Int128 2=150"
+],
+"1e18": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"Int128 0=1000000000000000000",
+"String  | 'V' was converted to text because '1e18' isn't an integer",
+"String 2='1e18' | 'V' was converted to text because '1e18' isn't an integer"
+],
+"1e19": [
+"rows ",
+"rows 7 8 9",
+"rows 4",
+"Int128 0=10000000000000000000",
+"String  | 'V' was converted to text because '1e19' isn't an integer",
+"String 2='1e19' | 'V' was converted to text because '1e19' isn't an integer"
+],
+"1e20": [
+"rows ",
+"rows 8 9",
+"rows 4",
+"Int128 0=100000000000000000000",
+"String  | 'V' was converted to text because '1e20' isn't an integer",
+"String 2='1e20' | 'V' was converted to text because '1e20' isn't an integer"
+],
+"1e308": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1e308' isn't an integer",
+"String 2='1e308' | 'V' was converted to text because '1e308' isn't an integer"
+],
+"1e309": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e309' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1e309' isn't an integer",
+"String 2='1e309' | 'V' was converted to text because '1e309' isn't an integer"
+],
+"1e400": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: '1e400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1e400' isn't an integer",
+"String 2='1e400' | 'V' was converted to text because '1e400' isn't an integer"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '-1e400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '-1e400' isn't an integer",
+"String 2='-1e400' | 'V' was converted to text because '-1e400' isn't an integer"
+],
+"1e-400": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '1e-400' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"Int128 1=7",
+"Int128 2=0"
+],
+"0e400": [
+"rows 1",
+"rows 2 4 5 6 7 8 9",
+"rows 1 4",
+"Int128 0=0",
+"Int128 1=7",
+"Int128 2=0"
+],
+"5e-324": [
+"rows ",
+"rows 2 4 5 6 7 8 9",
+"rows 4",
+"stop: '5e-324' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '5e-324' isn't an integer",
+"String 2='5e-324' | 'V' was converted to text because '5e-324' isn't an integer"
+],
+"1.55e1": [
+"rows ",
+"rows 5 6 7 8 9",
+"rows 4",
+"stop: '1.55e1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '1.55e1' isn't an integer",
+"String 2='1.55e1' | 'V' was converted to text because '1.55e1' isn't an integer"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 4",
+"stop: '' is not a number (column 'V')",
+"Int128 0=7",
+"Int128 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 4",
+"stop: ' ' is not a number (column 'V')",
+"Int128 0=7",
+"Int128 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 4",
+"stop: '\t' is not a number (column 'V')",
+"Int128 0=7",
+"Int128 2=None"
+],
+" 7 ": [
+"rows 4",
+"rows 5 6 7 8 9",
+"rows 4",
+"Int128 0=7",
+"Int128 ",
+"Int128 2=7"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String  | 'V' was converted to text because 'x' isn't an integer",
+"String 2='x' | 'V' was converted to text because 'x' isn't an integer"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1x' isn't an integer",
+"String 2='1x' | 'V' was converted to text because '1x' isn't an integer"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1,2,3' isn't an integer",
+"String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't an integer"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1.2.3' isn't an integer",
+"String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't an integer"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: 'nan' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because 'nan' isn't an integer",
+"String 2='nan' | 'V' was converted to text because 'nan' isn't an integer"
+],
+"inf": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: 'inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because 'inf' isn't an integer",
+"String 2='inf' | 'V' was converted to text because 'inf' isn't an integer"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 4",
+"stop: '-inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because '-inf' isn't an integer",
+"String 2='-inf' | 'V' was converted to text because '-inf' isn't an integer"
+],
+"infinity": [
+"rows ",
+"rows ",
+"rows 4",
+"stop: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)",
+"String  | 'V' was converted to text because 'infinity' isn't an integer",
+"String 2='infinity' | 'V' was converted to text because 'infinity' isn't an integer"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1_000' isn't an integer",
+"String 2='1_000' | 'V' was converted to text because '1_000' isn't an integer"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer",
+"String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't an integer"
+],
+"\u001c1.000": [
+"rows 5",
+"rows 6 7 8 9",
+"rows 4 5",
+"Int128 0=1000",
+"Int128 2=7",
+"Int128 "
+],
+"01067": [
+"rows ",
+"rows 6 7 8 9",
+"rows 4",
+"Int128 0=1067",
+"Int128 ",
+"Int128 2=1067"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String  | 'V' was converted to text because '0x10' isn't an integer",
+"String 2='0x10' | 'V' was converted to text because '0x10' isn't an integer"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 4",
+"stop: '1\n000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1\n000' isn't an integer",
+"String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't an integer"
+]
+},
+"Float64": {
+"0": [
+"rows 1",
+"rows 2 3 5 6 7 8 9 10 11 12",
+"rows 1 6",
+"Float64 0=0.0",
+"Float64 1=7.0",
+"Float64 2=0.0"
+],
+"7": [
+"rows 6",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=7.0",
+"Float64 ",
+"Float64 2=7.0"
+],
+"-1": [
+"rows ",
+"rows 1 2 3 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-1.0",
+"Float64 ",
+"Float64 2=-1.0"
+],
+"+1": [
+"rows 2",
+"rows 3 6 7 8 9 10 11",
+"rows 2 6",
+"Float64 0=1.0",
+"Float64 2=7.0",
+"Float64 "
+],
+"300": [
+"rows ",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=300.0",
+"Float64 ",
+"Float64 2=300.0"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-129.0",
+"Float64 ",
+"Float64 2=-129.0"
+],
+"1000": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"9007199254740993": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=9007199254740992.0",
+"Float64 ",
+"Float64 2=9007199254740992.0"
+],
+"9223372036854775807": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=9.223372036854776e+18",
+"Float64 ",
+"Float64 2=9.223372036854776e+18"
+],
+"9223372036854775808": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=9.223372036854776e+18",
+"Float64 ",
+"Float64 2=9.223372036854776e+18"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-9.223372036854776e+18",
+"Float64 ",
+"Float64 2=-9.223372036854776e+18"
+],
+"18446744073709551615": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1.8446744073709552e+19",
+"Float64 ",
+"Float64 2=1.8446744073709552e+19"
+],
+"18446744073709551616": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1.8446744073709552e+19",
+"Float64 ",
+"Float64 2=1.8446744073709552e+19"
+],
+"170141183460469231731687303715884105727": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1.7014118346046923e+38",
+"Float64 ",
+"Float64 2=1.7014118346046923e+38"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=3.402823669209385e+38",
+"Float64 ",
+"Float64 2=3.402823669209385e+38"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1e+40",
+"Float64 ",
+"Float64 2=1e+40"
+],
+"1,5": [
+"rows 3",
+"rows 6 7 8 9 10 11",
+"rows 3 6",
+"Float64 0=1.5",
+"Float64 3=7.0",
+"Float64 2=1.5"
+],
+"1.5": [
+"rows 3",
+"rows 6 7 8 9 10 11",
+"rows 3 6",
+"Float64 0=1.5",
+"Float64 3=7.0",
+"Float64 2=1.5"
+],
+"-1,5": [
+"rows 4",
+"rows 1 2 3 5 6 7 8 9 10 11 12",
+"rows 4 6",
+"Float64 0=-1.5",
+"Float64 4=7.0",
+"Float64 2=-1.5"
+],
+",5": [
+"rows ",
+"rows 2 3 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=0.5",
+"Float64 ",
+"Float64 2=0.5"
+],
+".5": [
+"rows ",
+"rows 2 3 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=0.5",
+"Float64 ",
+"Float64 2=0.5"
+],
+"5,": [
+"rows ",
+"rows 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=5.0",
+"Float64 ",
+"Float64 2=5.0"
+],
+"0,1": [
+"rows 5",
+"rows 2 3 6 7 8 9 10 11",
+"rows 5 6",
+"Float64 0=0.1",
+"Float64 5=7.0",
+"Float64 2=0.1"
+],
+"0.1": [
+"rows 5",
+"rows 2 3 6 7 8 9 10 11",
+"rows 5 6",
+"Float64 0=0.1",
+"Float64 5=7.0",
+"Float64 2=0.1"
+],
+"1234,5": [
+"rows 8",
+"rows 9 10 11",
+"rows 6 8",
+"Float64 0=1234.5",
+"Float64 8=7.0",
+"Float64 2=1234.5"
+],
+"1234.50": [
+"rows 8",
+"rows 9 10 11",
+"rows 6 8",
+"Float64 0=1234.5",
+"Float64 8=7.0",
+"Float64 2=1234.5"
+],
+"1234567890123456,78": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=1234567890123456.8",
+"Float64 ",
+"Float64 2=1234567890123456.8"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 3 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=0.12345678901234568",
+"Float64 ",
+"Float64 2=0.12345678901234568"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=9.223372036854776e+18",
+"Float64 ",
+"Float64 2=9.223372036854776e+18"
+],
+"1.00000000000000001": [
+"rows 2",
+"rows 3 6 7 8 9 10 11",
+"rows 2 6",
+"Float64 0=1.0",
+"Float64 2=7.0",
+"Float64 "
+],
+"7,00": [
+"rows 6",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=7.0",
+"Float64 ",
+"Float64 2=7.0"
+],
+"7.000001": [
+"rows ",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=7.000001",
+"Float64 ",
+"Float64 2=7.000001"
+],
+"1,50": [
+"rows 3",
+"rows 6 7 8 9 10 11",
+"rows 3 6",
+"Float64 0=1.5",
+"Float64 3=7.0",
+"Float64 2=1.5"
+],
+"1234.567": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=1234.567",
+"Float64 ",
+"Float64 2=1234.567"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1.234567890123457e+34",
+"Float64 ",
+"Float64 2=1.234567890123457e+34"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1.2345678901234568e+38",
+"Float64 ",
+"Float64 2=1.2345678901234568e+38"
+],
+"0.001": [
+"rows ",
+"rows 2 3 5 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=0.001",
+"Float64 ",
+"Float64 2=0.001"
+],
+"-3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-3.0",
+"Float64 ",
+"Float64 2=-3.0"
+],
+"99999999,99": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=99999999.99",
+"Float64 ",
+"Float64 2=99999999.99"
+],
+"1.000": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"1,000": [
+"rows 2",
+"rows 3 6 7 8 9 10 11",
+"rows 2 6",
+"Float64 0=1.0",
+"Float64 2=7.0",
+"Float64 "
+],
+"1.0000": [
+"rows 2",
+"rows 3 6 7 8 9 10 11",
+"rows 2 6",
+"Float64 0=1.0",
+"Float64 2=7.0",
+"Float64 "
+],
+"1.234,5": [
+"rows 8",
+"rows 9 10 11",
+"rows 6 8",
+"Float64 0=1234.5",
+"Float64 8=7.0",
+"Float64 2=1234.5"
+],
+"1,234.5": [
+"rows 8",
+"rows 9 10 11",
+"rows 6 8",
+"Float64 0=1234.5",
+"Float64 8=7.0",
+"Float64 2=1234.5"
+],
+"1.234.567": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=1234567.0",
+"Float64 ",
+"Float64 2=1234567.0"
+],
+"1,234,567.89": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=1234567.89",
+"Float64 ",
+"Float64 2=1234567.89"
+],
+"1 000": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"1\u00a0000": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"1\u202f234,5": [
+"rows 8",
+"rows 9 10 11",
+"rows 6 8",
+"Float64 0=1234.5",
+"Float64 8=7.0",
+"Float64 2=1234.5"
+],
+"12.345": [
+"rows ",
+"rows 9 10 11",
+"rows 6",
+"Float64 0=12345.0",
+"Float64 ",
+"Float64 2=12345.0"
+],
+"0.500": [
+"rows ",
+"rows 2 3 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=0.5",
+"Float64 ",
+"Float64 2=0.5"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-1000.0",
+"Float64 ",
+"Float64 2=-1000.0"
+],
+"\u20ac7": [
+"rows 6",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=7.0",
+"Float64 ",
+"Float64 2=7.0"
+],
+"7 \u20ac": [
+"rows 6",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=7.0",
+"Float64 ",
+"Float64 2=7.0"
+],
+"-\u20ac3,00": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-3.0",
+"Float64 ",
+"Float64 2=-3.0"
+],
+"$1.234,50": [
+"rows 8",
+"rows 9 10 11",
+"rows 6 8",
+"Float64 0=1234.5",
+"Float64 8=7.0",
+"Float64 2=1234.5"
+],
+"\u00a312.50": [
+"rows ",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=12.5",
+"Float64 ",
+"Float64 2=12.5"
+],
+"3,00-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-3.0",
+"Float64 ",
+"Float64 2=-3.0"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '--3' isn't a number",
+"String 1='0' 2='--3' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '--3' isn't a number"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '+-3' isn't a number",
+"String 1='0' 2='+-3' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '+-3' isn't a number"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '\u20ac' isn't a number",
+"String 1='0' 2='\u20ac' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '\u20ac' isn't a number"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '-' isn't a number",
+"String 1='0' 2='-' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '-' isn't a number"
+],
+"1e3": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"1E3": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"1e+3": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 7=7.0",
+"Float64 2=1000.0"
+],
+"1e-3": [
+"rows ",
+"rows 2 3 5 6 7 8 9 10 11",
+"rows 6",
+"Float64 0=0.001",
+"Float64 ",
+"Float64 2=0.001"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-150.0",
+"Float64 ",
+"Float64 2=-150.0"
+],
+"1,5e2": [
+"rows ",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=150.0",
+"Float64 ",
+"Float64 2=150.0"
+],
+"1e18": [
+"rows 9",
+"rows 10 11",
+"rows 6 9",
+"Float64 0=1e+18",
+"Float64 9=7.0",
+"Float64 2=1e+18"
+],
+"1e19": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1e+19",
+"Float64 ",
+"Float64 2=1e+19"
+],
+"1e20": [
+"rows ",
+"rows 10 11",
+"rows 6",
+"Float64 0=1e+20",
+"Float64 ",
+"Float64 2=1e+20"
+],
+"1e308": [
+"rows 10",
+"rows 11",
+"rows 6 10",
+"Float64 0=1e+308",
+"Float64 10=7.0",
+"Float64 2=1e+308"
+],
+"1e309": [
+"rows 11",
+"rows ",
+"rows 6 11",
+"Float64 0=inf",
+"Float64 11=7.0",
+"Float64 2=inf"
+],
+"1e400": [
+"rows 11",
+"rows ",
+"rows 6 11",
+"Float64 0=inf",
+"Float64 11=7.0",
+"Float64 2=inf"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-inf",
+"Float64 ",
+"Float64 2=-inf"
+],
+"1e-400": [
+"rows 1",
+"rows 2 3 5 6 7 8 9 10 11 12",
+"rows 1 6",
+"Float64 0=0.0",
+"Float64 1=7.0",
+"Float64 2=0.0"
+],
+"0e400": [
+"rows 1",
+"rows 2 3 5 6 7 8 9 10 11 12",
+"rows 1 6",
+"Float64 0=0.0",
+"Float64 1=7.0",
+"Float64 2=0.0"
+],
+"5e-324": [
+"rows 12",
+"rows 2 3 5 6 7 8 9 10 11",
+"rows 6 12",
+"Float64 0=5e-324",
+"Float64 12=7.0",
+"Float64 2=5e-324"
+],
+"1.55e1": [
+"rows ",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=15.5",
+"Float64 ",
+"Float64 2=15.5"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 6",
+"stop: '' is not a number (column 'V')",
+"Float64 0=7.0",
+"Float64 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 6",
+"stop: ' ' is not a number (column 'V')",
+"Float64 0=7.0",
+"Float64 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 6",
+"stop: '\t' is not a number (column 'V')",
+"Float64 0=7.0",
+"Float64 2=None"
+],
+" 7 ": [
+"rows 6",
+"rows 7 8 9 10 11",
+"rows 6",
+"Float64 0=7.0",
+"Float64 ",
+"Float64 2=7.0"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because 'x' isn't a number",
+"String 1='0' 2='x' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because 'x' isn't a number"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1x' isn't a number",
+"String 1='0' 2='1x' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1x' isn't a number"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1,2,3' isn't a number",
+"String 1='0' 2='1,2,3' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1,2,3' isn't a number"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1.2.3' isn't a number",
+"String 1='0' 2='1.2.3' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1.2.3' isn't a number"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 6",
+"Float64 0=nan",
+"Float64 ",
+"Float64 2=nan"
+],
+"inf": [
+"rows 11",
+"rows ",
+"rows 6 11",
+"Float64 0=inf",
+"Float64 11=7.0",
+"Float64 2=inf"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10 11 12",
+"rows 6",
+"Float64 0=-inf",
+"Float64 ",
+"Float64 2=-inf"
+],
+"infinity": [
+"rows 11",
+"rows ",
+"rows 6 11",
+"Float64 0=inf",
+"Float64 11=7.0",
+"Float64 2=inf"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1_000' isn't a number",
+"String 1='0' 2='1_000' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1_000' isn't a number"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"String 1='0' 2='\u0661\u0662\u0663' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+],
+"\u001c1.000": [
+"rows 7",
+"rows 8 9 10 11",
+"rows 6 7",
+"Float64 0=1000.0",
+"Float64 2=7.0",
+"Float64 "
+],
+"01067": [
+"rows ",
+"rows 8 9 10 11",
+"rows 6",
+"Float64 0=1067.0",
+"Float64 ",
+"Float64 2=1067.0"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '0x10' isn't a number",
+"String 1='0' 2='0x10' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '0x10' isn't a number"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 6",
+"stop: '1\n000' is not a number (column 'V')",
+"String 1='0' 2='1' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1\n000' isn't a number",
+"String 1='0' 2='1\\n000' 6='7' 7='1000' 9='1000000000000000000' 10='100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000' 12='0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005' | 'V' was converted to text because '1\n000' isn't a number"
+]
+},
+"Decimal(38, 2)": {
+"0": [
+"rows 1",
+"rows 2 3 5 6 7 8 10",
+"rows 1 6",
+"Decimal(precision=38, scale=2) 0=d0.00",
+"Decimal(precision=38, scale=2) 1=d7.00",
+"Decimal(precision=38, scale=2) 2=d0.00"
+],
+"7": [
+"rows 6",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d7.00"
+],
+"-1": [
+"rows ",
+"rows 1 2 3 5 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d-1.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d-1.00"
+],
+"+1": [
+"rows 2",
+"rows 3 6 7 8 10",
+"rows 2 6",
+"Decimal(precision=38, scale=2) 0=d1.00",
+"Decimal(precision=38, scale=2) 2=d7.00",
+"Decimal(precision=38, scale=2) "
+],
+"300": [
+"rows ",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d300.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d300.00"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d-129.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d-129.00"
+],
+"1000": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"9007199254740993": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d9007199254740993.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d9007199254740993.00"
+],
+"9223372036854775807": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d9223372036854775807.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d9223372036854775807.00"
+],
+"9223372036854775808": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d9223372036854775808.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d9223372036854775808.00"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d-9223372036854775809.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d-9223372036854775809.00"
+],
+"18446744073709551615": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d18446744073709551615.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d18446744073709551615.00"
+],
+"18446744073709551616": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d18446744073709551616.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d18446744073709551616.00"
+],
+"170141183460469231731687303715884105727": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '170141183460469231731687303715884105727' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '170141183460469231731687303715884105727' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '170141183460469231731687303715884105727' has more digits than the column's exact decimals hold"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '340282366920938463463374607431768211456' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' has more digits than the column's exact decimals hold"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '10000000000000000000000000000000000000000' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' has more digits than the column's exact decimals hold"
+],
+"1,5": [
+"rows 3",
+"rows 6 7 8 10",
+"rows 3 6",
+"Decimal(precision=38, scale=2) 0=d1.50",
+"Decimal(precision=38, scale=2) 3=d7.00",
+"Decimal(precision=38, scale=2) 2=d1.50"
+],
+"1.5": [
+"rows 3",
+"rows 6 7 8 10",
+"rows 3 6",
+"Decimal(precision=38, scale=2) 0=d1.50",
+"Decimal(precision=38, scale=2) 3=d7.00",
+"Decimal(precision=38, scale=2) 2=d1.50"
+],
+"-1,5": [
+"rows 4",
+"rows 1 2 3 5 6 7 8 10",
+"rows 4 6",
+"Decimal(precision=38, scale=2) 0=d-1.50",
+"Decimal(precision=38, scale=2) 4=d7.00",
+"Decimal(precision=38, scale=2) 2=d-1.50"
+],
+",5": [
+"rows ",
+"rows 2 3 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d0.50",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d0.50"
+],
+".5": [
+"rows ",
+"rows 2 3 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d0.50",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d0.50"
+],
+"5,": [
+"rows ",
+"rows 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d5.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d5.00"
+],
+"0,1": [
+"rows 5",
+"rows 2 3 6 7 8 10",
+"rows 5 6",
+"Decimal(precision=38, scale=2) 0=d0.10",
+"Decimal(precision=38, scale=2) 5=d7.00",
+"Decimal(precision=38, scale=2) 2=d0.10"
+],
+"0.1": [
+"rows 5",
+"rows 2 3 6 7 8 10",
+"rows 5 6",
+"Decimal(precision=38, scale=2) 0=d0.10",
+"Decimal(precision=38, scale=2) 5=d7.00",
+"Decimal(precision=38, scale=2) 2=d0.10"
+],
+"1234,5": [
+"rows 8",
+"rows 10",
+"rows 6 8",
+"Decimal(precision=38, scale=2) 0=d1234.50",
+"Decimal(precision=38, scale=2) 8=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234.50"
+],
+"1234.50": [
+"rows 8",
+"rows 10",
+"rows 6 8",
+"Decimal(precision=38, scale=2) 0=d1234.50",
+"Decimal(precision=38, scale=2) 8=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234.50"
+],
+"1234567890123456,78": [
+"rows 10",
+"rows ",
+"rows 6 10",
+"Decimal(precision=38, scale=2) 0=d1234567890123456.78",
+"Decimal(precision=38, scale=2) 10=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234567890123456.78"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 3 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=19) 0=d0.1234567890123456789 1=d0E-19 2=d1.0000000000000000000 3=d1.5000000000000000000 4=d-1.5000000000000000000 5=d0.1000000000000000000 6=d7.0000000000000000000 7=d1000.0000000000000000000 8=d1234.5000000000000000000 9=d-3.0000000000000000000 10=d1234567890123456.7800000000000000000",
+"String  | 'V' was converted to text because '0.1234567890123456789' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '0.1234567890123456789' has more digits than the column's exact decimals hold"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d9223372036854775806.50",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d9223372036854775806.50"
+],
+"1.00000000000000001": [
+"rows ",
+"rows 3 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=17) 0=d1.00000000000000001 1=d0E-17 2=d1.00000000000000000 3=d1.50000000000000000 4=d-1.50000000000000000 5=d0.10000000000000000 6=d7.00000000000000000 7=d1000.00000000000000000 8=d1234.50000000000000000 9=d-3.00000000000000000 10=d1234567890123456.78000000000000000",
+"String  | 'V' was converted to text because '1.00000000000000001' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1.00000000000000001' has more digits than the column's exact decimals hold"
+],
+"7,00": [
+"rows 6",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d7.00"
+],
+"7.000001": [
+"rows ",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=6) 0=d7.000001 1=d0.000000 2=d1.000000 3=d1.500000 4=d-1.500000 5=d0.100000 6=d7.000000 7=d1000.000000 8=d1234.500000 9=d-3.000000 10=d1234567890123456.780000",
+"String  | 'V' was converted to text because '7.000001' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '7.000001' has more digits than the column's exact decimals hold"
+],
+"1,50": [
+"rows 3",
+"rows 6 7 8 10",
+"rows 3 6",
+"Decimal(precision=38, scale=2) 0=d1.50",
+"Decimal(precision=38, scale=2) 3=d7.00",
+"Decimal(precision=38, scale=2) 2=d1.50"
+],
+"1234.567": [
+"rows ",
+"rows 10",
+"rows 6",
+"Decimal(precision=38, scale=3) 0=d1234.567 1=d0.000 2=d1.000 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780",
+"String  | 'V' was converted to text because '1234.567' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1234.567' has more digits than the column's exact decimals hold"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d12345678901234567890123456789012345.67",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d12345678901234567890123456789012345.67"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '123456789012345678901234567890123456789' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' has more digits than the column's exact decimals hold"
+],
+"0.001": [
+"rows ",
+"rows 2 3 5 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=3) 0=d0.001 1=d0.000 2=d1.000 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780",
+"String  | 'V' was converted to text because '0.001' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '0.001' has more digits than the column's exact decimals hold"
+],
+"-3,00": [
+"rows 9",
+"rows 1 2 3 4 5 6 7 8 10",
+"rows 6 9",
+"Decimal(precision=38, scale=2) 0=d-3.00",
+"Decimal(precision=38, scale=2) 9=d7.00",
+"Decimal(precision=38, scale=2) 2=d-3.00"
+],
+"99999999,99": [
+"rows ",
+"rows 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d99999999.99",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d99999999.99"
+],
+"1.000": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"1,000": [
+"rows 2",
+"rows 3 6 7 8 10",
+"rows 2 6",
+"Decimal(precision=38, scale=3) 0=d1.000 1=d0.000 2=d1.000 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780",
+"Decimal(precision=38, scale=2) 2=d7.00",
+"Decimal(precision=38, scale=2) "
+],
+"1.0000": [
+"rows 2",
+"rows 3 6 7 8 10",
+"rows 2 6",
+"Decimal(precision=38, scale=4) 0=d1.0000 1=d0.0000 2=d1.0000 3=d1.5000 4=d-1.5000 5=d0.1000 6=d7.0000 7=d1000.0000 8=d1234.5000 9=d-3.0000 10=d1234567890123456.7800",
+"Decimal(precision=38, scale=2) 2=d7.00",
+"Decimal(precision=38, scale=2) "
+],
+"1.234,5": [
+"rows 8",
+"rows 10",
+"rows 6 8",
+"Decimal(precision=38, scale=2) 0=d1234.50",
+"Decimal(precision=38, scale=2) 8=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234.50"
+],
+"1,234.5": [
+"rows 8",
+"rows 10",
+"rows 6 8",
+"Decimal(precision=38, scale=2) 0=d1234.50",
+"Decimal(precision=38, scale=2) 8=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234.50"
+],
+"1.234.567": [
+"rows ",
+"rows 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d1234567.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d1234567.00"
+],
+"1,234,567.89": [
+"rows ",
+"rows 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d1234567.89",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d1234567.89"
+],
+"1 000": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"1\u00a0000": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"1\u202f234,5": [
+"rows 8",
+"rows 10",
+"rows 6 8",
+"Decimal(precision=38, scale=2) 0=d1234.50",
+"Decimal(precision=38, scale=2) 8=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234.50"
+],
+"12.345": [
+"rows ",
+"rows 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d12345.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d12345.00"
+],
+"0.500": [
+"rows ",
+"rows 2 3 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=3) 0=d0.500 1=d0.000 2=d1.000 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d0.50"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d-1000.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d-1000.00"
+],
+"\u20ac7": [
+"rows 6",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d7.00"
+],
+"7 \u20ac": [
+"rows 6",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d7.00"
+],
+"-\u20ac3,00": [
+"rows 9",
+"rows 1 2 3 4 5 6 7 8 10",
+"rows 6 9",
+"Decimal(precision=38, scale=2) 0=d-3.00",
+"Decimal(precision=38, scale=2) 9=d7.00",
+"Decimal(precision=38, scale=2) 2=d-3.00"
+],
+"$1.234,50": [
+"rows 8",
+"rows 10",
+"rows 6 8",
+"Decimal(precision=38, scale=2) 0=d1234.50",
+"Decimal(precision=38, scale=2) 8=d7.00",
+"Decimal(precision=38, scale=2) 2=d1234.50"
+],
+"\u00a312.50": [
+"rows ",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d12.50",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d12.50"
+],
+"3,00-": [
+"rows 9",
+"rows 1 2 3 4 5 6 7 8 10",
+"rows 6 9",
+"Decimal(precision=38, scale=2) 0=d-3.00",
+"Decimal(precision=38, scale=2) 9=d7.00",
+"Decimal(precision=38, scale=2) 2=d-3.00"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '--3' isn't a number",
+"String  | 'V' was converted to text because '--3' isn't a number"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '+-3' isn't a number",
+"String  | 'V' was converted to text because '+-3' isn't a number"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u20ac' isn't a number",
+"String  | 'V' was converted to text because '\u20ac' isn't a number"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String  | 'V' was converted to text because '-' isn't a number",
+"String  | 'V' was converted to text because '-' isn't a number"
+],
+"1e3": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"1E3": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"1e+3": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"1e-3": [
+"rows ",
+"rows 2 3 5 6 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=3) 0=d0.001 1=d0.000 2=d1.000 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780",
+"String  | 'V' was converted to text because '1e-3' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1e-3' has more digits than the column's exact decimals hold"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d-150.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d-150.00"
+],
+"1,5e2": [
+"rows ",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d150.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d150.00"
+],
+"1e18": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d1000000000000000000.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d1000000000000000000.00"
+],
+"1e19": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d10000000000000000000.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d10000000000000000000.00"
+],
+"1e20": [
+"rows ",
+"rows ",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d100000000000000000000.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d100000000000000000000.00"
+],
+"1e308": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '1e308' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e308' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1e308' has more digits than the column's exact decimals hold"
+],
+"1e309": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '1e309' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e309' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1e309' has more digits than the column's exact decimals hold"
+],
+"1e400": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: '1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e400' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1e400' has more digits than the column's exact decimals hold"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 6",
+"stop: '-1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '-1e400' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '-1e400' has more digits than the column's exact decimals hold"
+],
+"1e-400": [
+"rows ",
+"rows 2 3 5 6 7 8 10",
+"rows 6",
+"stop: '1e-400' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e-400' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '1e-400' has more digits than the column's exact decimals hold"
+],
+"0e400": [
+"rows 1",
+"rows 2 3 5 6 7 8 10",
+"rows 1 6",
+"Decimal(precision=38, scale=2) 0=d0.00",
+"Decimal(precision=38, scale=2) 1=d7.00",
+"Decimal(precision=38, scale=2) 2=d0.00"
+],
+"5e-324": [
+"rows ",
+"rows 2 3 5 6 7 8 10",
+"rows 6",
+"stop: '5e-324' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '5e-324' has more digits than the column's exact decimals hold",
+"String  | 'V' was converted to text because '5e-324' has more digits than the column's exact decimals hold"
+],
+"1.55e1": [
+"rows ",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d15.50",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d15.50"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 6",
+"stop: '' is not a number (column 'V')",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 6",
+"stop: ' ' is not a number (column 'V')",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 6",
+"stop: '\t' is not a number (column 'V')",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) 2=None"
+],
+" 7 ": [
+"rows 6",
+"rows 7 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d7.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d7.00"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String  | 'V' was converted to text because 'x' isn't a number",
+"String  | 'V' was converted to text because 'x' isn't a number"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1x' isn't a number",
+"String  | 'V' was converted to text because '1x' isn't a number"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1,2,3' isn't a number",
+"String  | 'V' was converted to text because '1,2,3' isn't a number"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1.2.3' isn't a number",
+"String  | 'V' was converted to text because '1.2.3' isn't a number"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: 'nan' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because 'nan' isn't a number",
+"String  | 'V' was converted to text because 'nan' isn't a number"
+],
+"inf": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: 'inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because 'inf' isn't a number",
+"String  | 'V' was converted to text because 'inf' isn't a number"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5 6 7 8 9 10",
+"rows 6",
+"stop: '-inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because '-inf' isn't a number",
+"String  | 'V' was converted to text because '-inf' isn't a number"
+],
+"infinity": [
+"rows ",
+"rows ",
+"rows 6",
+"stop: 'infinity' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because 'infinity' isn't a number",
+"String  | 'V' was converted to text because 'infinity' isn't a number"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"Decimal(precision=38, scale=2) 7=d7.00",
+"Decimal(precision=38, scale=2) 2=d1000.00"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d123.00"
+],
+"\u001c1.000": [
+"rows 7",
+"rows 8 10",
+"rows 6 7",
+"Decimal(precision=38, scale=2) 0=d1000.00",
+"Decimal(precision=38, scale=2) 2=d7.00",
+"Decimal(precision=38, scale=2) "
+],
+"01067": [
+"rows ",
+"rows 8 10",
+"rows 6",
+"Decimal(precision=38, scale=2) 0=d1067.00",
+"Decimal(precision=38, scale=2) ",
+"Decimal(precision=38, scale=2) 2=d1067.00"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String  | 'V' was converted to text because '0x10' isn't a number",
+"String  | 'V' was converted to text because '0x10' isn't a number"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 6",
+"stop: '1\n000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1\n000' isn't a number",
+"String  | 'V' was converted to text because '1\n000' isn't a number"
+]
+},
+"Decimal(10, 0)": {
+"0": [
+"rows 1",
+"rows 2 3 4 5 6",
+"rows 1 3",
+"Decimal(precision=10, scale=0) 0=d0",
+"Decimal(precision=10, scale=0) 1=d7",
+"Decimal(precision=10, scale=0) 2=d0"
+],
+"7": [
+"rows 3",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d7"
+],
+"-1": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d-1",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-1"
+],
+"+1": [
+"rows 2",
+"rows 3 4 5 6",
+"rows 2 3",
+"Decimal(precision=10, scale=0) 0=d1",
+"Decimal(precision=10, scale=0) 2=d7",
+"Decimal(precision=10, scale=0) "
+],
+"300": [
+"rows ",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d300",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d300"
+],
+"-129": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d-129",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-129"
+],
+"1000": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"9007199254740993": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=16, scale=0) 0=d9007199254740993",
+"String  | 'V' was converted to text because '9007199254740993' has more digits than the column's exact decimals hold",
+"String 2='9007199254740993' | 'V' was converted to text because '9007199254740993' has more digits than the column's exact decimals hold"
+],
+"9223372036854775807": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=19, scale=0) 0=d9223372036854775807",
+"String  | 'V' was converted to text because '9223372036854775807' has more digits than the column's exact decimals hold",
+"String 2='9223372036854775807' | 'V' was converted to text because '9223372036854775807' has more digits than the column's exact decimals hold"
+],
+"9223372036854775808": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=19, scale=0) 0=d9223372036854775808",
+"String  | 'V' was converted to text because '9223372036854775808' has more digits than the column's exact decimals hold",
+"String 2='9223372036854775808' | 'V' was converted to text because '9223372036854775808' has more digits than the column's exact decimals hold"
+],
+"-9223372036854775809": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"Decimal(precision=19, scale=0) 0=d-9223372036854775809",
+"String  | 'V' was converted to text because '-9223372036854775809' has more digits than the column's exact decimals hold",
+"String 2='-9223372036854775809' | 'V' was converted to text because '-9223372036854775809' has more digits than the column's exact decimals hold"
+],
+"18446744073709551615": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=20, scale=0) 0=d18446744073709551615",
+"String  | 'V' was converted to text because '18446744073709551615' has more digits than the column's exact decimals hold",
+"String 2='18446744073709551615' | 'V' was converted to text because '18446744073709551615' has more digits than the column's exact decimals hold"
+],
+"18446744073709551616": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=20, scale=0) 0=d18446744073709551616",
+"String  | 'V' was converted to text because '18446744073709551616' has more digits than the column's exact decimals hold",
+"String 2='18446744073709551616' | 'V' was converted to text because '18446744073709551616' has more digits than the column's exact decimals hold"
+],
+"170141183460469231731687303715884105727": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '170141183460469231731687303715884105727' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '170141183460469231731687303715884105727' has more digits than the column's exact decimals hold",
+"String 2='170141183460469231731687303715884105727' | 'V' was converted to text because '170141183460469231731687303715884105727' has more digits than the column's exact decimals hold"
+],
+"340282366920938463463374607431768211456": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '340282366920938463463374607431768211456' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '340282366920938463463374607431768211456' has more digits than the column's exact decimals hold",
+"String 2='340282366920938463463374607431768211456' | 'V' was converted to text because '340282366920938463463374607431768211456' has more digits than the column's exact decimals hold"
+],
+"10000000000000000000000000000000000000000": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '10000000000000000000000000000000000000000' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '10000000000000000000000000000000000000000' has more digits than the column's exact decimals hold",
+"String 2='10000000000000000000000000000000000000000' | 'V' was converted to text because '10000000000000000000000000000000000000000' has more digits than the column's exact decimals hold"
+],
+"1,5": [
+"rows ",
+"rows 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d1.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1,5' has more digits than the column's exact decimals hold",
+"String 2='1,5' | 'V' was converted to text because '1,5' has more digits than the column's exact decimals hold"
+],
+"1.5": [
+"rows ",
+"rows 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d1.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1.5' has more digits than the column's exact decimals hold",
+"String 2='1.5' | 'V' was converted to text because '1.5' has more digits than the column's exact decimals hold"
+],
+"-1,5": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d-1.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '-1,5' has more digits than the column's exact decimals hold",
+"String 2='-1,5' | 'V' was converted to text because '-1,5' has more digits than the column's exact decimals hold"
+],
+",5": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d0.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because ',5' has more digits than the column's exact decimals hold",
+"String 2=',5' | 'V' was converted to text because ',5' has more digits than the column's exact decimals hold"
+],
+".5": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d0.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '.5' has more digits than the column's exact decimals hold",
+"String 2='.5' | 'V' was converted to text because '.5' has more digits than the column's exact decimals hold"
+],
+"5,": [
+"rows ",
+"rows 3 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d5",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d5"
+],
+"0,1": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d0.1 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '0,1' has more digits than the column's exact decimals hold",
+"String 2='0,1' | 'V' was converted to text because '0,1' has more digits than the column's exact decimals hold"
+],
+"0.1": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d0.1 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '0.1' has more digits than the column's exact decimals hold",
+"String 2='0.1' | 'V' was converted to text because '0.1' has more digits than the column's exact decimals hold"
+],
+"1234,5": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d1234.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1234,5' has more digits than the column's exact decimals hold",
+"String 2='1234,5' | 'V' was converted to text because '1234,5' has more digits than the column's exact decimals hold"
+],
+"1234.50": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d1234.50 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '1234.50' has more digits than the column's exact decimals hold",
+"String 2='1234.50' | 'V' was converted to text because '1234.50' has more digits than the column's exact decimals hold"
+],
+"1234567890123456,78": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=18, scale=2) 0=d1234567890123456.78 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '1234567890123456,78' has more digits than the column's exact decimals hold",
+"String 2='1234567890123456,78' | 'V' was converted to text because '1234567890123456,78' has more digits than the column's exact decimals hold"
+],
+"0.1234567890123456789": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=29, scale=19) 0=d0.1234567890123456789 1=d0E-19 2=d1.0000000000000000000 3=d7.0000000000000000000 4=d1000.0000000000000000000 5=d1234.0000000000000000000 6=d9999999999.0000000000000000000 7=d-9999999999.0000000000000000000",
+"String  | 'V' was converted to text because '0.1234567890123456789' has more digits than the column's exact decimals hold",
+"String 2='0.1234567890123456789' | 'V' was converted to text because '0.1234567890123456789' has more digits than the column's exact decimals hold"
+],
+"9223372036854775806,5": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=20, scale=1) 0=d9223372036854775806.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '9223372036854775806,5' has more digits than the column's exact decimals hold",
+"String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' has more digits than the column's exact decimals hold"
+],
+"1.00000000000000001": [
+"rows ",
+"rows 3 4 5 6",
+"rows 3",
+"Decimal(precision=27, scale=17) 0=d1.00000000000000001 1=d0E-17 2=d1.00000000000000000 3=d7.00000000000000000 4=d1000.00000000000000000 5=d1234.00000000000000000 6=d9999999999.00000000000000000 7=d-9999999999.00000000000000000",
+"String  | 'V' was converted to text because '1.00000000000000001' has more digits than the column's exact decimals hold",
+"String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' has more digits than the column's exact decimals hold"
+],
+"7,00": [
+"rows 3",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d7.00 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d7"
+],
+"7.000001": [
+"rows ",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=16, scale=6) 0=d7.000001 1=d0.000000 2=d1.000000 3=d7.000000 4=d1000.000000 5=d1234.000000 6=d9999999999.000000 7=d-9999999999.000000",
+"String  | 'V' was converted to text because '7.000001' has more digits than the column's exact decimals hold",
+"String 2='7.000001' | 'V' was converted to text because '7.000001' has more digits than the column's exact decimals hold"
+],
+"1,50": [
+"rows ",
+"rows 3 4 5 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d1.50 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '1,50' has more digits than the column's exact decimals hold",
+"String 2='1,50' | 'V' was converted to text because '1,50' has more digits than the column's exact decimals hold"
+],
+"1234.567": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=13, scale=3) 0=d1234.567 1=d0.000 2=d1.000 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000",
+"String  | 'V' was converted to text because '1234.567' has more digits than the column's exact decimals hold",
+"String 2='1234.567' | 'V' was converted to text because '1234.567' has more digits than the column's exact decimals hold"
+],
+"12345678901234567890123456789012345,67": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=37, scale=2) 0=d12345678901234567890123456789012345.67 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '12345678901234567890123456789012345,67' has more digits than the column's exact decimals hold",
+"String 2='12345678901234567890123456789012345,67' | 'V' was converted to text because '12345678901234567890123456789012345,67' has more digits than the column's exact decimals hold"
+],
+"123456789012345678901234567890123456789": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '123456789012345678901234567890123456789' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '123456789012345678901234567890123456789' has more digits than the column's exact decimals hold",
+"String 2='123456789012345678901234567890123456789' | 'V' was converted to text because '123456789012345678901234567890123456789' has more digits than the column's exact decimals hold"
+],
+"0.001": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=13, scale=3) 0=d0.001 1=d0.000 2=d1.000 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000",
+"String  | 'V' was converted to text because '0.001' has more digits than the column's exact decimals hold",
+"String 2='0.001' | 'V' was converted to text because '0.001' has more digits than the column's exact decimals hold"
+],
+"-3,00": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d-3.00 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-3"
+],
+"99999999,99": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d99999999.99 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '99999999,99' has more digits than the column's exact decimals hold",
+"String 2='99999999,99' | 'V' was converted to text because '99999999,99' has more digits than the column's exact decimals hold"
+],
+"1.000": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"1,000": [
+"rows 2",
+"rows 3 4 5 6",
+"rows 2 3",
+"Decimal(precision=13, scale=3) 0=d1.000 1=d0.000 2=d1.000 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000",
+"Decimal(precision=10, scale=0) 2=d7",
+"Decimal(precision=10, scale=0) "
+],
+"1.0000": [
+"rows 2",
+"rows 3 4 5 6",
+"rows 2 3",
+"Decimal(precision=14, scale=4) 0=d1.0000 1=d0.0000 2=d1.0000 3=d7.0000 4=d1000.0000 5=d1234.0000 6=d9999999999.0000 7=d-9999999999.0000",
+"Decimal(precision=10, scale=0) 2=d7",
+"Decimal(precision=10, scale=0) "
+],
+"1.234,5": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d1234.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1.234,5' has more digits than the column's exact decimals hold",
+"String 2='1.234,5' | 'V' was converted to text because '1.234,5' has more digits than the column's exact decimals hold"
+],
+"1,234.5": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d1234.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1,234.5' has more digits than the column's exact decimals hold",
+"String 2='1,234.5' | 'V' was converted to text because '1,234.5' has more digits than the column's exact decimals hold"
+],
+"1.234.567": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d1234567",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d1234567"
+],
+"1,234,567.89": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d1234567.89 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '1,234,567.89' has more digits than the column's exact decimals hold",
+"String 2='1,234,567.89' | 'V' was converted to text because '1,234,567.89' has more digits than the column's exact decimals hold"
+],
+"1 000": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"1\u00a0000": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"1\u202f234,5": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d1234.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1\u202f234,5' has more digits than the column's exact decimals hold",
+"String 2='1\\u202f234,5' | 'V' was converted to text because '1\u202f234,5' has more digits than the column's exact decimals hold"
+],
+"12.345": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d12345",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d12345"
+],
+"0.500": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=13, scale=3) 0=d0.500 1=d0.000 2=d1.000 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000",
+"String  | 'V' was converted to text because '0.500' has more digits than the column's exact decimals hold",
+"String 2='0.500' | 'V' was converted to text because '0.500' has more digits than the column's exact decimals hold"
+],
+"1.000-": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d-1000",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-1000"
+],
+"\u20ac7": [
+"rows 3",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d7"
+],
+"7 \u20ac": [
+"rows 3",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d7"
+],
+"-\u20ac3,00": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d-3.00 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-3"
+],
+"$1.234,50": [
+"rows ",
+"rows 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d1234.50 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '$1.234,50' has more digits than the column's exact decimals hold",
+"String 2='$1.234,50' | 'V' was converted to text because '$1.234,50' has more digits than the column's exact decimals hold"
+],
+"\u00a312.50": [
+"rows ",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d12.50 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"String  | 'V' was converted to text because '\u00a312.50' has more digits than the column's exact decimals hold",
+"String 2='\u00a312.50' | 'V' was converted to text because '\u00a312.50' has more digits than the column's exact decimals hold"
+],
+"3,00-": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=12, scale=2) 0=d-3.00 1=d0.00 2=d1.00 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-3"
+],
+"--3": [
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"stop: '--3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '--3' isn't a number",
+"String 2='--3' | 'V' was converted to text because '--3' isn't a number"
+],
+"+-3": [
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"stop: '+-3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '+-3' isn't a number",
+"String 2='+-3' | 'V' was converted to text because '+-3' isn't a number"
+],
+"\u20ac": [
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"stop: '\u20ac' is not a number (column 'V')",
+"String  | 'V' was converted to text because '\u20ac' isn't a number",
+"String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't a number"
+],
+"-": [
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"stop: '-' is not a number (column 'V')",
+"String  | 'V' was converted to text because '-' isn't a number",
+"String 2='-' | 'V' was converted to text because '-' isn't a number"
+],
+"1e3": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"1E3": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"1e+3": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"1e-3": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=13, scale=3) 0=d0.001 1=d0.000 2=d1.000 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000",
+"String  | 'V' was converted to text because '1e-3' has more digits than the column's exact decimals hold",
+"String 2='1e-3' | 'V' was converted to text because '1e-3' has more digits than the column's exact decimals hold"
+],
+"-1.5e2": [
+"rows ",
+"rows 1 2 3 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d-150",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d-150"
+],
+"1,5e2": [
+"rows ",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d150",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d150"
+],
+"1e18": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=19, scale=0) 0=d1000000000000000000",
+"String  | 'V' was converted to text because '1e18' has more digits than the column's exact decimals hold",
+"String 2='1e18' | 'V' was converted to text because '1e18' has more digits than the column's exact decimals hold"
+],
+"1e19": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=20, scale=0) 0=d10000000000000000000",
+"String  | 'V' was converted to text because '1e19' has more digits than the column's exact decimals hold",
+"String 2='1e19' | 'V' was converted to text because '1e19' has more digits than the column's exact decimals hold"
+],
+"1e20": [
+"rows ",
+"rows ",
+"rows 3",
+"Decimal(precision=21, scale=0) 0=d100000000000000000000",
+"String  | 'V' was converted to text because '1e20' has more digits than the column's exact decimals hold",
+"String 2='1e20' | 'V' was converted to text because '1e20' has more digits than the column's exact decimals hold"
+],
+"1e308": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e308' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e308' has more digits than the column's exact decimals hold",
+"String 2='1e308' | 'V' was converted to text because '1e308' has more digits than the column's exact decimals hold"
+],
+"1e309": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e309' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e309' has more digits than the column's exact decimals hold",
+"String 2='1e309' | 'V' was converted to text because '1e309' has more digits than the column's exact decimals hold"
+],
+"1e400": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: '1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e400' has more digits than the column's exact decimals hold",
+"String 2='1e400' | 'V' was converted to text because '1e400' has more digits than the column's exact decimals hold"
+],
+"-1e400": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '-1e400' has more digits than the column's exact decimals hold",
+"String 2='-1e400' | 'V' was converted to text because '-1e400' has more digits than the column's exact decimals hold"
+],
+"1e-400": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"stop: '1e-400' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '1e-400' has more digits than the column's exact decimals hold",
+"String 2='1e-400' | 'V' was converted to text because '1e-400' has more digits than the column's exact decimals hold"
+],
+"0e400": [
+"rows 1",
+"rows 2 3 4 5 6",
+"rows 1 3",
+"Decimal(precision=10, scale=0) 0=d0",
+"Decimal(precision=10, scale=0) 1=d7",
+"Decimal(precision=10, scale=0) 2=d0"
+],
+"5e-324": [
+"rows ",
+"rows 2 3 4 5 6",
+"rows 3",
+"stop: '5e-324' has too many digits for column 'V': an exact decimal holds 38, decimal places included",
+"String  | 'V' was converted to text because '5e-324' has more digits than the column's exact decimals hold",
+"String 2='5e-324' | 'V' was converted to text because '5e-324' has more digits than the column's exact decimals hold"
+],
+"1.55e1": [
+"rows ",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=11, scale=1) 0=d15.5 1=d0.0 2=d1.0 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0",
+"String  | 'V' was converted to text because '1.55e1' has more digits than the column's exact decimals hold",
+"String 2='1.55e1' | 'V' was converted to text because '1.55e1' has more digits than the column's exact decimals hold"
+],
+"": [
+"stop: '' is not a number (column 'V')",
+"stop: '' is not a number (column 'V')",
+"rows 3",
+"stop: '' is not a number (column 'V')",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) 2=None"
+],
+" ": [
+"stop: ' ' is not a number (column 'V')",
+"stop: ' ' is not a number (column 'V')",
+"rows 3",
+"stop: ' ' is not a number (column 'V')",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) 2=None"
+],
+"\t": [
+"stop: '\t' is not a number (column 'V')",
+"stop: '\t' is not a number (column 'V')",
+"rows 3",
+"stop: '\t' is not a number (column 'V')",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) 2=None"
+],
+" 7 ": [
+"rows 3",
+"rows 4 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d7",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d7"
+],
+"x": [
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"stop: 'x' is not a number (column 'V')",
+"String  | 'V' was converted to text because 'x' isn't a number",
+"String 2='x' | 'V' was converted to text because 'x' isn't a number"
+],
+"1x": [
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"stop: '1x' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1x' isn't a number",
+"String 2='1x' | 'V' was converted to text because '1x' isn't a number"
+],
+"1,2,3": [
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"stop: '1,2,3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1,2,3' isn't a number",
+"String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't a number"
+],
+"1.2.3": [
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"stop: '1.2.3' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1.2.3' isn't a number",
+"String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't a number"
+],
+"nan": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: 'nan' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because 'nan' isn't a number",
+"String 2='nan' | 'V' was converted to text because 'nan' isn't a number"
+],
+"inf": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: 'inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because 'inf' isn't a number",
+"String 2='inf' | 'V' was converted to text because 'inf' isn't a number"
+],
+"-inf": [
+"rows ",
+"rows 1 2 3 4 5 6 7",
+"rows 3",
+"stop: '-inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because '-inf' isn't a number",
+"String 2='-inf' | 'V' was converted to text because '-inf' isn't a number"
+],
+"infinity": [
+"rows ",
+"rows ",
+"rows 3",
+"stop: 'infinity' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)",
+"String  | 'V' was converted to text because 'infinity' isn't a number",
+"String 2='infinity' | 'V' was converted to text because 'infinity' isn't a number"
+],
+"1_000": [
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"stop: '1_000' is not a number (column 'V')",
+"Decimal(precision=10, scale=0) 4=d7",
+"Decimal(precision=10, scale=0) 2=d1000"
+],
+"\u0661\u0662\u0663": [
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"stop: '\u0661\u0662\u0663' is not a number (column 'V')",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d123"
+],
+"\u001c1.000": [
+"rows 4",
+"rows 5 6",
+"rows 3 4",
+"Decimal(precision=10, scale=0) 0=d1000",
+"Decimal(precision=10, scale=0) 2=d7",
+"Decimal(precision=10, scale=0) "
+],
+"01067": [
+"rows ",
+"rows 5 6",
+"rows 3",
+"Decimal(precision=10, scale=0) 0=d1067",
+"Decimal(precision=10, scale=0) ",
+"Decimal(precision=10, scale=0) 2=d1067"
+],
+"0x10": [
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"stop: '0x10' is not a number (column 'V')",
+"String  | 'V' was converted to text because '0x10' isn't a number",
+"String 2='0x10' | 'V' was converted to text because '0x10' isn't a number"
+],
+"1\n000": [
+"stop: '1\n000' is not a number (column 'V')",
+"stop: '1\n000' is not a number (column 'V')",
+"rows 1 2 3",
+"stop: '1\n000' is not a number (column 'V')",
+"String  | 'V' was converted to text because '1\n000' isn't a number",
+"String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
+]
+}
+},
+"changed": {}
+}
