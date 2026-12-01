@@ -12,6 +12,7 @@ from tafl.api import ActionError, Cancelled, Context, dtypes, expressions
 from tafl.api.parameters import DateTimeText
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Parameter, Project
+from tafl.core import parameters as core_parameters
 
 
 def replace(act, df, columns, pairs, ctx=None, **options):
@@ -744,6 +745,18 @@ def test_replace_with_a_date_time_parameter_in_a_column_without_a_time_zone_read
     assert replace(act, df, ["D"], [("", value)], match="whole")["D"].to_list() == [local, dt.datetime(2020, 1, 1), local]
 
 
+def test_replace_with_a_fixed_parameter_with_an_offset_in_a_column_without_a_time_zone(registry, pc_zone):
+    """{At} = 2026-07-01 10:00+00:00 is 12:00 of this PC's clock in Berlin, its value: in a column
+    without a time zone that local time, as in Filter rows (not the digits written, and no stop)."""
+    pc_zone("Europe/Berlin")
+    found = core_parameters.values(Project(parameters=[Parameter("At", "2026-07-01 10:00+00:00")]))
+    action = registry.actions["text.replace"]
+    raw = {"columns": ["T"], "match": "whole", "replacements": [{"find": "", "replace": "{At}"}]}
+    df = pl.DataFrame({"T": pl.Series([None, dt.datetime(2020, 1, 1)], dtype=pl.Datetime("us"))})
+    out = action(df, core_parameters.fill(action.params, raw, found), StubContext())
+    assert out["T"].to_list() == [dt.datetime(2026, 7, 1, 12, 0), dt.datetime(2020, 1, 1)]
+
+
 @pytest.mark.parametrize(
     ("match", "pairs"),
     [("whole", [("a", "ab")]), ("contains", [("a", "ab")]), ("regex", [("^(a)", "${1}b")])],  # twice would give "abb"
@@ -759,7 +772,7 @@ def test_replace_changes_a_column_named_twice_once(act, match, pairs):
     assert out["N"].to_list() == ["x", "2"] and len(ctx.warnings) == 1  # 'N' was converted to text …, once
 
 
-@pytest.mark.parametrize("find", ["2025-01-01 08:30", "01.01.2025 08:30:15", "2025-01-01 00:00:00.000000001"])
+@pytest.mark.parametrize("find", ["2025-01-01 08:30", "01.01.2025 08:30:15", "2025-01-01 00:00:00.000000001", "2025-01-01 00:30", "2025-01-01 00:00:01"])
 def test_replace_of_a_whole_date_with_a_time_of_day_makes_the_column_text(act, find):
     """2025-01-01 08:30 is no date: the column becomes text, as for any other value that isn't
     one, and no date equals it. Before, the time was dropped: it found 2025-01-01. Midnight is the

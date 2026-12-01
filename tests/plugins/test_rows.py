@@ -1658,7 +1658,17 @@ def test_fill_and_filter_many_columns_quickly():
 DAYS = pl.DataFrame({"Name": ["new year", "second"], "D": [dt.date(2025, 1, 1), dt.date(2025, 1, 2)]})
 
 
-@pytest.mark.parametrize("value", ["2025-01-01 08:30", "01.01.2025 08:30:15", "2025-01-01 23:59:59.999999", "2025-01-01 00:00:00.000000001"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2025-01-01 08:30",
+        "01.01.2025 08:30:15",
+        "2025-01-01 23:59:59.999999",
+        "2025-01-01 00:00:00.000000001",
+        "2025-01-01 00:30",  # in the first hour
+        "2025-01-01 00:00:01",
+    ],
+)
 @pytest.mark.parametrize("operator", ["=", "!=", ">", "<=", "in", "fill"])
 def test_a_date_with_a_time_of_day_on_a_date_column_stops(act, value, operator):
     """No date of the column equals 2025-01-01 08:30. Before, the time was dropped without a
