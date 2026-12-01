@@ -1855,8 +1855,10 @@ ZONED = pl.DataFrame(
     [
         ("[At] = '2026-01-01 08:30'", "2026-01-01 08:30", "2026-01-01 08:30:00+00:00"),
         ("[At] >= '2026-01-01'", "2026-01-01", "2026-01-01 00:00:00+00:00"),
-        ("\"At\" < '2026-01-01T08:30:15.5'::TIMESTAMP", "2026-01-01T08:30:15.5", "2026-01-01 08:30:15.500+00:00"),
+        ("\"At\" < '2026-01-01T08:30:15.5'::TIMESTAMP", "2026-01-01T08:30:15.5", "2026-01-01 08:30:15.5+00:00"),
         ("[Day] = '2026-01-01' AND [At] IS NOT NULL", "2026-01-01", "2026-01-01 00:00:00+00:00"),  # it can't tell which
+        ("[At] = TIMESTAMPTZ '2026-01-01 08:30'", "2026-01-01 08:30", "2026-01-01 08:30:00+00:00"),  # read in this PC's zone too
+        ("[At] < '2026-1-1 8:30:15.123456789'", "2026-1-1 8:30:15.123456789", "2026-01-01 08:30:15.123456789+00:00"),
     ],
 )
 def test_a_date_time_in_quotes_with_a_column_of_another_time_zone_gives_a_warning(pc_zone, formula, text, shown):
@@ -1896,6 +1898,61 @@ def test_the_warning_of_a_typed_date_time_names_the_offset_of_its_day(pc_zone):
     expressions.evaluate(ZONED, "[Local] = '2026-07-01 08:30'", warn=told.append)
     assert told[0].startswith("[Local] is in the time zone Europe/Berlin, but the formula reads '2026-07-01 08:30' in this PC's time zone (UTC)")
     assert told[0].endswith("e.g. '2026-07-01 08:30:00+02:00'")  # summer time in Berlin
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("2026-03-08 02:30", "2026-03-08 02:30:00-05:00"),  # skipped in New York: the offset before, read as 03:30
+        ("2026-11-01 01:30", "2026-11-01 01:30:00-04:00"),  # repeated: the first
+        ("1850-01-01 00:00", "1850-01-01 00:00:00-04:56:02"),  # the local mean time, with seconds
+    ],
+)
+def test_the_example_offset_of_a_skipped_repeated_or_old_local_time(pc_zone, text, shown):
+    pc_zone("Europe/Berlin")
+    at = pl.Series([dt.datetime(2026, 1, 1, 8, 30)], dtype=pl.Datetime("us")).dt.replace_time_zone("America/New_York")
+    told = []
+    expressions.evaluate(pl.DataFrame({"At": at}), f"[At] > '{text}'", condition=True, warn=told.append)
+    assert len(told) == 1 and told[0].endswith(f"e.g. '{shown}'")
+    moment = expressions._connection().execute(f"SELECT epoch_us(TIMESTAMPTZ '{shown}')").fetchone()[0]
+    assert moment == expressions._moment_in(dt.datetime.fromisoformat(text), "America/New_York", ambiguous="earliest")
+
+
+@pytest.mark.parametrize(
+    ("here", "zone"),
+    [("Etc/UTC", "UTC"), ("Asia/Calcutta", "Asia/Kolkata"), ("US/Eastern", "America/New_York"), ("Europe/Berlin", "Europe/Copenhagen")],
+)
+@pytest.mark.parametrize("text", ["2026-01-01 08:30", "2026-03-08 02:30", "2026-11-01 01:30", "2026-03-29 02:30", "2026-10-25 02:30"])
+def test_no_warning_for_another_name_of_this_pcs_clock(pc_zone, here, zone, text):
+    """Etc/UTC and UTC are one clock, as are Berlin and Copenhagen since 1980: a typed date-time is
+    the moment the grid shows, also when a clock change skips or repeats the time."""
+    pc_zone(here)
+    at = pl.Series([dt.datetime(2026, 1, 1, 8, 30)], dtype=pl.Datetime("us")).dt.replace_time_zone(zone)
+    told = []
+    expressions.evaluate(pl.DataFrame({"A": at}), f"[A] > '{text}'", condition=True, warn=told.append)
+    assert told == []
+
+
+def test_one_warning_for_a_formula_with_two_columns_of_other_zones(pc_zone):
+    pc_zone("Europe/Berlin")
+    at = pl.Series([dt.datetime(2026, 1, 1, 8, 30)], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"A": at, "B": at.dt.convert_time_zone("America/New_York")})
+    told = []
+    expressions.evaluate(df, "[A] > '2026-01-01 08:30' AND [B] > '2026-01-01 08:30'", condition=True, warn=told.append)
+    assert len(told) == 1 and told[0].startswith("[A] is in the time zone UTC")
+
+
+def test_the_warning_of_another_zone_needs_a_text_of_another_moment_there(pc_zone):
+    """Berlin and London differ by an hour, but not 1945-05-01 (both double summer time): no
+    warning for that text, a warning for one of another moment, which the example names."""
+    pc_zone("Europe/Berlin")
+    at = pl.Series([dt.datetime(2026, 1, 1, 8, 30)], dtype=pl.Datetime("us")).dt.replace_time_zone("Europe/London")
+    df = pl.DataFrame({"A": at})
+    told = []
+    expressions.evaluate(df, "[A] > '1945-05-01 12:00'", condition=True, warn=told.append)
+    assert told == []
+    expressions.evaluate(df, "[A] > '1945-05-01 12:00' OR [A] > '2026-01-01 08:30'", condition=True, warn=told.append)
+    assert len(told) == 1 and "reads '2026-01-01 08:30'" in told[0] and told[0].endswith("e.g. '2026-01-01 08:30:00+00:00'")
 
 
 def test_steps_with_formulas_warn_about_a_typed_date_time(pc_zone, registry, tmp_path):

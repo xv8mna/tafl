@@ -486,58 +486,111 @@ def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable
         for name, dtype in df.schema.items():
             if isinstance(dtype, pl.Decimal) and reads(name):
                 _warn_read_rounded(df[name], name, warn)
-    if warn is not None:
-        _warn_zones(df, formula, reads, warn)
+    if warn is not None:  # the frame has the columns that the formula names (all for COLUMNS(*) and such)
+        _warn_zones(frame, formula, reads, warn)
     return normalize(values)
 
 
 # A date or a date-time as DuckDB reads one from a text, without a time zone (2026-01-01, 2026-01-01 08:30:00.5)
-_ISO_TEXT = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[ T][0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)?")
+_ISO_TEXT = re.compile(r"([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})(?:[ T]([0-9]{1,2}):([0-9]{2})(?::([0-9]{2})(\.[0-9]+)?)?)?")
 
 
-def _warn_zones(df: pl.DataFrame, formula: str, reads: Callable[[str], bool], warn: Callable[[str], None]) -> None:
+def _warn_zones(frame: pl.DataFrame, formula: str, reads: Callable[[str], bool], warn: Callable[[str], None]) -> None:
     """A date or date-time typed in quotes ('2026-01-01 08:30') is read in this PC's time zone, not
     in that of a column with another zone, which the grid shows in its own: then it is another
     moment than the user sees there. ``warn`` is told once, when the formula reads such a column.
     A text after DATE or TIMESTAMP doesn't count: a date-time parameter is written that way, and it
-    is a moment of this PC's clock. (A real fix needs a design of its own.)"""
-    zones = {name: dtype.time_zone for name, dtype in df.schema.items() if dtype == pl.Datetime and dtype.time_zone}
-    if not zones:
-        return
+    is a moment of this PC's clock (TIMESTAMPTZ '…' counts). Another name of this PC's zone (Etc/UTC
+    and UTC) is no other clock: only a text that is another moment in the column's zone counts.
+    ``frame`` has the columns that the formula names: the types of a table of 4,000 columns take
+    milliseconds, and whether the formula reads one more, for each formula of a step. (A real fix
+    needs a design of its own.)"""
     tokens = tokenize(formula)
     texts = []
     for index, token in enumerate(tokens):
         if token.kind != "string" or token.prefix or formula.startswith("$", token.start):
             continue
         before = _previous(tokens, index)
-        if before is not None and _fold(formula[tokens[before].start : tokens[before].end]) in _TYPED_LITERALS:
+        if before is not None and _fold(formula[tokens[before].start : tokens[before].end]) in _PARAMETER_WORDS:
             continue
         text = formula[token.start + 1 : token.end - 1].replace("''", "'").strip()
-        if _ISO_TEXT.fullmatch(text):
-            texts.append(text)
+        match = _ISO_TEXT.fullmatch(text)
+        local = None if match is None else _typed_time(match)
+        if local is not None:
+            texts.append((text, local, match[7] or ""))
     if not texts:
         return
-    here = _connection().execute("SELECT current_setting('TimeZone')").fetchone()[0]
-    for name, zone in zones.items():
-        if zone != here and reads(name):
-            shown = _with_offset(texts[0], zone)
-            warn(
-                f"[{name}] is in the time zone {zone}, but the formula reads '{texts[0]}' in this PC's time zone "
-                f"({here}): another moment than the grid shows. For the time in [{name}], write it with the "
-                f"offset, e.g. '{shown}'"
-            )
-            return
+    zones = [(name, dtype.time_zone) for name, dtype in zip(frame.columns, frame.dtypes, strict=True) if dtype == pl.Datetime and dtype.time_zone]
+    if not zones:
+        return
+    con = _connection()
+    here = con.execute("SELECT current_setting('TimeZone')").fetchone()[0]
+    moments: list[int | None] = []
+    for name, zone in zones:
+        if zone == here or not reads(name):
+            continue
+        moments = moments or [_moment_here(con, local) for _, local, _ in texts[:20]]
+        for (text, local, fraction), moment in zip(texts, moments, strict=False):
+            if moment is not None and moment != _moment_in(local, zone):
+                warn(
+                    f"[{name}] is in the time zone {zone}, but the formula reads '{text}' in this PC's time zone "
+                    f"({here}): another moment than the grid shows. For the time in [{name}], write it with the "
+                    f"offset, e.g. '{_with_offset(local, fraction, zone)}'"
+                )
+                return
 
 
-def _with_offset(text: str, zone: str) -> str:
-    """A typed date or date-time as the local time of ``zone``, with its offset: 2026-01-01 08:30:00+00:00."""
-    stamp = pl.Series([text.replace("T", " ")]).str.to_datetime(strict=False)
+# Words before a text that a date-time parameter is written with in a formula: such a text is a moment of this PC's clock
+_PARAMETER_WORDS = {"date", "timestamp"}
+
+# Before a time that a clock change skips, the offset before the change
+_BEFORE_CHANGE = dt.timedelta(hours=3)
+
+
+def _typed_time(match: re.Match[str]) -> dt.datetime | None:
+    """The date-time of a text that ``_ISO_TEXT`` matched, in whole seconds (None for 2026-02-30)."""
+    year, month, day, hour, minute, second, _ = match.groups()
     try:
-        moment = stamp.dt.replace_time_zone(zone, ambiguous="earliest", non_existent="null")
-        written = moment.dt.strftime("%Y-%m-%d %H:%M:%S%.f%:z")[0]
-    except Exception:  # a zone or a time that Polars can't take: the example without the offset's value
-        written = None
-    return written or f"{text}+00:00"
+        return dt.datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
+    except ValueError:
+        return None
+
+
+def _moment_here(con: duckdb.DuckDBPyConnection, local: dt.datetime) -> int | None:
+    """A local time as a formula reads it, a moment of this PC's clock: microseconds since 1970."""
+    try:
+        return con.execute("SELECT epoch_us(CAST(? AS TIMESTAMPTZ))", [local.isoformat(sep=" ")]).fetchone()[0]
+    except duckdb.Error:
+        return None
+
+
+def _moment_in(local: dt.datetime, zone: str, ambiguous: str = "latest") -> int | None:
+    """A local time of ``zone`` as a formula would read it on a PC in that zone: of a time that a
+    clock change repeats the second (``ambiguous``), a skipped time with the offset before the
+    change. Microseconds since 1970; None for a time that Polars can't take."""
+    earlier = local - _BEFORE_CHANGE if local - dt.datetime.min >= _BEFORE_CHANGE else local
+    try:
+        times = pl.Series([local, earlier], dtype=pl.Datetime("us"))
+        moments = times.dt.replace_time_zone(zone, ambiguous=ambiguous, non_existent="null").dt.epoch("us")
+    except Exception:  # a zone or a time that Polars can't take
+        return None
+    if moments[0] is not None:
+        return moments[0]
+    return None if moments[1] is None else moments[1] + _BEFORE_CHANGE // dt.timedelta(microseconds=1)
+
+
+def _with_offset(local: dt.datetime, fraction: str, zone: str) -> str:
+    """A typed date or date-time as the local time of ``zone``, with all its digits and the offset:
+    2026-01-01 08:30:00.5+00:00. Of a repeated time the first, a skipped time with the offset before
+    the change (read so, it is the time after the change)."""
+    shown = f"{local.isoformat(sep=' ')}{fraction}"
+    moment = _moment_in(local, zone, ambiguous="earliest")
+    if moment is None:
+        return f"{shown}+00:00"
+    seconds = ((local - _EPOCH) // dt.timedelta(microseconds=1) - moment) // 1_000_000
+    sign, seconds = "-" if seconds < 0 else "+", abs(seconds)
+    offset = f"{sign}{seconds // 3600:02d}:{seconds // 60 % 60:02d}" + (f":{seconds % 60:02d}" if seconds % 60 else "")
+    return shown + offset
 
 
 def _warn_rounded(values: pl.Series, warn: Callable[[str], None]) -> None:
