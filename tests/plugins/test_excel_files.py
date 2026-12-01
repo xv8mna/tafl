@@ -550,3 +550,24 @@ def test_export_to_a_workbook_that_is_open(act, tmp_path):
         act("excel.export", pl.DataFrame({"a": [2]}), {"file": str(path)})
     assert path.read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["out.xlsx"]
+
+
+@pytest.mark.parametrize(("serial", "shown"), [(2958466, "10000-01-01"), (10_000_000, "29279-01-24")])
+def test_dates_beyond_the_year_9999_make_their_column_text(act, tmp_path, serial, shown):
+    """A date format on a number of 2958466 or more (an id, for example) is a date after 9999-12-31,
+    which Python and Tafl don't take: the import stopped. The column is text now, with a warning, as
+    type detection keeps such a column of a CSV file; 9999-12-31 itself is a date."""
+    path = tmp_path / "far.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(["Due", "Last", "n"])
+    for row, (due, last) in enumerate([(serial, 2958465), (45000, 45000)], start=2):
+        for column, value in ((1, due), (2, last)):
+            sheet.cell(row=row, column=column, value=value).number_format = "yyyy-mm-dd"
+        sheet.cell(row=row, column=3, value=row)
+    workbook.save(path)
+    ctx = StubContext()
+    df = act("excel.import", None, {"file": str(path)}, ctx)
+    assert df.schema["Due"] == pl.String and df["Due"].to_list() == [shown, "2023-03-15"]
+    assert df.schema["Last"] == pl.Date and df["Last"].to_list() == [dt.date(9999, 12, 31), dt.date(2023, 3, 15)]
+    assert ctx.warnings == [f"Due becomes text: its dates are outside the years 1 to 9999 that Tafl takes in, e.g. '{shown}'"]

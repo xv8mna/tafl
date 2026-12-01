@@ -172,7 +172,7 @@ def import_excel(df, p, ctx):
         ctx.imported_files = tuple(dict.fromkeys(path for path, _, _ in parts))
 
     out = combine(parts, p, folder, sheet_column=p.sheets in _SEVERAL_SHEETS and p.sheet_column, warn=ctx.warn)
-    out = ranges.check_frame(out)  # column names and dates that Tafl takes in
+    out = ranges.check_frame(_far_dates_as_text(out, ctx.warn))  # column names and dates that Tafl takes in
     if len(parts) == 1:
         ctx.log(f"Sheet '{parts[0][1]}'")
     elif parts:
@@ -236,6 +236,28 @@ def _read_sheet(reader, sheet: str, p, path: Path, warn) -> pl.DataFrame:
     if out.width and not exact:
         out = out.filter(~pl.all_horizontal(pl.all().is_null()))
     return out.with_columns([_time_only(dtypes.normalize(out[c])) for c in out.columns])
+
+
+def _far_dates_as_text(data: pl.DataFrame, warn) -> pl.DataFrame:
+    """Columns of dates or date-times with a value beyond the years 1 to 9999 that Tafl takes in (a
+    date format on a number of 2958466 or more, such as an id): text, with a warning, as type
+    detection keeps such a column of a CSV file. The dates as Change type writes them, those beyond
+    the years too (10000-01-01)."""
+    changed = []
+    for name, dtype in data.schema.items():
+        if dtype not in (pl.Date, pl.Datetime):
+            continue
+        values = data.get_column(name).alias("value")  # a fixed name: Polars' Series methods read ^a.*$ as a pattern
+        outside = ranges.dates_outside(values)
+        if not outside.any():
+            continue
+        rows, physical = outside.arg_true(), values.to_physical()
+        texts = pl.select(dtypes.text_expr(pl.lit(values), dtype)).to_series()
+        far = pl.Series([ranges.text_of(physical[row], dtype) for row in rows], dtype=pl.String)  # Polars: +10000-01-01
+        changed.append(texts.scatter(rows, far).alias(name))
+        kind = "dates" if dtype == pl.Date else "date-times"
+        warn(f"{name} becomes text: its {kind} are outside the years 1 to 9999 that Tafl takes in, e.g. '{far[0]}'")
+    return data.with_columns(changed) if changed else data
 
 
 def _time_only(s: pl.Series) -> pl.Series:
