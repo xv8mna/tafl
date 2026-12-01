@@ -37,7 +37,7 @@ from typing import Any
 
 import polars as pl
 
-from tafl.api import ActionError, col, dtypes, expressions
+from tafl.api import ActionError, col, dtypes, expressions, ranges
 from tafl.api.parameters import formula_places
 
 VALUE, COUNT = "value", "count"  # the columns of a facet
@@ -595,7 +595,10 @@ def _span_nanoseconds(value: Any) -> int:
     if isinstance(value, str):
         found = _SPAN.fullmatch(value)
         if found is None or not any(found.groups()[1:]):
-            return int(Decimal(value.strip()).scaleb(9).to_integral_value())  # not a number: an error, the value is left out
+            number = Decimal(value.strip())  # not a number: an error, the value is left out
+            if ranges.too_many_digits(number):  # 1e999999999 (from a project file) would be written with all its digits
+                raise ValueError(ranges.typed_too_long(value))
+            return int(number.scaleb(9).to_integral_value())
         sign, days, hours, minutes, seconds, fraction = found.groups()
         whole = ((int(days or 0) * 24 + int(hours or 0)) * 60 + int(minutes or 0)) * 60 + int(seconds or 0)
         nanoseconds = whole * 10**9 + int((fraction or "").ljust(9, "0"))

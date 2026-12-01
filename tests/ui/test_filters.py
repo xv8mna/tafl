@@ -2361,3 +2361,18 @@ def test_the_week_of_a_local_time_beyond_nanoseconds(zone, raw, week):
     picked = Filter("At", values=[week], facet="period", options={"by": "week"})
     assert apply(df, [picked])["N"].to_list() == [1]
     assert filters._card_rows(picked, df).to_list() == [True, False]
+
+
+def test_a_stored_time_span_with_a_huge_exponent_is_left_out_at_once(act):
+    """A project file with "1e999999999" as a time span would have written a number of a billion
+    digits when the filter was applied (after Trust): such a value is left out, as one that is no
+    number, at once."""
+    from tafl.ui import filters
+
+    with pytest.raises(ValueError, match="has more digits than Tafl takes in"):  # 10**1010 nanoseconds is quick to write
+        filters._span_nanoseconds("1e1001")
+    assert filters._span_nanoseconds("1e999") == 10**1008  # the most digits that a typed number has
+    spans = pl.DataFrame({"id": [0, 1], "S": pl.Series([3_600_000_000, 1], dtype=pl.Int64).cast(pl.Duration("us"))})
+    started = time.perf_counter()
+    assert same_rows(act, spans, Filter("S", ["1e999999999", "3600"])) == [0]
+    assert time.perf_counter() - started < 5
