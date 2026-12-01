@@ -22,7 +22,7 @@ import polars as pl
 
 from .errors import ActionError
 from .names import col
-from .ranges import OutsideRange, too_many_digits, typed_too_long
+from .ranges import OutsideRange, date_outside, dates_outside, too_many_digits, typed_too_long
 
 TRUE_WORDS = frozenset({"true", "yes", "y", "ja", "j", "wahr", "x", "1"})
 FALSE_WORDS = frozenset({"false", "no", "n", "nein", "falsch", "0"})
@@ -943,11 +943,14 @@ def infer_series(s: pl.Series, decimal: str = ",", warn: Callable[[str], None] |
 def _in_years(s: pl.Series, text: pl.Series, parsed: pl.Series, warn: Callable[[str], None] | None) -> pl.Series:
     """Dates or date-times detected in the text column ``s`` (``parsed``; ``text``: its cleaned
     texts): when one is outside the years 1 to 9999 that Tafl takes in (0000-12-31), the column
-    stays text and ``warn`` is told, as for numbers too long to be kept."""
-    years = parsed.alias("value").dt.year()  # a fixed name, as in _clean_text
-    beyond = ((years < 1) | (years > 9999)).fill_null(False)
-    if not beyond.any():
+    stays text and ``warn`` is told, as for numbers too long to be kept. The lowest and the highest
+    value first (a cast and two sums, no query: CSV type detection looks at thousands of columns
+    one at a time), the values beyond only when one is."""
+    physical = parsed.alias("value").cast(pl.Int32 if parsed.dtype == pl.Date else pl.Int64)  # a fixed name, as in _clean_text
+    low, high = physical.min(), physical.max()
+    if low is None or not (date_outside(low, parsed.dtype) or date_outside(high, parsed.dtype)):
         return parsed
+    beyond = dates_outside(parsed)
     if warn is not None:
         kind = "dates" if parsed.dtype == pl.Date else "date-times"
         example = text.alias("value").filter(beyond)[0]
