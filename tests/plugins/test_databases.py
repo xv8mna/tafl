@@ -2784,6 +2784,9 @@ def test_sqlserver_commands_on_a_server_without_transaction_ids_run_as_before(re
     assert all(sent.endswith(databases._TRANSACTION_CHECK.format(count=1)) for sent in conn.sent[1:-1])  # checked in the batch
     with pytest.raises(RuntimeError, match="Divide by zero"):  # the connector's own error: the step turns it into a message
         registry.connectors["sqlserver"].run_script(Older(), "DELETE FROM t; COMMIT; SELECT 1/0")
+    conn = Older()  # a batch that must be alone gets no check: it would become a part of the procedure
+    registry.connectors["sqlserver"].run_script(conn, "CREATE PROCEDURE p AS SELECT 1\nGO\nEXEC p")
+    assert [sent.endswith(databases._TRANSACTION_CHECK.format(count=1)) for sent in conn.sent[1:-1]] == [False, True], conn.sent
 
 
 @pytest.mark.parametrize(
