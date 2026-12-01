@@ -553,7 +553,7 @@ def _check_numbers(formula: str) -> None:
     an exponent), stops it: DuckDB would make it a decimal number of about 15 digits, and
     compare it so (...003.02 would equal ...002.02)."""
     for token in tokenize(formula):
-        if token.kind != "number":
+        if token.kind != "number" or token.end - token.start <= ranges.DECIMAL_DIGITS:  # a shorter one has fewer digits
             continue
         text = formula[token.start : token.end]
         if "e" not in text.lower() and (digits := ranges.literal_digits(text)) > ranges.DECIMAL_DIGITS:

@@ -33,7 +33,7 @@ import contextlib
 import contextvars
 import re
 import sys
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any, NamedTuple
 
@@ -41,7 +41,7 @@ import polars as pl
 
 from . import params as P
 from .errors import ActionError
-from .names import col
+from .names import cols
 
 FIRST_YEAR, LAST_YEAR = 1, 9999
 # The nanoseconds since 1970 (UTC) of 1677-09-22 00:00:00 and of 2262-04-10 23:59:59.999999999
@@ -119,14 +119,11 @@ def check_frame(
     columns = [(name, dtype) for name, dtype in df.schema.items() if dtype in (pl.Date, pl.Datetime, pl.Duration)]
     if not columns or not df.height:
         return df
-    ends = df.select(
-        expression
-        for k, (name, _) in enumerate(columns)
-        for expression in (col(name).to_physical().min().alias(f"l{k}"), col(name).to_physical().max().alias(f"h{k}"))
-    ).row(0)
+    physical = df.select(cols([name for name, _ in columns])).select(pl.all().to_physical())  # a frame's min: quick for thousands
+    lows, highs = physical.min().row(0), physical.max().row(0)
     changed = []
     for k, (name, _dtype) in enumerate(columns):
-        fitted = _fitted(df.get_column(name), name, ends[2 * k], ends[2 * k + 1], cuttable=cuttable, cut=cut, warn=warn)
+        fitted = _fitted(df.get_column(name), name, lows[k], highs[k], cuttable=cuttable, cut=cut, warn=warn)
         if fitted is not None:
             changed.append(fitted.alias(name))
     return df.with_columns(changed) if changed else df
@@ -388,9 +385,14 @@ def dates_outside(values: pl.Series) -> pl.Series:
     return ((physical < first) | (physical > last)).fill_null(False)
 
 
+def _short(text: str) -> str:
+    """A typed value in a message: a long one cut (a number can have hundreds of zeros)."""
+    return text if len(text) <= 60 else text[:59] + "…"
+
+
 def typed_date_problem(text: str, column: str) -> str:
     """The message for a typed date or date-time outside the years 1 to 9999."""
-    return f"'{text.strip()}' is outside the years {FIRST_YEAR} to {LAST_YEAR} that Tafl takes in (column '{column}')"
+    return f"'{_short(text.strip())}' is outside the years {FIRST_YEAR} to {LAST_YEAR} that Tafl takes in (column '{column}')"
 
 
 # --- decimal numbers ---------------------------------------------------------------------------------
@@ -401,18 +403,25 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     is infinite (beyond 1.7976931348623157e308), or nearer to 0 than 2.2250738585072014e-308 while
     the text has a digit other than 0 (1e-400 becomes 0). The words nan, inf and infinity are what
     they say."""
-    frame = pl.DataFrame([texts.alias("text").cast(pl.String), numbers.alias("number").cast(pl.Float64)])
+    numbers = numbers.alias("number").cast(pl.Float64)
+    outside = pl.repeat(False, numbers.len(), eager=True).alias(texts.name)
+    # only an infinite number, 0 or one below the smallest can be one: the texts of those are looked at
+    rows = (numbers.is_infinite() | (numbers.abs() < FLOAT_SMALLEST)).fill_null(False).arg_true()
+    if not rows.len():
+        return outside
+    frame = pl.DataFrame([texts.alias("text").cast(pl.String).gather(rows), numbers.gather(rows)])
     mantissa = pl.col("text").str.replace(r"[eE][+-]?[0-9]+\s*$", "")
-    digits = pl.col("text").str.contains("[0-9]")
-    big = pl.col("number").is_infinite() & digits
+    big = pl.col("number").is_infinite() & pl.col("text").str.contains("[0-9]")
     small = (pl.col("number").abs() < FLOAT_SMALLEST) & mantissa.str.contains("[1-9]")
-    return frame.select((big | small).fill_null(False).alias(texts.name)).to_series()
+    return outside.scatter(rows, frame.select((big | small).fill_null(False)).to_series())
 
 
 def typed_float_problem(text: str, number: float | None, column: str | None) -> str | None:
     """For one number typed in a setting (``number``: its decimal number) for the column
     ``column`` (None: no column): the message when it is beyond decimal numbers, else None."""
     if number is None:
+        return None
+    if number == number and FLOAT_SMALLEST <= abs(number) < float("inf"):  # by far the most: no text to look at
         return None
     if not floats_outside(pl.Series([text]), pl.Series([number], dtype=pl.Float64))[0]:
         return None
@@ -421,7 +430,7 @@ def typed_float_problem(text: str, number: float | None, column: str | None) -> 
 
 def float_problem(text: str, number: float, column: str | None, count: int = 1) -> str:
     """The message for numbers beyond decimal numbers: ``text`` the first, ``count`` of them."""
-    what = f"'{text}'" if count == 1 else f"{count:,} values, e.g. '{text}',"
+    what = f"'{_short(text)}'" if count == 1 else f"{count:,} values, e.g. '{_short(text)}',"
     verb = "is" if count == 1 else "are"
     where = f" (column '{column}')" if column is not None else ""
     if number != number or abs(number) == float("inf"):
@@ -432,15 +441,18 @@ def float_problem(text: str, number: float, column: str | None, count: int = 1) 
     )
 
 
-def typed_digits_problem(text: str, number: float | None, column: str | None, decimal: str) -> str | None:
+def typed_digits_problem(text: str, number: float | None, column: str | None, decimal: str | None = None) -> str | None:
     """For one number typed in a setting that is compared with (or written into) the column
     ``column`` of decimal numbers (None: a value of its own): the message when its decimal number
-    ``number`` doesn't keep its digits (a decimal number keeps about 15), else None."""
-    from .dtypes import plain_numbers, text_expr
+    ``number`` doesn't keep its digits (a decimal number keeps about 15), else None. ``decimal``:
+    its decimal separator (None: as ``dtypes.decimal_separator`` reads it, only when needed)."""
+    from .dtypes import decimal_separator, plain_numbers, text_expr
 
     if number is None or number != number or abs(number) == float("inf"):
         return None
-    plain = plain_numbers(pl.Series([text.strip()]), decimal)[0]
+    if sum(character.isdigit() for character in text) <= 15:  # a decimal number keeps up to 15 digits
+        return None
+    plain = plain_numbers(pl.Series([text.strip()]), decimal or decimal_separator(text))[0]
     try:  # the digits as typed, and those of the shortest text of its decimal number (1.7976931348623157e308 keeps them)
         if plain is None or Decimal(plain) == Decimal(repr(number)):
             return None
@@ -448,30 +460,13 @@ def typed_digits_problem(text: str, number: float | None, column: str | None, de
         return None
     shown = pl.select(text_expr(pl.lit(number, dtype=pl.Float64), pl.Float64)).item()
     where = f"in column '{column}' " if column is not None else ""
-    return f"'{text.strip()}' has more digits than a decimal number keeps (about 15), so {where}it would be {shown}"
+    return f"'{_short(text.strip())}' has more digits than a decimal number keeps (about 15), so {where}it would be {_short(shown)}"
 
 
 # --- exact decimals -------------------------------------------------------------------------------------
 
 
 _ROUNDING = Context(prec=4 * DECIMAL_DIGITS, rounding=ROUND_HALF_UP)
-
-
-def decimal_places(values: Iterable[Decimal | None], scale: int | None = None) -> int | None:
-    """For exact decimals (Python's Decimal, finite): the decimal places with which all of them
-    fit into 38 digits: ``scale`` (or those they have) when they fit with them, else fewer; None
-    when a whole part has more than 38 digits."""
-    whole = places = 0
-    for value in values:
-        if value is None:
-            continue
-        _, digits, exponent = value.as_tuple()
-        whole = max(whole, len(digits) + exponent)
-        places = max(places, -exponent)
-    places = places if scale is None else scale
-    if whole > DECIMAL_DIGITS:
-        return None
-    return min(places, DECIMAL_DIGITS - max(whole, 0))
 
 
 def round_decimals(values: Sequence[Decimal | None], places: int) -> tuple[list[Decimal | None], int]:
@@ -607,15 +602,6 @@ def check_names(names: Sequence[str], *, what: str = "Column") -> None:
 
 
 # --- sizes --------------------------------------------------------------------------------------------------
-
-
-def check_formula_size(formula: str) -> None:
-    """A formula of more than ``FORMULA_CHARACTERS`` characters stops before its work starts."""
-    if len(formula) > FORMULA_CHARACTERS:
-        raise OutsideRange(
-            f"The formula has {len(formula):,} characters, more than the {FORMULA_CHARACTERS:,} that Tafl takes in: "
-            f"{SPLIT}, or into several formulas"
-        )
 
 
 def check_count(count: int, most: int, what: str, step: str) -> None:

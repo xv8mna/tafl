@@ -937,7 +937,7 @@ def _number_in_range(text: str, number: float | None, dtype: pl.DataType) -> Non
         return
     problem = ranges.typed_float_problem(text, number, None)
     if problem is None and dtype == pl.Float64:
-        problem = ranges.typed_digits_problem(text, number, None, dtypes.decimal_separator(text))
+        problem = ranges.typed_digits_problem(text, number, None)
     if problem is not None:
         raise ranges.OutsideRange(problem)
 

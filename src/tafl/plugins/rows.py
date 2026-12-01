@@ -901,7 +901,7 @@ def _number_in_range(text: str, number: float, dtype: pl.DataType, column: str) 
     don't keep its digits, which would compare with other rows or fill in another value."""
     problem = ranges.typed_float_problem(text, number, column)
     if problem is None and dtype == pl.Float64:
-        problem = ranges.typed_digits_problem(text, number, column, dtypes.decimal_separator(text))
+        problem = ranges.typed_digits_problem(text, number, column)
     if problem is not None:
         raise ranges.OutsideRange(problem)
 

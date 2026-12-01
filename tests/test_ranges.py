@@ -143,6 +143,8 @@ def test_numbers_read_from_text_reach_as_far_as_decimal_numbers_do():
         "2.2250738585072014e-308"
     )
     assert ranges.typed_float_problem("inf", float("inf"), "Net") is None
+    long = ranges.typed_float_problem("0," + "0" * 400 + "1", 0.0, "Net")  # a message shows the start of a long one
+    assert long.startswith("'0," + "0" * 57 + "…' is too close to 0 for a decimal number (column 'Net')")
 
 
 def test_digits_of_a_decimal_number():
