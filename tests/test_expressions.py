@@ -1641,6 +1641,16 @@ def test_a_text_before_a_time_span_elsewhere_stays_a_date_time(formula, column):
     assert _message(formula, IN_FINE).endswith(f"write CAST([{column}] AS TIMESTAMP)")
 
 
+def test_the_texts_in_values_made_fine_date_times_are_found_quickly():
+    """The check of a written text against the values made a date-time in ns, ms or s looked at each
+    pair: 8,000 texts beside 8,000 casts took 3.3 seconds (0.2 now), in a formula that fails."""
+    formula = " OR ".join(["([n] = 'x' OR CAST('2025-01-01' AS TIMESTAMP_NS) IS NULL)"] * 8_000)
+    tokens = expressions.tokenize(formula)
+    started = time.perf_counter()
+    assert not expressions._made_fine(formula, tokens, None, "x")
+    assert time.perf_counter() - started < 1.5
+
+
 def test_a_typed_date_is_not_the_column_date():
     """DATE '2025-01-01' is a date written in the formula, also beside a column named Date."""
     numbers = PARTS.with_columns(pl.Series("Date", [20250101, 20250201]))

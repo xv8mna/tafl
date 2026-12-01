@@ -1544,7 +1544,8 @@ def _made_fine(formula: str, tokens: list[Token], column: str | None, value: str
         return any(_whole_value(formula, tokens, places, by_name) == ("column", column) for places in operands)
     written = [i for i, t in enumerate(tokens) if t.kind == "string" and formula[t.start + 1 : t.end - 1].replace("''", "'") == value]
     if written:
-        return any(index in places for places in operands for index in written)
+        inside = {index for places in operands for index in places}  # once: 4,000 texts beside 4,000 casts
+        return any(index in inside for index in written)
     return bool(operands)
 
 
