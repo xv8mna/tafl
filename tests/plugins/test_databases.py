@@ -949,6 +949,44 @@ def test_a_tiny_decimal_number_beside_a_long_whole_number_makes_text(project, re
     assert make_series("Id", [10**18 + 1, 0.5]).to_list() == [D("1000000000000000001.0"), D("0.5")]
 
 
+@pytest.mark.parametrize(
+    "values, dtype, kept, kind",
+    [
+        ([123456789012, 5, None], pl.Decimal(10, 0), [123456789012, 5, None], pl.Int64),
+        ([12345678901234567890, 5, None], pl.Decimal(10, 0), ["12345678901234567890", "5", None], pl.String),
+        ([10**39 + 7, 5, None], pl.Decimal(38, 0), [str(10**39 + 7), "5", None], pl.String),
+        ([123456789012, 5, None], pl.Decimal(5, 2), [123456789012.0, 5.0, None], pl.Float64),
+        ([12345678901234567, 5, None], pl.Decimal(5, 2), ["12345678901234567", "5", None], pl.String),
+        ([123456789012.0, 5.0, None], pl.Decimal(10, 0), [123456789012, 5, None], pl.Int64),
+        ([1.5, 2.0, None], pl.Decimal(10, 0), [1.5, 2.0, None], pl.Float64),  # was [2, 2]
+        ([1.125, 2.5, None], pl.Decimal(5, 2), [1.125, 2.5, None], pl.Float64),  # was 1.12
+        ([float("inf"), 2.0, None], pl.Decimal(10, 0), [float("inf"), 2.0, None], pl.Float64),
+        ([99999, 5, None], pl.Decimal(5, 0), [decimal.Decimal(99999), decimal.Decimal(5), None], pl.Decimal(5, 0)),  # at the limit: as before
+        ([100000, 5, None], pl.Decimal(5, 0), [100000, 5, None], pl.Int64),  # just beyond
+        ([999.99, 1.0, None], pl.Decimal(5, 2), [decimal.Decimal("999.99"), decimal.Decimal("1.00"), None], pl.Decimal(5, 2)),
+        ([999.991, 1.0, None], pl.Decimal(5, 2), [999.991, 1.0, None], pl.Float64),
+        ([2.0, -3, None], pl.Decimal(10, 0), [decimal.Decimal(2), decimal.Decimal(-3), None], pl.Decimal(10, 0)),  # 2.0 is 2: as before
+    ],
+)
+def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values, dtype, kept, kind):
+    """A plugin's ``dtype_for`` gave a Decimal type that couldn't hold the whole and decimal numbers of
+    the driver: Polars emptied them ([123456789012, 5] with Decimal(10, 0) was [empty, 5]) or rounded
+    them (1.5 was 2). They are kept as the driver's decimals are: whole numbers, decimal numbers, or
+    text beyond what those hold. Numbers that the type holds get it, as before."""
+    from tafl.api import make_series
+
+    class Cursor:
+        description = [("n", None, None, None, None, None, None)]
+        rows = [(value,) for value in values]
+
+        def fetchmany(self, size):
+            rows, self.rows = self.rows, []
+            return rows
+
+    for series in (make_series("n", values, dtype), frame_from_cursor(Cursor(), lambda description: dtype)["n"]):
+        assert series.dtype == kind and series.to_list() == kept
+
+
 def test_a_column_of_blobs_stays_binary(project, registry, tmp_path):
     con = sqlite3.connect(tmp_path / "data.db")
     con.execute("CREATE TABLE blobs (value)")

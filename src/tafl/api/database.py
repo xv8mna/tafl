@@ -499,6 +499,10 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None) 
         raise ActionError(str(problem).replace("{column}", name))
     if decimal.Decimal in kinds and kinds <= _NUMBERS:  # beside other kinds of values: text, below
         return _decimals(name, values, dtype)
+    if isinstance(dtype, pl.Decimal) and kinds and kinds <= {int, float}:
+        # A connector's Decimal type for the driver's whole and decimal numbers: one too narrow for them
+        # empties or rounds them (123456789012 in a Decimal(10, 0), 1.5 there is 2)
+        return _as_decimals(name, values, dtype, float in kinds)
     if kinds == {int, float} and any(type(v) is int and abs(v) >= 10**15 for v in values):
         return _decimals(name, values, None)  # a Float64 might round them (15 digits always fit)
     if kinds and kinds <= set(_BLOBS):
@@ -533,18 +537,24 @@ def _text(value: Any) -> str:
     return "0x" + bytes(value).hex().upper() if isinstance(value, _BLOBS) else str(value)
 
 
-def _decimals(name: str, values: list[Any], dtype: pl.DataType | None) -> pl.Series:
+def _decimals(name: str, values: list[Any], dtype: pl.DataType | None, checked: bool = False) -> pl.Series:
     """``make_series`` for decimal values (and the numbers among them), or for whole numbers
-    beside decimal numbers or beyond Int64."""
+    beside decimal numbers or beyond Int64. ``checked``: ``dtype`` doesn't fit the values (a
+    connector's Decimal type for whole and decimal numbers, ``_as_decimals``): one without decimal
+    places makes whole numbers only of values that are whole, and only the values tell whether a
+    decimal number keeps them."""
     numbers = [v if v is None or isinstance(v, decimal.Decimal) else decimal.Decimal(str(v)) for v in values]
     exact = dtype if isinstance(dtype, pl.Decimal) else None
-    if dtype == pl.Int64 or (exact is not None and exact.scale == 0):
+    whole_numbers = dtype == pl.Int64 or (exact is not None and exact.scale == 0)
+    if whole_numbers and checked:  # 1.5 would be 1
+        whole_numbers = all(v is None or (v.is_finite() and v == v.to_integral_value()) for v in numbers)
+    if whole_numbers:
         whole = [None if v is None else int(v) for v in numbers]
         if all(v is None or -(2**63) <= v < 2**63 for v in whole):
             return pl.Series(name, whole, dtype=pl.Int64)
     else:
         floats = [None if v is None else float(v) for v in numbers]
-        short = exact is not None and (exact.precision or 38) <= 15  # then every value fits
+        short = not checked and exact is not None and (exact.precision or 38) <= 15  # then every value fits
         if short or all(_float_keeps(v, f) for v, f in zip(numbers, floats)):
             return pl.Series(name, floats, dtype=pl.Float64)
     series = None
@@ -559,6 +569,28 @@ def _decimals(name: str, values: list[Any], dtype: pl.DataType | None) -> pl.Ser
     if series is None or series.null_count() > numbers.count(None):
         return pl.Series(name, [None if v is None else str(v) for v in numbers], dtype=pl.String)
     return series
+
+
+def _as_decimals(name: str, values: list[Any], dtype: pl.Decimal, floats: bool) -> pl.Series:
+    """``make_series`` for whole and decimal numbers (``floats``: some are decimal numbers) with a
+    Decimal ``dtype``: of that type when it holds every value as it is, else as ``_decimals`` keeps
+    the driver's decimals (whole numbers, decimal numbers, or text). Polars empties a value that
+    doesn't fit, and rounds one with more decimal places (or one too close to 0)."""
+    try:
+        series = pl.Series(values=values, dtype=dtype, strict=False)  # named afterwards, as in make_series
+    except Exception:  # e.g. a whole number beyond what Polars takes
+        return _decimals(name, values, dtype, checked=True)
+    kept = series.null_count() == values.count(None)
+    if kept and floats:  # the values as decimal numbers again: a rounded one differs (ints beyond 2^53 change alike)
+        numbers = pl.Series(values=values, dtype=pl.Float64, strict=False)
+        kept = bool((numbers == series.cast(pl.Float64)).fill_null(True).all())
+    if kept:
+        return series.alias(name)
+    if not floats and dtype.scale == 0:  # whole numbers: Int64 when they fit, as _decimals gives them (at once)
+        whole = pl.Series(values=values, dtype=pl.Int64, strict=False)
+        if whole.null_count() == values.count(None):
+            return whole.alias(name)
+    return _decimals(name, values, dtype, checked=True)
 
 
 def _float_keeps(value: decimal.Decimal | None, number: float | None) -> bool:
