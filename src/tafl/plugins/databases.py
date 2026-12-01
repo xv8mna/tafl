@@ -147,7 +147,7 @@ class SqlServer(Connector):
         if settings.trust_certificate:
             parts.append("TrustServerCertificate=yes")
         try:
-            connection = pyodbc.connect(";".join(parts), autocommit=False, timeout=15)
+            connection = _pooled_connect(pyodbc, ";".join(parts))
         except pyodbc.Error as e:
             raise ActionError(f"Could not connect to SQL Server '{settings.server}': {self.error_message(e)}") from None
         connection.add_output_converter(-155, _datetimeoffset)  # DATETIMEOFFSET: not supported by pyodbc
@@ -600,6 +600,24 @@ class SqlServer(Connector):
         finally:
             cursor.close()
         return total if counted else -1
+
+
+_KILLED = re.compile(r"\(596\)")  # SQL Server's error "the session is in the kill state", in every language
+_POOLED_TRIES = 8  # each connection of the pool that SQL Server ended takes one: more than are open at a time
+
+
+def _pooled_connect(pyodbc, text: str):
+    """``pyodbc.connect``, again while the pool of connections hands out one that SQL Server ended:
+    a query that changed the user (EXECUTE AS without REVERT) leaves its connection in the pool
+    so, and SQL Server ends such a session when the pool resets it for the next use ("the session
+    is in the kill state"). The pool then leaves it out, and the next try gets another one."""
+    for _ in range(_POOLED_TRIES - 1):
+        try:
+            return pyodbc.connect(text, autocommit=False, timeout=15)
+        except pyodbc.Error as e:
+            if not _KILLED.search(" ".join(str(arg) for arg in e.args)):
+                raise
+    return pyodbc.connect(text, autocommit=False, timeout=15)
 
 
 def _seven_digits(sql_type: str) -> bool:

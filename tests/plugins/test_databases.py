@@ -2602,6 +2602,30 @@ def test_sqlserver_a_command_that_ends_the_step_says_how(batch, words):
 
 
 @pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_a_query_that_changes_the_user_leaves_no_broken_connection(registry):
+    """An import query with EXECUTE AS and no REVERT left its connection in the pool in another user's
+    context: SQL Server ended that session when the pool handed it out again, and the next step stopped
+    with "Could not connect to SQL Server …: … the session is in the kill state". The next step gets
+    another connection, also after several such queries at a time."""
+    connector = registry.connectors["sqlserver"]
+    settings = {"server": os.environ["TAFL_TEST_SQLSERVER"], "database": "tempdb"}
+    ctx = StubContext(mode="run", connections={"server": (connector, settings)})
+
+    def user(sql="SELECT USER_NAME() AS u"):
+        return registry.actions["db.import"](None, {"connection": "server", "mode": "query", "query": sql}, ctx)["u"][0]
+
+    assert user("EXECUTE AS USER = 'guest'; SELECT USER_NAME() AS u") == "guest"
+    assert user() not in ("guest", None)
+    with ctx.database("server") as first, ctx.database("server") as second, ctx.database("server") as third:
+        for db in (first, second, third):  # three connections of the pool at a time
+            assert db.read("EXECUTE AS USER = 'guest'; SELECT USER_NAME() AS u")["u"][0] == "guest"
+    assert user() not in ("guest", None)
+    registry.actions["db.command"](pl.DataFrame(), {"connection": "server", "sql": "EXECUTE AS USER = 'guest'"}, ctx)
+    registry.actions["db.command"](pl.DataFrame(), {"connection": "server", "sql": "SELECT 1"}, ctx)
+    assert ctx.messages[-1] == ("info", "Done")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
 def test_sqlserver_reads_sql_variant_and_clr_columns(registry):
     """pyodbc can't read them: a whole table gets them as text, a query stops with a hint."""
     connector = registry.connectors["sqlserver"]
