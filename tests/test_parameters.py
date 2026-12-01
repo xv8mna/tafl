@@ -1128,6 +1128,19 @@ def test_a_formula_date_time_beyond_the_nanoseconds_has_a_plain_error():
     assert found == Failed("'x' is not a date-time, but the formula needs a date-time there")
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("='1500-01-01'::TIMESTAMP_NS", "'1500-01-01' is outside the date-times with nanoseconds (TIMESTAMP_NS), from 1677-09-21 "
+         "00:12:43 to 2262-04-11 23:47:16"),
+        ("='x'::TIMESTAMP_NS", "'x' is not a date-time, but the formula needs a date-time there"),
+    ],
+)
+def test_a_parameter_with_two_colons(text, expected):
+    """='1500-01-01'::TIMESTAMP_NS said "is not a whole number", as in a formula."""
+    assert parameters.values(Project(parameters=[Parameter("At", text)]))["At"] == Failed(expected)
+
+
 def test_the_local_times_of_fixed_values_with_an_offset_are_worked_out_together(monkeypatch, pc_zone):
     """In one query: one each took about 1.3 ms, 5 seconds for 4,000. The values are the same."""
     pc_zone("Europe/Berlin")

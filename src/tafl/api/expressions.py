@@ -1490,18 +1490,58 @@ def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.
     that doesn't become such a date-time too ([Ordered] > '31.12.2025'), so the message can't say
     which it is, and DuckDB's text stays. Not when the formula tells it: each comparison or IN list of
     that text (the one of the message, or its source column) has a value of another type or a column
-    of other date-times on its other side: [n] = 'abc' AND [Ordered] IS NOT NULL."""
+    of other date-times on its other side: [n] = 'abc' AND [Ordered] IS NOT NULL. DuckDB's text stays
+    too when the formula makes the message's column such a date-time: CAST([s] AS TIMESTAMP_NS)."""
     found = _CONVERT.search(text)
     if found is None or found.group(3) not in ("INT", "UINT"):
         return False
     named = {_fold(name) for name in column_names(formula)}
     tokens = tokenize(formula)
     named |= {_fold(formula[t.start : t.end]) for i, t in enumerate(tokens) if t.kind == "word" and not _is_call(tokens, i)}
+    if _made_fine(formula, tokens, found.group(4), found.group(2)):
+        return True
     fine = {_fold(name) for name, dtype in schema.items() if dtype == pl.Datetime and dtype.time_unit in ("ms", "ns")}
     if not fine & named:
         return False
     partners = _partners(formula, tokens, found.group(2), found.group(4), {_fold(name): name for name in schema})
     return not partners or any(partner is None or (partner[0] == "column" and _fold(partner[1]) in fine) for partner in partners)
+
+
+def _made_fine(formula: str, tokens: list[Token], column: str | None, value: str) -> bool:
+    """Whether the formula makes the text of DuckDB's message a date-time in nanoseconds, milliseconds
+    or seconds, which stops with DuckDB's INT64 message too: the message's column (also in parentheses)
+    with CAST([s] AS TIMESTAMP_NS) or [s]::TIMESTAMP_S; or, for a text that the formula doesn't write
+    (a function makes it: UPPER('x')::TIMESTAMP_NS), any value. TRY_CAST makes no error."""
+    if column is None and any(t.kind == "string" and formula[t.start + 1 : t.end - 1].replace("''", "'") == value for t in tokens):
+        return False  # a text written in the formula: see _fine_literal and _partners
+    by_name = {} if column is None else {_fold(column): column}
+    for index, token in enumerate(tokens):
+        word = _fold(formula[token.start : token.end])
+        if word not in ("as", "::"):
+            continue
+        near, target = _previous(tokens, index), _next_index(tokens, index)
+        if near is None or target is None or _fold(formula[tokens[target].start : tokens[target].end]) not in _FINE_TYPES:
+            continue
+        if word == "as" and _enclosing_call(formula, tokens, index) == "try_cast":
+            continue
+        if column is None:
+            return True
+        first = _group_before(formula, tokens, near) if tokens[near].kind == "close" else near
+        places = [] if first is None else [i for i in range(first, near + 1) if tokens[i].kind not in ("space", "comment")]
+        if places and _whole_value(formula, tokens, places, by_name) == ("column", column):
+            return True
+    return False
+
+
+def _enclosing_call(formula: str, tokens: list[Token], index: int) -> str:
+    """The name of the call whose ( ) hold the token at ``index`` (cast, try_cast, ...), or ""."""
+    depth = 0
+    for before in range(index - 1, -1, -1):
+        depth += {"close": 1, "open": -1}.get(tokens[before].kind, 0)
+        if depth < 0:
+            word = _previous(tokens, before)
+            return _fold(formula[tokens[word].start : tokens[word].end]) if word is not None and tokens[word].kind == "word" else ""
+    return ""
 
 
 def _partners(formula: str, tokens: list[Token], value: str, column: str | None, by_name: dict[str, str]) -> list[tuple[str, str] | None]:
@@ -1544,9 +1584,9 @@ _DATE_TIME_TEXT = re.compile(r"(-?\d+)-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::
 
 def _fine_literal(text: str, formula: str) -> str | None:
     """For DuckDB's INT64 message about a text that the formula writes as a date-time in nanoseconds,
-    milliseconds or seconds (TIMESTAMP_NS '1500-01-01', CAST('...' AS TIMESTAMP_NS)): that it is
-    no such date-time, and for a date-time beyond the range of nanoseconds that range. None when the
-    text is written another way too."""
+    milliseconds or seconds (TIMESTAMP_NS '1500-01-01', CAST('...' AS TIMESTAMP_NS), '...'::TIMESTAMP_NS,
+    also with the text in parentheses): that it is no such date-time, and for a date-time beyond the
+    range of nanoseconds that range. None when the text is written another way too."""
     found = _CONVERT.search(text)
     if found is None or found.group(3) not in ("INT", "UINT") or found.group(4) is not None:
         return None
@@ -1556,8 +1596,15 @@ def _fine_literal(text: str, formula: str) -> str | None:
     for index, token in enumerate(tokens):
         if token.kind != "string" or formula[token.start + 1 : token.end - 1].replace("''", "'") != value:
             continue
-        before, after = _previous(tokens, index), _next_index(tokens, index)
-        target = _next_index(tokens, after) if after is not None and _fold(formula[tokens[after].start : tokens[after].end]) == "as" else None
+        last = index
+        while (after := _next_index(tokens, last)) is not None and tokens[after].kind == "close":  # ('x')::TIMESTAMP_NS
+            opening = _group_before(formula, tokens, after)
+            if opening is None or opening >= index:
+                break
+            last = after
+        after = _next_index(tokens, last)
+        target = _next_index(tokens, after) if after is not None and _fold(formula[tokens[after].start : tokens[after].end]) in ("as", "::") else None
+        before = _previous(tokens, index)  # TIMESTAMP_NS 'x'
         words = [_fold(formula[tokens[i].start : tokens[i].end]) for i in (before, target) if i is not None and tokens[i].kind == "word"]
         kind = next((word for word in words if word in _FINE_TYPES), None)
         if kind is None:
@@ -1681,8 +1728,6 @@ def _temporal_need(wanted: list[str], other: str | None, first: bool) -> tuple[s
     if families == {"span"}:
         return _AS_TEMPORAL["INTERVAL"]
     return ("a time", "TIME") if families == {"time"} else None
-
-
 def _operator_written(formula: str, operator: str) -> bool:
     """Whether the formula writes this operator of DuckDB's message: a function of DuckDB can use one
     itself (ROUND_EVEN([f], [Name]) adds 1 to [Name])."""

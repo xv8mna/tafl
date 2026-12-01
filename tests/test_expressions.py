@@ -1460,6 +1460,70 @@ def test_messages_name_only_the_part_that_fails(formula, expected):
     assert _message("[n] = 'x'") == "'x' is not a whole number, but the formula needs a whole number there"  # no such column
 
 
+FINE_TEXTS = pl.DataFrame({"s": ["2025-01-01", "abc"], "Old": ["2025-01-01", "1500-01-01"], "n": [1, 2]})
+_NS = "is outside the date-times with nanoseconds (TIMESTAMP_NS), from 1677-09-21 00:12:43 to 2262-04-11 23:47:16"
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("'1500-01-01'::TIMESTAMP_NS", f"'1500-01-01' {_NS}"),
+        ("'x'::TIMESTAMP_NS", "'x' is not a date-time, but the formula needs a date-time there"),
+        ("'x'::timestamp_ms", "'x' is not a date-time, but the formula needs a date-time there"),
+        ("CAST('1500-01-01' AS TIMESTAMP_NS)", f"'1500-01-01' {_NS}"),
+        ("('1500-01-01')::TIMESTAMP_NS", f"'1500-01-01' {_NS}"),  # in parentheses
+        ("CAST(('x') AS TIMESTAMP_NS)", "'x' is not a date-time, but the formula needs a date-time there"),
+        ("UPPER('x')::TIMESTAMP_NS", "Could not convert string 'X' to INT64"),  # a text made by a function: DuckDB's words
+    ],
+)
+def test_a_text_made_a_fine_date_time_with_two_colons(formula, expected):
+    """'1500-01-01'::TIMESTAMP_NS said "'1500-01-01' is not a whole number"; CAST('1500-01-01' AS
+    TIMESTAMP_NS) had the right message already."""
+    assert _message(formula, FINE_TEXTS) == expected
+
+
+@pytest.mark.parametrize(
+    ("formula", "column", "value"),
+    [
+        ("CAST([s] AS TIMESTAMP_NS)", "s", "abc"),
+        ("[s]::TIMESTAMP_NS", "s", "abc"),
+        ("CAST([Old] AS TIMESTAMP_NS)", "Old", "1500-01-01"),
+        ("CAST([s] AS TIMESTAMP_MS)", "s", "abc"),
+        ("[s]::TIMESTAMP_S", "s", "abc"),
+        ("CAST(([s]) AS TIMESTAMP_NS)", "s", "abc"),
+    ],
+)
+def test_a_column_made_a_fine_date_time_keeps_duckdbs_message(formula, column, value):
+    """CAST([s] AS TIMESTAMP_NS) said "[s] holds texts that are not whole numbers ... write
+    TRY_CAST([s] AS BIGINT)": followed, CAST(TRY_CAST([s] AS BIGINT) AS TIMESTAMP_NS) makes all
+    values empty, also '2025-01-01'."""
+    assert _message(formula, FINE_TEXTS) == f"Could not convert string '{value}' to INT64 when casting from source column {column}"
+
+
+def test_the_bigint_advice_empties_the_good_values():
+    """Why it mattered: the date-time texts became empty too; TRY_CAST to the date-time keeps them."""
+    advised = expressions.evaluate(FINE_TEXTS, "CAST(TRY_CAST([s] AS BIGINT) AS TIMESTAMP_NS)")
+    kept = expressions.evaluate(FINE_TEXTS, "TRY_CAST([s] AS TIMESTAMP_NS)")
+    assert advised.null_count() == 2 and kept.null_count() == 1
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "[n] = 'abc' AND [Old] > TIMESTAMP_NS '2025-01-01'",
+        "[n] = 'abc' AND [Old] > '2025-01-01'::TIMESTAMP_MS",
+        "[n] = [s] AND TRY_CAST([s] AS TIMESTAMP_NS) IS NULL",  # TRY_CAST makes no error: [n] = [s] is the one
+    ],
+)
+def test_a_fine_date_time_written_elsewhere_keeps_the_plain_message(formula):
+    """Not too wide: the text is compared with [n] only."""
+    table = FINE_TEXTS.with_columns(pl.Series("Old", [None, None], dtype=pl.Datetime("us")))
+    if "[s]" in formula:
+        assert _message(formula, table).startswith("[s] holds texts that are not whole numbers, such as '2025-01-01'")
+    else:
+        assert _message(formula, table) == "'abc' is not a whole number, but the formula needs a whole number there"
+
+
 def test_a_typed_date_is_not_the_column_date():
     """DATE '2025-01-01' is a date written in the formula, also beside a column named Date."""
     numbers = PARTS.with_columns(pl.Series("Date", [20250101, 20250201]))
