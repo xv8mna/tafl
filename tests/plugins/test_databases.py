@@ -1531,31 +1531,39 @@ def test_sqlserver_explains_the_drivers_own_syntax_errors(registry):
 class _Recorder:
     """A connection that keeps the batches it is given (``sent``: all it was given; ``batches``:
     the command's batches, without the check of the transaction at their end), with one open
-    transaction."""
+    transaction (its id 7)."""
+
+    description = (("n",),)
 
     def __init__(self):
         self.batches, self.sent = [], []
-        self.rowcount = -1
+        self.rowcount, self.row = -1, (1,)
 
     def cursor(self):
         return self
 
     def execute(self, sql):
         self.sent.append(sql)
-        if sql == "SELECT @@TRANCOUNT":
-            self.rowcount = -1
+        if _counts(sql):  # the open transactions at the start and after the last batch
+            self.rowcount, self.row = -1, (1, 7) if sql.endswith("CURRENT_TRANSACTION_ID()") else (1,)
             return
         self.batches.append(sql.split(databases._TRANSACTION_CHECK.format(count=1))[0])
         self.rowcount = 1
 
     def fetchone(self):
-        return (1,)
+        return self.row
 
     def nextset(self):
         return False
 
     def close(self):
         pass
+
+
+def _counts(sql: str) -> bool:
+    """Whether ``sql`` is what a command sends for the open transactions, at its start or after its
+    last batch (no batch of the command)."""
+    return sql.endswith(("SELECT @@TRANCOUNT", "SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()"))
 
 
 def test_sqlserver_batches_end_only_at_go_lines_outside_texts_and_comments(registry):
@@ -2572,9 +2580,29 @@ def test_sqlserver_commands_check_their_transaction_in_the_same_request(registry
     count at the start, and after the last batch, comes from the server."""
     conn = _Recorder()
     registry.connectors["sqlserver"].run_script(conn, sql)
-    commands = [sent for sent in conn.sent if sent != "SELECT @@TRANCOUNT"]
+    commands = [sent for sent in conn.sent if not _counts(sent)]
     assert [command.endswith(databases._TRANSACTION_CHECK.format(count=1)) for command in commands] == checked
-    assert conn.sent[0] == conn.sent[-1] == "SELECT @@TRANCOUNT"
+    assert conn.sent[0].endswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()") and conn.sent[-1].endswith("SELECT @@TRANCOUNT")
+
+
+def test_sqlserver_commands_on_a_server_without_transaction_ids_run_as_before(registry):
+    """SQL Server before 2016 has no CURRENT_TRANSACTION_ID: a command counts the open transactions
+    as before, and a failed statement gives SQL Server's message, as before."""
+
+    class Older(_Recorder):
+        def execute(self, sql):
+            if "CURRENT_TRANSACTION_ID" in sql:
+                raise RuntimeError("'CURRENT_TRANSACTION_ID' is not a recognized built-in function name. (195)")
+            if "1/0" in sql:
+                raise RuntimeError("Divide by zero error encountered. (8134)")
+            super().execute(sql)
+
+    conn = Older()
+    assert registry.connectors["sqlserver"].run_script(conn, "INSERT INTO t VALUES (1)\nGO\nINSERT INTO t VALUES (2)") == 2
+    assert conn.sent[0] == "SELECT @@TRANCOUNT" and conn.sent[-1].endswith("SELECT @@TRANCOUNT")
+    assert [batch.strip() for batch in conn.batches] == ["INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (2)"]
+    with pytest.raises(RuntimeError, match="Divide by zero"):  # the connector's own error: the step turns it into a message
+        registry.connectors["sqlserver"].run_script(Older(), "DELETE FROM t; COMMIT; SELECT 1/0")
 
 
 @pytest.mark.parametrize(

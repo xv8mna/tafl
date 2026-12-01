@@ -2188,6 +2188,63 @@ def test_sqlserver_commands_run_in_one_transaction(registry):
 
 
 @_SQLSERVER
+def test_sqlserver_an_error_after_a_commit_of_the_steps_transaction_says_what_is_stored(registry):
+    """A statement that failed after a COMMIT without a BEGIN TRAN of its own, in the same batch, gave
+    only SQL Server's message ("Divide by zero error encountered."), and what ran up to the COMMIT, and
+    after it, stayed stored. The message says so. A failed command whose transaction is still open, or
+    was ended by a ROLLBACK or by the error itself, stores nothing: SQL Server's message, as before."""
+    ctx, name = _sqlserver()
+
+    def command(sql):
+        registry.actions["db.command"](DATA, {"connection": "server", "sql": sql}, ctx)
+
+    committed = (
+        r"^A statement of the command failed after a COMMIT ended the transaction of the step \(in the batch that ends in line "
+        r"{}\): {} What the command changed up to the COMMIT is stored, and so is what the statements after it in that batch "
+        r"changed before the error\. Tafl runs the command in one transaction"
+    )
+    delete = f"DELETE FROM {name} WHERE N = 1"
+    cases = [
+        (f"{delete}; COMMIT; SELECT 1/0;", committed.format(1, r"Divide by zero error encountered\."), [2, 3]),
+        (
+            f"{delete}; COMMIT; DELETE FROM {name} WHERE N = 2; SELECT CAST('x' AS int);",
+            committed.format(1, r"Conversion failed when converting the varchar value 'x' to data type int\."),
+            [3],
+        ),
+        (f"{delete}\nCOMMIT\nRAISERROR('check failed', 16, 1)", committed.format(3, r"check failed\."), [2, 3]),
+        (
+            f"BEGIN TRY {delete}; COMMIT; SELECT 1/0; END TRY BEGIN CATCH THROW; END CATCH",
+            committed.format(1, r"Divide by zero error encountered\."),
+            [2, 3],
+        ),
+        (f"{delete}; SELECT 1/0;", r"^Divide by zero error encountered\.$", [1, 2, 3]),
+        (f"BEGIN TRAN; {delete}; COMMIT; SELECT 1/0;", r"^Divide by zero error encountered\.$", [1, 2, 3]),  # its own: nothing stays
+        (f"SET XACT_ABORT ON; {delete}; SELECT 1/0; COMMIT;", r"^Divide by zero error encountered\.$", [1, 2, 3]),
+        (
+            f"BEGIN TRY BEGIN TRAN; {delete}; SELECT 1/0; COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT > 0 ROLLBACK; THROW; END CATCH",
+            r"^Divide by zero error encountered\.$",
+            [1, 2, 3],
+        ),
+        (f"{delete}; COMMIT;\nGO\nSELECT 1/0", r"^The command ended the transaction of the step with a COMMIT", [2, 3]),  # as before
+    ]
+    try:
+        for sql, message, kept in cases:
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (N int)")
+                db.execute(f"INSERT INTO {name} VALUES (1), (2), (3)")
+            with pytest.raises(ActionError, match=message):
+                command(sql)
+            with ctx.database("server") as db:
+                assert sorted(db.read(f"SELECT N FROM {name}")["N"].to_list()) == kept, sql
+        command(f"UPDATE {name} SET N = N + 1; UPDATE {name} SET N = N - 1")  # a command without an error: as before
+        assert ctx.messages[-1] == ("info", f"Done: {2 * len(kept)} rows changed")
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@_SQLSERVER
 def test_sqlserver_a_synonym_is_written_as_its_table(registry):
     """The columns of a synonym were read by its own name, which has none: by a datetime2(0) key,
     Update said "nothing changed" and Upsert added a duplicate, and a key of a case-sensitive

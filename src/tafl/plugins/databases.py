@@ -596,12 +596,14 @@ class SqlServer(Connector):
         that the command began and didn't end, after its last batch (the step's rollback undoes
         it all). Not appended to a batch that must be alone (CREATE PROCEDURE …). A procedure or
         an EXEC that ends the transaction or begins one of its own: SQL Server reports it (error
-        266), and the message says what that means."""
+        266), and the message says what that means. A statement that fails stops the batch before
+        its check: whether a COMMIT ended the transaction of the step before it is told by the
+        transaction's id and a #temporary table made in it (``_ended_before``)."""
         total, counted = 0, False
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT @@TRANCOUNT")
-            open_at_start = cursor.fetchone()[0]
+            marker = f"#tafl_step_{uuid.uuid4().hex[:12]}"
+            open_at_start, transaction = _command_start(cursor, marker)
             check = _TRANSACTION_CHECK.format(count=int(open_at_start))
             for start, end, count in _batch_spans(sql):
                 batch = sql[start:end]
@@ -615,10 +617,14 @@ class SqlServer(Connector):
                             line = sql.count("\n", 0, start + len(batch.rstrip())) + 1  # where the batch ends
                             if (message := _transaction_count_message(e, line, batch)) is not None:
                                 raise ActionError(message) from e
+                            if (message := _ended_before(cursor, transaction, marker, e, line, self.error_message)) is not None:
+                                raise ActionError(message) from e
                             raise
                         if rows >= 0:
                             total, counted = total + rows, True
-            cursor.execute("SELECT @@TRANCOUNT")
+            cursor.execute(f"IF OBJECT_ID(N'tempdb..{marker}') IS NOT NULL DROP TABLE {marker}; SELECT @@TRANCOUNT")
+            while cursor.description is None and cursor.nextset():
+                pass
             if cursor.fetchone()[0] > open_at_start:
                 raise ActionError(
                     "The command began a transaction and didn't end it (BEGIN TRAN without COMMIT), so the step stopped "
@@ -1160,6 +1166,47 @@ def _transaction_count_message(error: Exception, line: int = 0, batch: str = "")
         "a ROLLBACK ends every open transaction, also the step's, and undoes it. The statements after it in that batch "
         f"ran without a transaction. {APP_NAME} runs the command in one transaction: end only the transactions that the "
         "command begins itself, and to undo only a part of it, use SAVE TRAN name and ROLLBACK TRAN name."
+    )
+
+
+def _command_start(cursor, marker: str) -> tuple[int, int | None]:
+    """The open transactions at the start of a command, and the id of the step's transaction, in
+    which a #temporary table ``marker`` is made (``_ended_before``). Without the id (SQL Server
+    before 2016): only the open transactions, as before."""
+    try:
+        cursor.execute(f"CREATE TABLE {marker} (x int); SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()")
+        while cursor.description is None and cursor.nextset():
+            pass
+        open_at_start, transaction = cursor.fetchone()
+        return open_at_start, transaction
+    except Exception:  # e.g. no CURRENT_TRANSACTION_ID
+        cursor.execute("SELECT @@TRANCOUNT")
+        return cursor.fetchone()[0], None
+
+
+def _ended_before(cursor, transaction: int | None, marker: str, error: Exception, line: int, message) -> str | None:
+    """A plain message for an error of a statement after a COMMIT that ended the transaction of the
+    step in the same batch (the batch's check, ``_TRANSACTION_CHECK``, didn't run, and what ran up to
+    the error is stored): the transaction has another id now (the driver begins a new one for the
+    next request), and the #temporary table ``marker`` made in it is still there. None while the
+    step's transaction is open (the step's rollback undoes it all), after a ROLLBACK or an error that
+    ended it (SET XACT_ABORT ON, a CATCH with ROLLBACK and THROW: the marker is gone, nothing of it
+    is stored), and when SQL Server can't tell (before 2016, a Stop). ``message`` gives SQL
+    Server's own words for the error."""
+    if transaction is None or any(arg == _CANCELLED for arg in error.args):
+        return None
+    try:
+        cursor.execute(f"SELECT CURRENT_TRANSACTION_ID(), OBJECT_ID(N'tempdb..{marker}')")
+        now, kept = cursor.fetchone()
+    except Exception:  # e.g. the connection is gone
+        return None
+    if now == transaction or kept is None:
+        return None
+    return (
+        f"A statement of the command failed after a COMMIT ended the transaction of the step (in the batch that ends in line "
+        f"{line}): {_sentence(message(error))} What the command changed up to the COMMIT is stored, and so is what the "
+        f"statements after it in that batch changed before the error. {APP_NAME} runs the command in one transaction, so that "
+        "a failed command changes nothing: end only the transactions that the command begins itself."
     )
 
 
