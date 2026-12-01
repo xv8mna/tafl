@@ -1128,3 +1128,17 @@ def test_dont_export_an_empty_table(act, registry, tmp_path):
     assert path.read_text(encoding="utf-8-sig").strip() == ""
     export = registry.actions["csv.export"]
     assert export.version == 2 and export.upgrade({"file": "a.csv"}, 1) == {"file": "a.csv", "skip_empty": False}
+
+
+def test_export_writes_the_digits_of_a_fraction_after_a_comma(act, tmp_path):
+    """dd.mm.yyyy hh:mm:ss,000 (as German Excel writes it) writes the milliseconds after a comma.
+    Before, it wrote ,000 for every value. A fraction of other digits stops plainly: before, .0
+    stopped with a technical message and ,0 was written as it is."""
+    df = pl.DataFrame({"D": [dt.datetime(2025, 12, 31, 8, 30, 15, 250000)]})
+    path = tmp_path / "out.csv"
+    act("csv.export", df, {"file": str(path), "datetime_format": "dd.mm.yyyy hh:mm:ss,000"})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["D", "31.12.2025 08:30:15,250"]
+    for fmt in ("dd.mm.yyyy hh:mm:ss,0", "dd.mm.yyyy hh:mm:ss.00"):
+        with pytest.raises(ActionError) as raised:
+            act("csv.export", df, {"file": str(path), "datetime_format": fmt})
+        assert str(raised.value) == f"Date-time format '{fmt}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)"

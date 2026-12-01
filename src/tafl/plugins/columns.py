@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import polars as pl
 
 from tafl.api import ActionError, P, action, cols, dtypes, selector
@@ -411,6 +413,8 @@ def _time_format_check(fmt: str) -> str:
         return f"the format '{fmt}' writes a part of a date, but a time has none. {use}"
     if not _writes_date_parts(code):  # a number format such as 0.00, or one without codes (00000)
         return f"the format '{fmt}' writes no part of a time. {use}"
+    if any(digits not in ("3", "6", "9") for digits in re.findall(r"%\.?([0-9])f", code)):  # Polars crashes on times
+        return f"times can't be written with the format '{fmt}': use .000, .000000 or .000000000 for fractions of a second"
     try:
         texts = _TIME_SAMPLES.dt.strftime(code).to_list()
     except pl.exceptions.PolarsError:

@@ -392,6 +392,9 @@ def export_csv(df, p, ctx):
     separator = _separator(p.delimiter)
     if separator == "," and p.decimal == ",":
         raise ActionError("The delimiter and the decimal separator can't both be a comma")
+    for label, fmt in (("Date format", p.date_format), ("Date-time format", p.datetime_format)):
+        if any(digits not in "369" for digits in re.findall(r"%\.?([0-9])f", dtypes.to_strftime(fmt))):  # Polars stops on them
+            raise ActionError(f"{label} '{fmt}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)")
     if p.skip_empty and df.height == 0:
         ctx.log("Not exported: the table is empty")
         return

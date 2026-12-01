@@ -800,3 +800,32 @@ def test_date_times_in_nanoseconds_keep_them(act):
     out = change(act, df, "At", "datetime")
     assert out.dtype == pl.Datetime("ns") and out.dt.nanosecond().to_list() == [1, None]
     assert change(act, df, "At", "date").to_list() == [dt.date(2025, 12, 31), None]
+
+
+@pytest.mark.parametrize(("fmt", "time_text", "date_time_text"), [
+    ("hh:mm:ss,000", "08:30:15,250", "08:30:15,250"),
+    ("hh:mm:ss,000000", "08:30:15,250000", "08:30:15,250000"),
+    ("dd.mm.yyyy hh:mm:ss,000", None, "31.12.2025 08:30:15,250"),
+])  # fmt: skip
+def test_fractions_of_a_second_after_a_comma(act, fmt, time_text, date_time_text):
+    """,000 after the seconds (as German Excel writes them) are the digits of the fraction. Before,
+    the comma and the zeros were written as they are: 08:30:15,000 for 08:30:15.250. Text with such
+    a fraction is read with the format too."""
+    stamp = dt.datetime(2025, 12, 31, 8, 30, 15, 250000)
+    if time_text is not None:
+        assert change(act, pl.DataFrame({"T": [stamp.time()]}), "T", "text", fmt).to_list() == [time_text]
+    shown = change(act, pl.DataFrame({"D": [stamp]}), "D", "text", fmt).to_list()[0]
+    assert shown.endswith(date_time_text)
+    if fmt.startswith("dd"):
+        assert change(act, pl.DataFrame({"D": [date_time_text]}), "D", "datetime", fmt).to_list() == [stamp]
+
+
+@pytest.mark.parametrize("fmt", ["hh:mm:ss.0", "hh:mm:ss.00", "hh:mm:ss,0", "hh:mm:ss.0000", "hh:mm:ss,00000000"])
+def test_times_with_other_digits_of_a_fraction_stop_with_a_message(act, fmt):
+    """Times are written with 3, 6 or 9 digits of a fraction. Before, other digits stopped the step
+    with a technical crash."""
+    with pytest.raises(ActionError) as raised:
+        change(act, pl.DataFrame({"T": [dt.time(8, 30, 15, 250000)]}), "T", "text", fmt)
+    assert str(raised.value) == f"T: times can't be written with the format '{fmt}': use .000, .000000 or .000000000 for fractions of a second"
+    with pytest.raises(ActionError, match=r"^D: date-times can't be written with the format"):  # as before for date-times
+        change(act, pl.DataFrame({"D": [dt.datetime(2025, 12, 31, 8, 30)]}), "D", "text", fmt)

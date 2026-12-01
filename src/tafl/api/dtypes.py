@@ -65,7 +65,7 @@ _EXCEL_EPOCH = dt.datetime(1899, 12, 30)
 _FIRST_DAY = (dt.datetime(1, 1, 1) - _EXCEL_EPOCH).days
 _LAST_DAY = (dt.datetime(9999, 12, 31) - _EXCEL_EPOCH).days
 # Quoted text ("Uhr") and backslash escapes are literal, like in Excel formats.
-_DATE_TOKEN = re.compile(r'(?i)"[^"]*"|\\.|am/pm|y+|m+|d+|h+|s+|\.0+|.', re.S)
+_DATE_TOKEN = re.compile(r'(?i)"[^"]*"|\\.|am/pm|y+|m+|d+|h+|s+|[.,]0+|.', re.S)
 # Number formats: also _x (a space as wide as x), *x (fill with x) and [...] (color, currency).
 _NUMBER_TOKEN = re.compile(r'"[^"]*"|\\.|_.|\*.|\[[^\]]*\]|[eE][+-]|.', re.S)
 _COLORS = re.compile(r"(?i)black|blue|cyan|green|magenta|red|white|yellow|colou?r ?[0-9]+")
@@ -113,6 +113,8 @@ def to_strftime(fmt: str) -> str:
             out.append("%S")
         elif kind == "ampm":
             out.append("%p")
+        elif kind == "fraction" and token.startswith(","):  # ss,000 (as German Excel writes it): the digits after a comma
+            out.append(f",%{n - 1}f")
         elif kind == "fraction":
             out.append(f"%.{n - 1}f")
         elif token.startswith('"') and token.endswith('"') and n >= 2:
@@ -132,7 +134,7 @@ def _token_kind(token: str) -> str | None:
         return "ampm"
     if lower[0] in "ymdhs" and len(set(lower)) == 1:
         return lower[0]
-    if token.startswith(".") and len(token) > 1 and set(token[1:]) == {"0"}:
+    if token.startswith((".", ",")) and len(token) > 1 and set(token[1:]) == {"0"}:
         return "fraction"
     return None
 
