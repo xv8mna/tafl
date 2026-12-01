@@ -611,7 +611,7 @@ def fit_decimals(name: str, values: list[Decimal | None]) -> tuple[list[Decimal 
         fitted -= 1
         if fitted < 0:  # 38 nines and a half: rounded, a whole part of 39 digits
             carried = [v for v, r in zip(values, rounded, strict=True) if r is not None and _whole_digits([r]) > whole]
-            raise OutsideRange(decimals_message(name, format(carried[0], "f"), len(carried), cuttable=False))
+            raise OutsideRange(decimals_message(name, format(carried[0], "f"), len(carried), cuttable=False, rounded_up=True))
         rounded, changed = round_decimals(values, fitted)
     if not changed:  # only zeros at the end of their scale went (decimal(40, 10), 29 whole digits): no value changed
         return rounded, fitted
@@ -634,25 +634,37 @@ def _whole_digits(values: Sequence[Decimal | None]) -> int:
     return most
 
 
-def decimals_message(name: str, example: Any, count: int, *, cuttable: bool | None = None, places: int | None = None) -> str:
+def decimals_message(
+    name: str, example: Any, count: int, *, cuttable: bool | None = None, places: int | None = None, rounded_up: bool = False
+) -> str:
     """The message for exact decimals beyond 38 digits, with an example and how many values
     are beyond. ``places``: the decimal places that fit beside the longest whole part of the
     column, which ``count`` values have more of; None for whole parts of more than 38 digits.
+    ``rounded_up`` (with ``places`` None): the values have 38 digits before the decimal point,
+    which become 39 when they are rounded to a whole number (38 nines and a half).
     ``cuttable``: whether the step's setting can round them (None: say nothing of it)."""
     shown = str(example)
     shown = shown if len(shown) <= 60 else shown[:59] + "…"
     values = f"{count:,} value{'s have' if count != 1 else ' has'}"
+    them = "it" if count == 1 else "them"
+    if places is None and rounded_up:
+        return (
+            f"Column “{name}”: an exact decimal holds 38 digits, which Tafl takes in, and {values} {DECIMAL_DIGITS} digits "
+            f"before the decimal point, which become {DECIMAL_DIGITS + 1} when {'it is' if count == 1 else 'they are'} "
+            f"rounded to a whole number: e.g. {shown}. No number of decimal places makes {them} fit"
+        )
     if places is None:
         return (
             f"Column “{name}”: an exact decimal holds 38 digits, which Tafl takes in, and {values} more before the decimal "
-            f"point: e.g. {shown}. No number of decimal places makes {'it' if count == 1 else 'them'} fit"
+            f"point: e.g. {shown}. No number of decimal places makes {them} fit"
         )
     message = (
         f"Column “{name}”: an exact decimal holds 38 digits, which Tafl takes in, decimal places included; beside the "
         f"column's longest whole part, {places} decimal place{'s fit' if places != 1 else ' fits'}, and {values} more: e.g. {shown}"
     )
     if cuttable:
-        message += f". The step's setting “Values outside Tafl's ranges” can round them to {places} decimal places"
+        plural = "s" if places != 1 else ""
+        message += f". The step's setting “Values outside Tafl's ranges” can round them to {places} decimal place{plural}"
     return message
 
 

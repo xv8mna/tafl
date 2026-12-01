@@ -259,8 +259,27 @@ def test_a_cut_that_rounds_up_into_one_more_whole_digit_takes_one_decimal_place_
     assert (fitted, places) == ([D(1)], 37)
     with pytest.raises(OutsideRange, match="beside the column's longest whole part, 0 decimal places fit, and 1 value"):
         _fitted([D("9" * 37 + ".95")], cut=False)
-    with pytest.raises(OutsideRange, match="No number of decimal places makes it fit"):  # 38 nines and a half
+    with pytest.raises(OutsideRange) as stop:  # 38 nines and a half: 38 digits before the point, 39 when rounded
+        _fitted([D("9" * 38 + ".5"), D("-" + "9" * 38 + ".5"), D("9" * 38 + ".4")])
+    assert str(stop.value) == (
+        "Column “x”: an exact decimal holds 38 digits, which Tafl takes in, and 2 values have 38 digits before the decimal "
+        "point, which become 39 when they are rounded to a whole number: e.g. 99999999999999999999999999999999999999.5. "
+        "No number of decimal places makes them fit"
+    )
+    with pytest.raises(OutsideRange, match="1 value has 38 digits before the decimal point, which become 39 when it is rounded"):
         _fitted([D("9" * 38 + ".5")])
+
+
+def test_the_advice_to_cut_names_one_decimal_place_in_the_singular():
+    """36 nines and .995 beside 1.123: 2 places would round it up to 37 whole digits, so 1 fits."""
+    values = [D("9" * 36 + ".995"), D("1.123")]
+    with pytest.raises(OutsideRange) as stop:
+        _fitted(values, cut=False)
+    assert "1 decimal place fits, and 2 values have more" in str(stop.value)
+    assert str(stop.value).endswith("can round them to 1 decimal place")
+    fitted, places, warnings = _fitted(values)
+    assert (fitted, places) == ([D("1" + "0" * 36 + ".0"), D("1.1")], 1)
+    assert warnings == ["2 values of [x] were rounded to 1 decimal place, to fit into the 38 digits of an exact decimal"]
 
 
 def test_values_beyond_38_digits_only_by_zeros_at_the_end_of_their_scale_come_in():
