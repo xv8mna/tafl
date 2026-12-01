@@ -883,8 +883,10 @@ def test_a_date_time_parameter_on_a_column_with_a_time_zone_is_a_moment_of_this_
     filled = act("rows.fill", df, {"columns": ["At"], "method": "value", "value": value})["At"]
     assert filled.dtype == pl.Datetime(unit, KIRITIMATI) and filled[3] == utc.replace(tzinfo=dt.UTC)
     others = pl.DataFrame({"At": [local, None], "Day": [local.date(), None], "Text": ["x", None]})
-    filled = act("rows.fill", others, {"columns": ["At", "Day", "Text"], "method": "value", "value": value})
-    assert filled.row(1) == (local, local.date(), " 2026-07-01 10:00:00 ")
+    filled = act("rows.fill", others, {"columns": ["At", "Text"], "method": "value", "value": value})
+    assert filled.row(1) == (local, None, " 2026-07-01 10:00:00 ")
+    with pytest.raises(ActionError, match=r"^'2026-07-01 10:00:00' has a time of day, but column 'Day' holds dates: use a parameter with a date"):
+        act("rows.fill", others, {"columns": ["Day"], "method": "value", "value": value})  # before: its date, without a word
 
 
 def test_a_date_time_parameter_beyond_nanoseconds_on_a_column_with_a_time_zone(act):
@@ -1606,3 +1608,99 @@ def test_fill_and_filter_many_columns_quickly():
     so that a stack overflow of so many columns shows as a failed test."""
     done = subprocess.run([sys.executable, "-c", _WIDE], capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-800:]}"
+
+
+DAYS = pl.DataFrame({"Name": ["new year", "second"], "D": [dt.date(2025, 1, 1), dt.date(2025, 1, 2)]})
+
+
+@pytest.mark.parametrize("value", ["2025-01-01 08:30", "01.01.2025 08:30:15", "2025-01-01 23:59:59.999999", "2025-01-01 00:00:00.000000001"])
+@pytest.mark.parametrize("operator", ["=", "!=", ">", "<=", "in", "fill"])
+def test_a_date_with_a_time_of_day_on_a_date_column_stops(act, value, operator):
+    """No date of the column equals 2025-01-01 08:30. Before, the time was dropped without a
+    message: equals found 2025-01-01, and is greater than left it out. Midnight is the date."""
+    message = rf"^'{re.escape(value)}' has a time of day, but column 'D' holds dates: use the date alone, or make the column date-times first \(Change type / format\)$"
+    with pytest.raises(ActionError, match=message):
+        if operator == "fill":
+            act("rows.fill", pl.DataFrame({"D": [None]}, schema={"D": pl.Date}), {"columns": ["D"], "method": "value", "value": value})
+        else:
+            flt(act, DAYS, ("D", operator, f"2025-01-02; {value}" if operator == "in" else value))
+
+
+@pytest.mark.parametrize("value", ["2025-01-01", "01.01.2025", "2025-01-01 00:00", "2025-01-01 00:00:00.000000", "01.01.25 00:00:00"])
+def test_a_date_at_midnight_is_the_date(act, value):
+    assert names(flt(act, DAYS, ("D", "=", value))) == ["new year"]
+    assert names(flt(act, DAYS, ("D", ">", value))) == ["second"]
+    assert act("rows.fill", pl.DataFrame({"D": [None]}, schema={"D": pl.Date}), {"columns": ["D"], "method": "value", "value": value})["D"][0] == dt.date(2025, 1, 1)
+
+
+def test_a_date_time_parameter_with_a_time_on_a_date_column_stops(act):
+    """{Now} is a date and a time: on a date column the step says to use a date parameter. A
+    date-time parameter at midnight is the date, as before."""
+    now = DateTimeText("2025-01-01 10:00:00.000500", dt.datetime(2025, 1, 1, 10, 0, 0, 500))
+    with pytest.raises(ActionError, match=r"^'2025-01-01 10:00:00.000500' has a time of day, but column 'D' holds dates: use a parameter with a date, such as =TODAY\(\), or"):
+        flt(act, DAYS, ("D", ">=", now))
+    midnight = DateTimeText("2025-01-01 00:00:00", dt.datetime(2025, 1, 1))
+    assert names(flt(act, DAYS, ("D", "=", midnight))) == ["new year"]
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+@pytest.mark.parametrize("zone", ["UTC", "Europe/Berlin", "America/New_York"])
+@pytest.mark.parametrize(
+    ("value", "moment"),
+    [
+        ("2025-12-31T08:30:00Z", dt.datetime(2025, 12, 31, 8, 30)),
+        ("2025-12-31 08:30z", dt.datetime(2025, 12, 31, 8, 30)),
+        ("2025-12-31 09:30:00+01:00", dt.datetime(2025, 12, 31, 8, 30)),
+        ("2025-12-31T14:00:00+0530", dt.datetime(2025, 12, 31, 8, 30)),
+        ("31.12.2025 03:30 -05", dt.datetime(2025, 12, 31, 8, 30)),
+        ("2026-10-25 02:30:00+02:00", dt.datetime(2026, 10, 25, 0, 30)),  # the first 02:30 in Berlin: no clock check
+        ("2026-10-25 02:30:00+01:00", dt.datetime(2026, 10, 25, 1, 30)),
+    ],
+)
+def test_a_typed_date_time_with_a_time_zone_is_its_moment(act, unit, zone, value, moment):
+    """On a column with a time zone: Z or an offset makes it one moment, whatever the column's
+    zone. Before, the step stopped: "is not a date-time"."""
+    at = pl.Series([moment, moment + dt.timedelta(minutes=1), None]).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"Name": ["it", "later", "empty"], "At": at.dt.convert_time_zone(zone).dt.cast_time_unit(unit)})
+    assert names(flt(act, df, ("At", "=", value))) == ["it"]
+    assert names(flt(act, df, ("At", ">", value))) == ["later"]
+    assert names(flt(act, df, ("At", "in", f"{value}; 2000-01-01"))) == ["it"]
+    filled = act("rows.fill", df, {"columns": ["At"], "method": "value", "value": value})
+    assert filled.schema["At"] == df.schema["At"]  # compared in UTC: Python's == of two zones is false in a repeated hour
+    assert filled["At"].dt.convert_time_zone("UTC")[2] == moment.replace(tzinfo=dt.UTC)
+
+
+def test_a_typed_date_time_with_a_time_zone_keeps_its_nanoseconds(act):
+    at = pl.Series(["2025-12-31 08:30:00.000000001", "2025-12-31 08:30:00"]).str.to_datetime(time_unit="ns").dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"Name": ["1 ns later", "it"], "At": at.dt.convert_time_zone("Asia/Kolkata")})
+    assert names(flt(act, df, ("At", "=", "2025-12-31T14:00:00.000000001+05:30"))) == ["1 ns later"]
+    assert names(flt(act, df, ("At", "=", "2025-12-31T08:30:00.0000000005Z"))) == []  # between two nanoseconds
+    us = df.with_columns(pl.col("At").dt.cast_time_unit("us"))
+    assert names(flt(act, us, ("At", "=", "2025-12-31T08:30:00.000000001Z"))) == []  # between two of its microseconds
+
+
+@pytest.mark.parametrize("value", ["2025-12-31T08:30:00Z", "2025-12-31 08:30+01:00"])
+def test_a_typed_date_time_with_a_time_zone_on_a_column_without_one_stops(act, value):
+    """Such a column has no moments, only the date and time as the grid shows them."""
+    zone = value[-6:] if value[-6] in "+-" else "Z"
+    naive = pl.DataFrame({"Name": ["a"], "At": [dt.datetime(2025, 12, 31, 8, 30)]})
+    message = rf"^'{re.escape(value)}' has a time zone \({re.escape(zone)}\), but column 'At' has none: use the date and time without it, as the grid shows them$"
+    for operator in ("=", "<", "in"):
+        with pytest.raises(ActionError, match=message):
+            flt(act, naive, ("At", operator, value))
+    with pytest.raises(ActionError, match=message):
+        act("rows.fill", naive, {"columns": ["At"], "method": "value", "value": value})
+    with pytest.raises(ActionError, match=rf"^'{re.escape(value)}' has a time zone \({re.escape(zone)}\), but column 'D' holds dates: use the date alone$"):
+        flt(act, DAYS, ("D", "=", value))
+    assert names(flt(act, naive, ("At", "=", value[:16].replace("T", " ")))) == ["a"]  # without it
+
+
+def test_a_date_time_parameter_with_an_offset_is_this_pcs_local_time_on_a_column_without_a_zone(act):
+    """A fixed value such as 2025-12-31 08:30+00:00 is worked out as this PC's local time (its
+    value); its text has the offset. On a column without a zone the value counts, as in formulas.
+    Before, the step stopped: "is not a date-time"."""
+    local = dt.datetime(2025, 12, 31, 9, 30)  # 08:30 in UTC on a PC in Berlin
+    value = DateTimeText("2025-12-31 08:30+00:00", local)
+    naive = pl.DataFrame({"Name": ["a", "b"], "At": [local, dt.datetime(2025, 12, 31, 8, 30)]})
+    assert names(flt(act, naive, ("At", "=", value))) == ["a"]
+    assert act("rows.fill", pl.DataFrame({"At": pl.Series([None], dtype=pl.Datetime("us"))}), {"columns": ["At"], "method": "value", "value": value})["At"][0] == local

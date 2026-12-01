@@ -634,9 +634,11 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
     ``_Moment``, with all its digits: Python's have no nanoseconds (08:30:00.000000001), and a unit
     of Polars holds only some of them; nanoseconds reach only from 1677 to 2262.
 
-    A typed date-time is the local time of the column's zone, as the grid shows its values. A
-    date-time parameter alone (a ``DateTimeText``) is a moment of this PC's clock, as in formulas
-    (``{Now}`` is this moment there too). ``today`` and ``now`` are in the column's unit."""
+    A typed date-time is the local time of the column's zone, as the grid shows its values; one with
+    a time zone (``2025-12-31T08:30:00Z``, ``+02:00``) is that moment. A date-time parameter alone (a
+    ``DateTimeText``) is a moment of this PC's clock, as in formulas (``{Now}`` is this moment there
+    too). ``today`` and ``now`` are in the column's unit. A date with a time of day other than
+    midnight stops the step: a date column has no time to compare it with."""
     value = text.strip()
     if dtype == pl.String:
         return text
@@ -656,13 +658,24 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
             return dt.date.today() if dtype == pl.Date else _moment(_now(dtype).dt.truncate("1d"))  # the start of the local day
         if value.lower() in ("now", "jetzt") and dtype == pl.Datetime:
             return _moment(_now(dtype))
+        if dtype == pl.Datetime and dtype.time_zone is not None and isinstance(text, parameters.DateTimeText):
+            return _moment(expressions.moment(text.value, by_fold=True))  # also in a repeated hour
+        zoned = _offset(value)
+        if zoned is not None and isinstance(text, parameters.DateTimeText):  # a fixed value with an offset: its
+            value, zoned = parameters.as_text(text.value), None  # value is this PC's local time, as in formulas
+        if zoned is not None:
+            return _with_offset(text, *zoned, dtype, column)
         if dtype == pl.Date:
             parsed = dtypes.parse_dates(pl.Series([value]))[0]
             if parsed is None:
                 raise ActionError(f"'{text}' is not a date (column '{column}'); use e.g. 31.12.2025 or 2025-12-31")
+            if ":" in value and _time_of_day(value):  # 2025-01-01 08:30: no date of the column equals it
+                how = "a parameter with a date, such as =TODAY()" if isinstance(text, parameters.DateTimeText) else "the date alone"
+                raise ActionError(
+                    f"'{value}' has a time of day, but column '{column}' holds dates: use {how}, or make the column "
+                    "date-times first (Change type / format)"
+                )
             return parsed
-        if dtype.time_zone is not None and isinstance(text, parameters.DateTimeText):  # also in a repeated hour
-            return _moment(expressions.moment(text.value, by_fold=True))
         parsed = dtypes.parse_datetimes(pl.Series([value]))  # microseconds reach from the year 1 to 9999
         if parsed.null_count():
             raise ActionError(
@@ -723,6 +736,45 @@ def _in_zone(parsed: pl.Series, text: str, column: str, zone: str) -> pl.Series:
             raise ActionError(f"'{text}' doesn't happen in the time zone of column '{column}' ({zone}): a clock change skips it")
         raise ActionError(f"'{text}' happens twice in the time zone of column '{column}' ({zone}): a clock change repeats it")
     return moment
+
+
+# A typed date-time with a time zone at its end: Z, or an offset such as +02:00, -0530 or +01
+_OFFSET = re.compile(r"(.*[0-9]:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)\s*([zZ]|([+-])([01][0-9]|2[0-3])(?::?([0-5][0-9]))?)")
+
+
+def _offset(value: str) -> tuple[str, int, str] | None:
+    """A typed date-time with a time zone (``2025-12-31T08:30:00Z``, ``2025-12-31 09:30+01:00``):
+    the date-time without it, the offset in minutes and the zone as typed; None without one."""
+    found = _OFFSET.fullmatch(value)
+    if found is None:
+        return None
+    minutes = 0 if found[3] is None else (int(found[4]) * 60 + int(found[5] or 0)) * (-1 if found[3] == "-" else 1)
+    return found[1].strip(), minutes, found[2]
+
+
+def _with_offset(text: str, local: str, minutes: int, zone: str, dtype: pl.DataType, column: str) -> _Moment:
+    """A typed date-time with a time zone (see ``_offset``): the moment it is, on a column with a
+    time zone. A column of dates, or of date-times without a zone, has no moments to compare it
+    with: the step stops."""
+    if dtype == pl.Date:
+        raise ActionError(f"'{text.strip()}' has a time zone ({zone}), but column '{column}' holds dates: use the date alone")
+    if dtype.time_zone is None:
+        raise ActionError(
+            f"'{text.strip()}' has a time zone ({zone}), but column '{column}' has none: use the date and time "
+            "without it, as the grid shows them"
+        )
+    parsed = dtypes.parse_datetimes(pl.Series([local]))  # the local time at that offset
+    if parsed.null_count():
+        raise ActionError(f"'{text}' is not a date-time (column '{column}'); use e.g. 31.12.2025 08:30 or 2025-12-31T08:30:00Z")
+    return _moment((parsed.to_physical() - minutes * 60_000_000).cast(pl.Datetime("us", "UTC")), local)
+
+
+def _time_of_day(value: str) -> bool:
+    """Whether a typed date has a time of day other than midnight: 2025-01-01 08:30, and one with
+    digits below a microsecond only (2025-01-01 00:00:00.000000001)."""
+    stamp = dtypes.parse_datetimes(pl.Series([value]))[0]
+    fraction = re.search(r":[0-9]{2}\.([0-9]+)$", value)
+    return stamp is not None and (stamp.time() != dt.time() or (fraction is not None and fraction[1].strip("0") != ""))
 
 
 def _moment(value: pl.Series, text: str = "") -> _Moment:

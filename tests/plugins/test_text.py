@@ -757,3 +757,89 @@ def test_replace_changes_a_column_named_twice_once(act, match, pairs):
     ctx = StubContext()
     out = replace(act, pl.DataFrame({"N": [1, 2]}), ["N", "N"], [("1", "x")], ctx, match="whole")
     assert out["N"].to_list() == ["x", "2"] and len(ctx.warnings) == 1  # 'N' was converted to text …, once
+
+
+@pytest.mark.parametrize("find", ["2025-01-01 08:30", "01.01.2025 08:30:15", "2025-01-01 00:00:00.000000001"])
+def test_replace_of_a_whole_date_with_a_time_of_day_makes_the_column_text(act, find):
+    """2025-01-01 08:30 is no date: the column becomes text, as for any other value that isn't
+    one, and no date equals it. Before, the time was dropped: it found 2025-01-01. Midnight is the
+    date."""
+    df = pl.DataFrame({"D": [dt.date(2025, 1, 1), dt.date(2025, 1, 2)]})
+    ctx = StubContext()
+    out = replace(act, df, ["D"], [(find, "2030-01-01")], ctx, match="whole")
+    assert out["D"].to_list() == ["2025-01-01", "2025-01-02"] and ctx.warnings == [f"'D' was converted to text because '{find}' isn't a date"]
+    with_time = replace(act, df, ["D"], [("2025-01-02", "2030-01-01 08:30")], StubContext(), match="whole")
+    assert with_time["D"].to_list() == ["2025-01-01", "2030-01-01 08:30"]
+    assert replace(act, df, ["D"], [("2025-01-01 00:00:00.000", "2030-01-01 00:00")], match="whole")["D"].to_list() == [dt.date(2030, 1, 1), dt.date(2025, 1, 2)]
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+@pytest.mark.parametrize("zone", ["UTC", "Europe/Berlin", "Asia/Kolkata"])
+def test_replace_of_a_whole_date_time_with_a_time_zone_is_its_moment(act, unit, zone):
+    """In a column with a time zone, a typed date-time with Z or an offset is that moment, in Find
+    and in Replace with, whatever the column's zone (without the check of the clock change: it is one
+    moment). Before, the column became text: "isn't a date-time"."""
+    at = pl.Series([dt.datetime(2025, 12, 31, 8, 30), dt.datetime(2025, 12, 31, 9, 30), None]).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"D": at.dt.convert_time_zone(zone).dt.cast_time_unit(unit), "N": [1, 2, 3]})
+    out = replace(act, df, ["D"], [("2025-12-31T08:30:00Z", "2026-10-25 02:30+02:00"), ("2025-12-31 10:30+01:00", "2000-01-01T00:00:00-05:00"), ("", "2027-01-01T00:00:00+0530")], match="whole")
+    assert out.schema == df.schema
+    moments = [dt.datetime(2026, 10, 25, 0, 30), dt.datetime(2000, 1, 1, 5, 0), dt.datetime(2026, 12, 31, 18, 30)]
+    assert out["D"].dt.convert_time_zone("UTC").to_list() == [m.replace(tzinfo=dt.UTC) for m in moments]  # the first 02:30 in Berlin
+
+
+@pytest.mark.parametrize(("find", "new"), [("2025-12-31T08:30:00Z", "2026-01-01"), ("2025-12-31", "2026-01-01 08:30+01:00")])
+def test_replace_of_a_whole_date_time_with_a_time_zone_in_a_column_without_one_stops(act, find, new):
+    df = pl.DataFrame({"D": [dt.datetime(2025, 12, 31, 8, 30)]})
+    label, text = ("Find", find) if find.endswith("Z") else ("Replace with", new)
+    zone = "Z" if find.endswith("Z") else "+01:00"
+    with pytest.raises(ActionError) as error:
+        replace(act, df, ["D"], [(find, new)], match="whole")
+    assert str(error.value) == f"{label}: '{text}' has a time zone ({zone}), but column 'D' has none: use the date and time without it, as the grid shows them"
+
+
+@pytest.mark.parametrize(
+    ("unit", "find", "new", "below"),
+    [
+        ("ms", "2025-01-01 08:30:00.0005", "2030-01-01 00:00:00.0005", "a millisecond"),
+        ("ms", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.000001", "a millisecond"),
+        ("us", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.0000005", "a microsecond"),
+        ("ns", "2025-01-01 08:30:00.0000000001", "2030-01-01 00:00:00.0000000005", "a nanosecond"),
+    ],
+)
+@pytest.mark.parametrize("zone", [None, "UTC"])
+def test_replace_of_a_whole_date_time_with_more_digits_than_the_column_holds(act, unit, find, new, below, zone):
+    """A Find with digits below the column's unit is between two of its values: it finds no cell, as
+    in Filter rows. A Replace with with such digits would lose them: the step stops. Before, both
+    were cut to the unit without a message: Find found 08:30:00, and the new value was cut."""
+    df = pl.DataFrame({"D": pl.Series([dt.datetime(2025, 1, 1, 8, 30), dt.datetime(2025, 1, 1, 9)]).dt.replace_time_zone(zone).dt.cast_time_unit(unit)})
+    assert replace(act, df, ["D"], [(find, "2030-01-01")], match="whole").equals(df)
+    assert act("rows.filter", df, {"conditions": [{"column": "D", "operator": "=", "value": find}]}).is_empty()
+    with pytest.raises(ActionError) as error:
+        replace(act, df, ["D"], [("2025-01-01 09:00", new)], match="whole")
+    assert str(error.value) == f"Replace with: '{new}' doesn't fit column 'D': its date-times hold no digits below {below}"
+
+
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin"])
+def test_replace_of_a_whole_date_time_in_nanoseconds_keeps_its_digits(act, zone):
+    """A column of nanoseconds holds 08:30:00.000000001: Find finds it, and Replace with writes it.
+    Before, both were read in microseconds: Find found 08:30:00, and Replace with wrote 08:30:00."""
+    texts = ["2025-01-01 08:30:00.000000001", "2025-01-01 08:30:00", None]
+    df = pl.DataFrame({"D": pl.Series(texts).str.to_datetime(time_unit="ns").dt.replace_time_zone(zone), "N": [1, 2, 3]})
+    out = replace(act, df, ["D"], [(texts[0], "2030-01-01"), ("", "2030-01-01 00:00:00.000000007")], match="whole")
+    assert out.schema == df.schema
+    assert out["D"].dt.replace_time_zone(None).to_list()[:2] == [dt.datetime(2030, 1, 1), dt.datetime(2025, 1, 1, 8, 30)]
+    assert out["D"].dt.nanosecond().to_list() == [0, 0, 7]
+
+
+def test_replace_of_a_whole_date_time_with_a_date_time_parameter_in_a_millisecond_column(act):
+    """{Now} has microseconds: in a column of milliseconds it finds no cell, and as a new value
+    it stops the step (as a typed value with those digits). At a whole millisecond it works."""
+    stamp = dt.datetime(2026, 7, 1, 10, 0, 0, 123_456)
+    df = pl.DataFrame({"D": pl.Series([stamp, dt.datetime(2026, 1, 1)], dtype=pl.Datetime("ms")).dt.replace_time_zone("UTC")})
+    now = DateTimeText(stamp.isoformat(sep=" "), stamp)
+    assert replace(act, df, ["D"], [(now, "2030-01-01")], match="whole").equals(df)
+    with pytest.raises(ActionError, match=r"^Replace with: '2026-07-01 10:00:00.123456' doesn't fit column 'D': its date-times hold no digits below a millisecond$"):
+        replace(act, df, ["D"], [("2026-01-01", now)], match="whole")
+    whole = DateTimeText("2026-07-01 10:00:00.123000", stamp.replace(microsecond=123_000))
+    local = expressions.moment(whole.value)[0]
+    assert replace(act, df, ["D"], [("2026-01-01", whole)], match="whole")["D"][1] == local

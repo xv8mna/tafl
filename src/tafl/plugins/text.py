@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from typing import NamedTuple
 
@@ -62,6 +63,8 @@ def replace(df, p, ctx):
                     kinds[dtype] = _typed_pairs(_each(pairs, ctx), dtype)
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
                         _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
+                    if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
+                        _check_digits(name, dtype, pairs, kinds[dtype])
                 typed[name] = kinds[dtype]
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
@@ -253,13 +256,105 @@ class _Moment(NamedTuple):
     micros: int
 
 
+class _Typed(NamedTuple):
+    """A typed date-time in Find or Replace with that Python's date-time doesn't hold whole:
+    ``local`` to the microsecond, ``nanos`` its digits below that (0 to 999), ``finer`` whether it
+    has digits below a nanosecond, and ``offset`` the minutes of a time zone typed with it
+    (2025-12-31T08:30:00Z, +02:00; ``zone`` as typed), or None. Others are Python's date-times."""
+
+    local: dt.datetime
+    nanos: int = 0
+    finer: bool = False
+    offset: int | None = None
+    zone: str = ""
+
+
+# A typed date-time with a time zone at its end: Z, or an offset such as +02:00, -0530 or +01 (as in Filter rows)
+_OFFSET = re.compile(r"(.*[0-9]:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)\s*([zZ]|([+-])([01][0-9]|2[0-3])(?::?([0-5][0-9]))?)")
+_FRACTION = re.compile(r":[0-9]{2}\.([0-9]+)$")
+_BELOW = {"ms": "a millisecond", "us": "a microsecond", "ns": "a nanosecond"}
+
+
+def _date_time(text: str):
+    """A typed date-time, with all its digits and a time zone typed with it (see ``_Typed``), or
+    None when it is none."""
+    zoned = _OFFSET.fullmatch(text)
+    local_text = text if zoned is None else zoned[1].strip()
+    local = dtypes.parse_datetimes(pl.Series([local_text]))[0]
+    if local is None:
+        return None
+    fraction = _FRACTION.search(local_text)
+    below = fraction[1][6:] if fraction else ""  # the digits below a microsecond
+    nanos, finer = int(below[:3].ljust(3, "0") or 0), below[3:].strip("0") != ""
+    if zoned is None:
+        return _Typed(local, nanos, finer) if nanos or finer else local
+    minutes = 0 if zoned[3] is None else (int(zoned[4]) * 60 + int(zoned[5] or 0)) * (-1 if zoned[3] == "-" else 1)
+    return _Typed(local, nanos, finer, minutes, zoned[2])
+
+
+def _time_of_day(text: str) -> bool:
+    """Whether a typed date has a time of day other than midnight (2025-01-01 08:30), also only
+    below a microsecond: it is no date (as in Filter rows)."""
+    stamp = dtypes.parse_datetimes(pl.Series([text]))[0]
+    fraction = _FRACTION.search(text)
+    return stamp is not None and (stamp.time() != dt.time() or (fraction is not None and fraction[1].strip("0") != ""))
+
+
+def _between(value, dtype: pl.Datetime) -> bool:
+    """Whether a typed date-time has digits below the unit of a date-time column: it is between two
+    of its values (08:30:00.0005 for milliseconds)."""
+    if isinstance(value, _Moment):
+        return dtype.time_unit == "ms" and value.micros % 1000 != 0
+    if isinstance(value, _Typed):
+        return value.finer or (dtype.time_unit != "ns" and value.nanos != 0) or (dtype.time_unit == "ms" and value.local.microsecond % 1000 != 0)
+    return dtype.time_unit == "ms" and value.microsecond % 1000 != 0
+
+
+def _check_digits(name: str, dtype: pl.Datetime, pairs, typed) -> None:
+    """Whole cell values in the date-time column ``name``: a typed date-time with a time zone is a
+    moment, which a column without a zone has none of; and a Replace with that has digits below the
+    column's unit would lose them. Either stops the step. (A Find with such digits finds no cell:
+    it is between two of the column's values, as in Filter rows.)"""
+    for index, value in enumerate(value for pair in typed for value in pair):
+        label, text = ("Find", "Replace with")[index % 2], pairs[index // 2][index % 2].strip()
+        if isinstance(value, _Typed) and value.offset is not None and dtype.time_zone is None:
+            raise ActionError(
+                f"{label}: '{text}' has a time zone ({value.zone}), but column '{name}' has none: use the date and "
+                "time without it, as the grid shows them"
+            )
+        if index % 2 and value is not None and _between(value, dtype):
+            raise ActionError(f"Replace with: '{text}' doesn't fit column '{name}': its date-times hold no digits below {_BELOW[dtype.time_unit]}")
+
+
+def _local(value):
+    """A typed date-time as the local time that ``_check_clock`` reads: None for a moment (a
+    date-time parameter, or one with a time zone) and for an empty value."""
+    if isinstance(value, _Moment) or (isinstance(value, _Typed) and value.offset is not None):
+        return None
+    return value.local if isinstance(value, _Typed) else value
+
+
+def _exact(value: _Typed, dtype: pl.Datetime) -> pl.Expr:
+    """A typed date-time with digits below a microsecond or a time zone (``_Typed``) in the type of
+    its column, exactly: a moment for a time zone typed with it, else the local time of the column's
+    zone, as the grid shows it."""
+    if value.offset is not None:  # its own moment (only in a column with a time zone, see _check_digits)
+        utc = pl.lit(value.local, dtype=pl.Datetime("us")).dt.replace_time_zone("UTC").dt.offset_by(f"{-value.offset}m")
+        stamp = utc.dt.convert_time_zone(dtype.time_zone)
+    else:
+        stamp = pl.lit(value.local, dtype=pl.Datetime("us", dtype.time_zone))
+    if value.nanos:  # only in a column of nanoseconds (see _between)
+        return stamp.cast(pl.Datetime("ns", dtype.time_zone)) + pl.duration(nanoseconds=value.nanos)
+    return stamp.cast(dtype)
+
+
 def _check_clock(name: str, zone: str, pairs, typed) -> None:
     """Whole cell values in the column ``name`` with the time zone ``zone``: a date-time typed in
     Find or Replace with (``typed``, the ``pairs`` in the column's type) is the local time of that
     zone, as the grid shows its values. A time that a clock change skips or repeats there is not one
-    moment: it stops the step, as in Filter rows. A date-time parameter is one moment (``_Moment``):
-    it isn't checked. All rows at once: a step can have thousands of them."""
-    typed_texts = [None if isinstance(value, _Moment) else value for pair in typed for value in pair]
+    moment: it stops the step, as in Filter rows. A date-time parameter, or one typed with a time
+    zone, is one moment: it isn't checked. All rows at once: a step can have thousands of them."""
+    typed_texts = [_local(value) for pair in typed for value in pair]
     values = pl.Series(typed_texts, dtype=pl.Datetime("us"))
     moments = values.dt.replace_time_zone(zone, ambiguous="null", non_existent="null")
     unclear = (moments.is_null() & values.is_not_null()).arg_true()
@@ -306,14 +401,20 @@ def _replace_whole(
             find_value, new_value = typed[index]
             if find_value is None:
                 condition = column.is_null()
+            elif isinstance(dtype, pl.Datetime) and _between(find_value, dtype):  # no value of the column equals it
+                condition = pl.lit(False)
             elif isinstance(find_value, _Moment):  # a date-time parameter: the moment it holds
                 condition = column == pl.lit(find_value.micros, dtype=pl.Datetime("us", dtype.time_zone))
+            elif isinstance(find_value, _Typed):  # digits below a microsecond, or a time zone typed with it
+                condition = column == _exact(find_value, dtype)
             elif isinstance(dtype, pl.Datetime) and dtype.time_zone:  # the local time of the zone, as the grid shows it
                 condition = column == pl.lit(find_value, dtype=pl.Datetime("us", dtype.time_zone))
             else:
                 condition = column == find_value
             if isinstance(new_value, _Moment):
                 value = pl.lit(new_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)
+            elif isinstance(new_value, _Typed):
+                value = _exact(new_value, dtype)
             else:
                 value = pl.lit(new_value, dtype=dtype)
         branches = pl.when(condition).then(value) if branches is None else branches.when(condition).then(value)
@@ -342,12 +443,14 @@ def _typed_pairs(pairs, dtype: pl.DataType):
                 value = dtypes.parse_numbers(series, decimal)[0]
                 if value is not None and dtype.is_integer():  # all digits, also beyond 15
                     value = dtypes.parse_integers(series, decimal)[0] if value.is_integer() else None
-            elif dtype == pl.Date:
-                value = dtypes.parse_dates(series)[0]
+            elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
+                value = None if ":" in text and _time_of_day(text.strip()) else dtypes.parse_dates(series)[0]
             elif dtype == pl.Datetime and dtype.time_zone and isinstance(text, parameters.DateTimeText):
                 value = _Moment(expressions.moment(text.value, by_fold=True).to_physical()[0])  # one moment, as in Filter rows
             elif dtype == pl.Datetime:
-                value = dtypes.parse_datetimes(series)[0]
+                value = _date_time(text.strip())
+                if isinstance(value, _Typed) and value.offset is not None and isinstance(text, parameters.DateTimeText):
+                    value = text.value  # a fixed value with an offset: this PC's local time, as in formulas
             else:
                 value = dtypes.parse_booleans(series)[0]
             if value is None:
