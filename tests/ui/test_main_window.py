@@ -4,12 +4,13 @@ import threading
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import qVersion
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QPoint, Qt, qVersion
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from tafl import GUIDE_URL
 from tafl.core import Engine
-from tafl.ui import main_window
+from tafl.ui import main_window, steps_panel, tables_panel
+from tafl.ui.map import view as map_view_module
 
 
 def test_window_shows_the_demo(window, settle, session, demo):
@@ -176,6 +177,79 @@ def _odd_project(tmp_path) -> Path:
     path = tmp_path / "odd.tafl"
     path.write_text(json.dumps({"format": "tafl-project", "format_version": 1, "name": "odd", "groups": groups, "tables": tables}), encoding="utf-8")
     return path
+
+
+
+
+def menu_texts(monkeypatch, module, show):
+    """The entries of the menu that ``show()`` opens (from ``module``'s QMenu), and the menu: the
+    menu isn't shown (it would wait for a click)."""
+    shown = []
+
+    class Menu(QMenu):
+        def exec(self, *args):
+            shown.append(self)
+
+    monkeypatch.setattr(module, "QMenu", Menu)
+    show()
+    return [action.text() for action in shown[-1].actions()], shown[-1]
+
+
+def choose(menu, text):
+    next(action for action in menu.actions() if action.text() == text).trigger()
+
+
+def test_a_step_or_table_stored_neither_on_nor_off_can_be_turned_on_at_once(window, session, settle, tmp_path, monkeypatch):
+    """Its menus said only "Turn off" ("maybe" counts as on, and the step stops with a message): it
+    took two clicks to turn it on. Now they offer both, and either makes it a real on or off."""
+    session.open_project(_odd_project(tmp_path), trusted=True)
+    window.show()
+    session.select_table("t1")
+    session.select_step("s2")
+    settle(session)
+    steps = window.steps_panel
+    steps.update_items()
+    row = next(i for i in range(steps.list.count()) if steps.list.item(i).data(Qt.ItemDataRole.UserRole) == "s2")
+    where = steps.list.visualItemRect(steps.list.item(row)).center()
+    texts, menu = menu_texts(monkeypatch, steps_panel, lambda: steps._context_menu(where))
+    assert "Turn on" in texts and "Turn off" in texts
+    choose(menu, "Turn on")
+    assert (session.find_step("s2")[1].enabled, session.find_step("s2")[1].stored_enabled) == (True, None)
+    texts, _ = menu_texts(monkeypatch, steps_panel, lambda: steps._context_menu(where))
+    assert "Turn off" in texts and "Turn on" not in texts  # a real on now
+    session.undo()
+    steps.update_items()
+    _, menu = menu_texts(monkeypatch, steps_panel, lambda: steps._context_menu(where))
+    choose(menu, "Turn off")
+    assert (session.find_step("s2")[1].enabled, session.find_step("s2")[1].stored_enabled) == (False, None)
+
+    tables = window.tables_panel
+    tables.rebuild()
+    item = next(i for i in tables._table_items() if i.data(0, tables_panel._ID) == "t2")
+    group = item.parent()
+    group.setExpanded(True)
+    tables.tree.scrollToItem(item)
+    where = tables.tree.visualItemRect(item).center()
+    texts, menu = menu_texts(monkeypatch, tables_panel, lambda: tables._context_menu(where))
+    assert "Turn table on" in texts and "Turn table off" in texts
+    assert group.data(0, tables_panel._KIND) == "group"
+    where_group = tables.tree.visualItemRect(group).center()
+    texts, _ = menu_texts(monkeypatch, tables_panel, lambda: tables._context_menu(where_group))
+    assert "Turn all its tables on" in texts  # its table counts as on, but isn't really
+    choose(menu, "Turn table on")
+    assert (session.project.table("t2").enabled, session.project.table("t2").stored_enabled) == (True, None)
+    texts, _ = menu_texts(monkeypatch, tables_panel, lambda: tables._context_menu(where_group))
+    assert "Turn all its tables off" in texts
+
+    session.undo()
+    window.show_map(True)
+    view = window.map_view
+    session.project.group("g1").collapsed = False
+    view.rebuild()
+    texts, menu = menu_texts(monkeypatch, map_view_module, lambda: view.node_menu(view.nodes["t2"], QPoint()))
+    assert "Turn table on" in texts and "Turn table off" in texts
+    choose(menu, "Turn table off")
+    assert (session.project.table("t2").enabled, session.project.table("t2").stored_enabled) == (False, None)
 
 
 def test_steps_and_tables_stored_neither_on_nor_off_in_the_window(window, session, settle, tmp_path):

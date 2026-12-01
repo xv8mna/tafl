@@ -1,8 +1,10 @@
-"""Menus listing the available actions, grouped by category."""
+"""Menus listing the available actions, grouped by category; the entries that turn a step or a
+table on or off."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu
@@ -33,6 +35,27 @@ def fill_action_menu(menu: QMenu, registry: Registry, *, sources: bool, chosen: 
             entry.setToolTip(tooltip_text(action.description.split("\n\n")[0].replace("\n", " ")))
         target.setToolTipsVisible(True)
     menu.setToolTipsVisible(True)
+
+
+def add_on_off(menu: QMenu, item: Any, switch: Callable[[bool], None], what: str = "") -> None:
+    """"Turn off" for a step or table (``item``) that is on, "Turn on" for one that is off; ``what``:
+    "step" gives "Turn step off". One whose file holds a value that is neither true nor false
+    ("maybe": it stops with a message, and counts as on) gets both: either makes it a real on or
+    off (only "Turn off" took two clicks to turn it on)."""
+    name = f" {what}" if what else ""
+    if item.stored_enabled is not None:
+        menu.addAction(f"Turn{name} on", lambda: switch(True))
+        menu.addAction(f"Turn{name} off", lambda: switch(False))
+    elif item.enabled:
+        menu.addAction(f"Turn{name} off", lambda: switch(False))
+    else:
+        menu.addAction(f"Turn{name} on", lambda: switch(True))
+
+
+def all_on(items: Iterable[Any]) -> bool:
+    """Whether every one of these steps or tables is really on (not one with an odd value in its
+    file, see add_on_off): a menu then offers to turn them all off, else on."""
+    return all(item.enabled and item.stored_enabled is None for item in items)
 
 
 def fill_new_table_menu(

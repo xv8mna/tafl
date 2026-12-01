@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from tafl.core import Status, Step
 
 from . import theme
-from .action_menu import fill_action_menu
+from .action_menu import add_on_off, fill_action_menu
 from .labels import LONG_TIP_LINES, tooltip_text
 from .session import Session, waiting_text
 
@@ -252,7 +252,7 @@ class StepsPanel(QWidget):
             step_id = item.data(Qt.ItemDataRole.UserRole)
             _, step = self.session.find_step(step_id)
             menu.addSeparator()
-            menu.addAction("Turn off" if step.enabled else "Turn on", lambda: self.session.set_enabled(step_id, not step.enabled))
+            add_on_off(menu, step, lambda on: self.session.set_enabled(step_id, on))
             menu.addAction("Duplicate", lambda: self.session.duplicate_step(step_id))
             menu.addAction("Move up\tCtrl+Up", lambda: self.move_current(-1))
             menu.addAction("Move down\tCtrl+Down", lambda: self.move_current(1))

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import theme
-from .action_menu import fill_new_table_menu
+from .action_menu import add_on_off, all_on, fill_new_table_menu
 from .labels import LONG_TIP_LINES, message_box, tooltip_text
 from .session import Session, first_error, missing_settings, size_text, waiting_text
 
@@ -252,10 +252,10 @@ class TablesPanel(QWidget):
                 entry.setChecked(group is not None and name == group.color)
             members = [t.id for t in self.session.project.members(group_id)]
             if members:
-                all_on = all(self.session.project.table(t).enabled for t in members)
+                on = all_on(self.session.project.table(t) for t in members)
                 menu.addAction(
-                    f"Turn all its tables {'off' if all_on else 'on'}",
-                    lambda: self.session.set_table_enabled(members, not all_on),
+                    f"Turn all its tables {'off' if on else 'on'}",
+                    lambda: self.session.set_table_enabled(members, not on),
                 )
             menu.addSeparator()
             menu.addAction("Ungroup (the tables stay)", lambda: self.session.delete_group(group_id))
@@ -269,11 +269,8 @@ class TablesPanel(QWidget):
                 menu.addAction("Duplicate", lambda: self.session.duplicate_table(table_id))
                 run = menu.addAction("Run this table", lambda: self.session.run_project([table_id]))
                 run.setEnabled(not self.session.running)
-                enabled = self.session.project.table(table_id).enabled
-                menu.addAction(
-                    "Turn table off" if enabled else "Turn table on",
-                    lambda: self.session.set_table_enabled([table_id], not enabled),
-                )
+                table = self.session.project.table(table_id)
+                add_on_off(menu, table, lambda on: self.session.set_table_enabled([table_id], on), "table")
                 self._fill_group_menu(menu.addMenu("Move to group"), table_id)
                 menu.addSeparator()
                 menu.addAction("Delete\tDel", lambda: confirm_delete_table(self, self.session, table_id))

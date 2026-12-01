@@ -42,7 +42,7 @@ from tafl.api import Action
 from tafl.core import Group, Link
 
 from .. import theme
-from ..action_menu import fill_action_menu, fill_new_table_menu
+from ..action_menu import add_on_off, all_on, fill_action_menu, fill_new_table_menu
 from ..data_panel import DataPanel
 from ..labels import ElidedLabel, message_box, tooltip_text
 from ..session import Session, count
@@ -1083,9 +1083,7 @@ class MapView(QWidget):
         _, step = self.session.find_step(edge.link.step)
         menu = QMenu(self)
         menu.addAction("Edit this step", lambda: self.edge_clicked(edge))
-        menu.addAction(
-            "Turn step off" if step.enabled else "Turn step on", lambda: self.session.set_enabled(step.id, not step.enabled)
-        )
+        add_on_off(menu, step, lambda on: self.session.set_enabled(step.id, on), "step")
         menu.addSeparator()
         menu.addAction("Delete step\tDel", lambda: self.delete_steps([step.id]))
         menu.exec(screen_pos)
@@ -1130,11 +1128,11 @@ class MapView(QWidget):
         project = self.session.project
         menu = QMenu(self)
         if len(selected) > 1:
-            all_on = all(project.table(t).enabled for t in selected)
+            on = all_on(project.table(t) for t in selected)
             menu.addAction(f"Group these {len(selected)} tables…\tCtrl+G", lambda: self.group_tables(selected))
             menu.addAction(
-                f"Turn these {len(selected)} tables {'off' if all_on else 'on'}",
-                lambda: self.session.set_table_enabled(selected, not all_on),
+                f"Turn these {len(selected)} tables {'off' if on else 'on'}",
+                lambda: self.session.set_table_enabled(selected, not on),
             )
             menu.addSeparator()
         menu.addAction("Open in table view", lambda: self.open_table.emit(table_id, ""))
@@ -1147,11 +1145,7 @@ class MapView(QWidget):
         menu.addAction("New table starting from this one", lambda: self.derive_table(node))
         self.fill_group_menu(menu.addMenu("Group"), selected)
         if len(selected) == 1:
-            enabled = project.table(table_id).enabled
-            menu.addAction(
-                "Turn table off" if enabled else "Turn table on",
-                lambda: self.session.set_table_enabled([table_id], not enabled),
-            )
+            add_on_off(menu, project.table(table_id), lambda on: self.session.set_table_enabled([table_id], on), "table")
         menu.addSeparator()
         menu.addAction("Rename…\tF2", lambda: self.rename_table(table_id))
         menu.addAction("Duplicate", lambda: self.session.duplicate_table(table_id))
@@ -1455,7 +1449,7 @@ class MapView(QWidget):
         if group is None:
             return
         members = [t.id for t in project.members(group_id)]
-        all_on = all(project.table(t).enabled for t in members)
+        on = all_on(project.members(group_id))
         selected = [t for t in self.selected_tables() if t not in members]
         key = self.group_number(group_id)
         menu = QMenu(self)
@@ -1482,8 +1476,8 @@ class MapView(QWidget):
             entry.setChecked(name == group.color)
         if members:
             menu.addAction(
-                f"Turn all its tables {'off' if all_on else 'on'}",
-                lambda: self.session.set_table_enabled(members, not all_on),
+                f"Turn all its tables {'off' if on else 'on'}",
+                lambda: self.session.set_table_enabled(members, not on),
             )
         menu.addSeparator()
         menu.addAction("Ungroup (the tables stay)", lambda: self.session.delete_group(group_id))
