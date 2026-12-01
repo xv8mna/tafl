@@ -2,6 +2,7 @@
 
 import datetime as dt
 import statistics
+from decimal import Decimal
 
 import polars as pl
 import pytest
@@ -53,6 +54,29 @@ def test_moving_average_standard_deviation_and_change_in_percent_give_what_their
     assert [f.name for f in functions.search("moving")][:1] == ["Moving average"]
     assert functions.search("stdev")[0].name == "STDDEV_SAMP ... OVER"
     assert "Change in %" in [f.name for f in functions.search("percent")]
+
+
+def test_the_note_of_whole_number_division_gives_what_it_says():
+    """// divides exact decimals as / does, also those without decimal places: [Amount] // 2 of an
+    exact decimal 7 gave 3.5, which the list didn't say (it named decimal numbers only). It says
+    that // is for whole numbers, and what divides the others."""
+    note = next(f for f in CURATED if f.name == "//").note
+    assert note.startswith("For whole numbers;") and "FLOOR(a / b)" in note and "CAST(a AS HUGEINT) // b" in note
+    exact = pl.Series([Decimal("7"), Decimal("-7.0"), Decimal(10**20 + 7)], dtype=pl.Decimal(38, 1))
+    df = pl.DataFrame({"Whole": [7, -7, 7], "Rate": [7.5, -7.5, 7.0], "Exact": exact})
+    gives = {
+        "-7 // 2": [-3] * 3,  # toward zero
+        "7.5 // 2": [3.75] * 3,
+        "7.0 // 2": [3.5] * 3,
+        "[Whole] // 2": [3, -3, 3],
+        "[Rate] // 2": [3.75, -3.75, 3.5],
+        "FLOOR([Rate] / 2)": [3.0, -4.0, 3.0],
+        "TRUNC([Rate] / 2)": [3.0, -3.0, 3.0],
+        "[Exact] // 2": [3.5, -3.5, 5.0000000000000004e19],
+        "CAST([Exact] AS HUGEINT) // 2": [3, -3, (10**20 + 7) // 2],
+    }
+    for formula, expected in gives.items():
+        assert expressions.evaluate(df, formula).to_list() == expected, formula
 
 
 def test_the_list_is_complete_and_consistent():

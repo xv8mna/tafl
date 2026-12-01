@@ -5736,7 +5736,7 @@
    "category": "Operators",
    "syntax": "a // b",
    "summary": "Whole-number division of whole numbers: 7 // 2 = 3",
-   "note": "It rounds toward zero: -7 // 2 = -3. For decimal numbers // divides normally (7.5 // 2 = 3.75): use FLOOR(a / b) or TRUNC(a / b) there.",
+   "note": "For whole numbers; it rounds toward zero: -7 // 2 = -3. With a decimal number or an exact decimal it divides as / does (7.5 // 2 = 3.75, also 7.0 // 2 = 3.5): write FLOOR(a / b) there, or TRUNC(a / b) to round toward zero. Whole numbers beyond 9,223,372,036,854,775,807: CAST(a AS HUGEINT) // b.",
    "example": "[Amount] // 7",
    "aliases": [],
    "instead_of": [],

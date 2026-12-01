@@ -90,8 +90,9 @@ CURATED: tuple[Function, ...] = (
        note="When one of the values is empty, the result is empty; CONCAT skips empty values."),
     _f("+ - * /", OPERATORS, "a + b, a - b, a * b, a / b", "Add, subtract, multiply, divide", "[Price] * [Amount]"),
     _f("//", OPERATORS, "a // b", "Whole-number division of whole numbers: 7 // 2 = 3", "[Amount] // 7", " // ",
-       note="It rounds toward zero: -7 // 2 = -3. For decimal numbers // divides normally (7.5 // 2 = 3.75): "
-       "use FLOOR(a / b) or TRUNC(a / b) there."),
+       note="For whole numbers; it rounds toward zero: -7 // 2 = -3. With a decimal number or an exact decimal it divides "
+       "as / does (7.5 // 2 = 3.75, also 7.0 // 2 = 3.5): write FLOOR(a / b) there, or TRUNC(a / b) to round toward zero. "
+       "Whole numbers beyond 9,223,372,036,854,775,807: CAST(a AS HUGEINT) // b."),
     _f("%", OPERATORS, "a % b", "The remainder of a division: 7 % 2 = 1", "[Amount] % 7", " % "),
     # Text
     _f("UPPER", TEXT, "UPPER(text)", "The text in uppercase (ß becomes SS)", "UPPER([Name])", aliases=("UCASE",),
