@@ -2047,7 +2047,8 @@ def export_database(df, p, ctx):
             stage = _stage(db, staged, names, keys, db.connector.stage_types(db.raw, p.table), ctx)
             if db.connector.id == "sqlserver":  # a key that meets rows that differ only in the 7th digit would delete them all
                 _check_seventh_digits(db, table, stage, None, staged, names, key_columns, types, p.table)
-            deleted = db.execute(db.connector.delete_sql(table, stage, keys, **by_type))
+            with _naming_unreadable(staged.columns, names, types, p.table):  # a hierarchyid key: SQL Server reads it here
+                deleted = db.execute(db.connector.delete_sql(table, stage, keys, **by_type))
         elif p.mode in ("update", "upsert"):
             sqlserver = db.connector.id == "sqlserver"
             # The number of each row, for the examples of the checks: not in a stage that would get more

@@ -1110,6 +1110,32 @@ def test_sqlserver_values_that_are_no_geography_name_their_column_in_every_mode(
 
 
 @pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_a_key_that_is_no_hierarchyid_names_its_column_in_every_keyed_mode(registry):
+    """A text key that is no hierarchyid stopped Delete and Replace by keys with SQL Server's text, which
+    names no column (Update and Upsert named it): the rows to delete are found by the keys, where SQL
+    Server reads them. Every mode with key columns names it, and the table stays as it was."""
+    ctx, name = _sqlserver()
+    message = (
+        rf"^The column H of {name} \(hierarchyid\) can't take a value of H, which SQL Server can't read as hierarchyid: "
+        r"SqlHierarchyId\.Parse failed because the input string 'x' is not a valid string representation of a SqlHierarchyId node\.$"
+    )
+    try:
+        for mode in ("delete", "replace_keys", "update", "upsert"):
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (H hierarchyid NULL, V int)")
+                db.execute(f"INSERT INTO {name} VALUES ('/1/', 0)")
+            data = pl.DataFrame({"H": ["x"], "V": [1]})
+            with pytest.raises(ActionError, match=message):
+                registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode, "key_columns": ["H"]}, ctx)
+            with ctx.database("server") as db:
+                assert db.read(f"SELECT H.ToString() AS H, V FROM {name}").rows() == [("/1/", 0)], mode
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
 @pytest.mark.parametrize("mode", ["update", "upsert", "replace_keys", "delete"])
 def test_sqlserver_a_key_column_named_twice_counts_once(registry, mode):
     """As in SQLite (also through the checks of the keys as SQL Server compares them): the rows of
