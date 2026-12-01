@@ -173,6 +173,25 @@ def test_shared_steps_stay_until_the_last_table_that_starts_with_them(registry, 
     }
 
 
+def test_a_step_that_is_off_in_one_table_parts_the_shared_steps(registry, tmp_path):
+    """A has its formula R on, D has the same step off: their next steps get other data (D has no
+    R), so A's later steps don't stay in the cache for D; only the import, which both share, does."""
+    (tmp_path / "data.csv").write_text("id\n1\n2\n", encoding="utf-8")
+    project = Project(name="Off")
+    for name, on in (("A", True), ("D", False)):
+        table = project.add_table(name)
+        project.add_step(table, "csv.import", {"file": "data.csv"})
+        step = project.add_step(table, "calc.columns", {"columns": [{"name": "R", "formula": "RANDOM()"}]})
+        step.enabled = on
+        project.add_step(table, "calc.columns", {"columns": [{"name": "S", "formula": "1"}]})
+    project = Project.load(project.save(tmp_path / "off.tafl"))
+    engine = Engine(project, registry)
+    cached = {}
+    engine.run(done=lambda table_id, result: cached.setdefault(project.table(table_id).name, len(engine.cache)), keep_results=False)
+    assert cached == {"A": 1, "D": 1}
+    assert len(engine.cache) == 0
+
+
 def test_shared_steps_give_the_same_values_in_tafl_run(registry, tmp_path, capsys):
     path = _same_steps(tmp_path).path
     project = Project.load(path)
