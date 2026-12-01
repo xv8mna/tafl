@@ -1116,6 +1116,18 @@ def test_a_formula_date_time_with_digits_below_a_microsecond_has_an_error():
     assert value("=TIMESTAMP_NS '2026-10-25 08:30:00.123456'") == dt.datetime(2026, 10, 25, 8, 30, 0, 123456)
 
 
+def test_a_formula_date_time_beyond_the_nanoseconds_has_a_plain_error():
+    """TIMESTAMP_NS '1500-01-01 ...' said "is not a whole number, but the formula needs a whole number
+    there": DuckDB reads it as a whole number of nanoseconds, which go from 1677 to 2262."""
+    found = parameters.values(Project(parameters=[Parameter("At", "=TIMESTAMP_NS '1500-01-01 00:00:00.000000001'")]))["At"]
+    assert found == Failed(
+        "'1500-01-01 00:00:00.000000001' is outside the date-times with nanoseconds (TIMESTAMP_NS), from 1677-09-21 "
+        "00:12:43 to 2262-04-11 23:47:16"
+    )
+    found = parameters.values(Project(parameters=[Parameter("At", "=TIMESTAMP_NS 'x'")]))["At"]
+    assert found == Failed("'x' is not a date-time, but the formula needs a date-time there")
+
+
 def test_the_local_times_of_fixed_values_with_an_offset_are_worked_out_together(monkeypatch, pc_zone):
     """In one query: one each took about 1.3 ms, 5 seconds for 4,000. The values are the same."""
     pc_zone("Europe/Berlin")
