@@ -37,6 +37,7 @@ from tafl.core import (
     parameters,
     sheet,
 )
+from tafl.core.project import NAME_CHARACTERS
 
 from . import trust
 from .labels import shortened
@@ -727,6 +728,8 @@ class Session(QObject):
         table = self.project.table(table_id)
         if not name:
             raise ValueError("A table needs a name")
+        if len(name) > NAME_CHARACTERS:
+            raise ValueError(f"A table's name can have at most {NAME_CHARACTERS:,} characters (this one has {len(name):,})")
         if name == table.name:
             return
         if self._name_taken(name, table):

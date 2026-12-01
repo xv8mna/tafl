@@ -160,13 +160,65 @@ def test_a_new_table_never_gets_the_id_of_a_deleted_table_that_a_step_names(acti
 @pytest.mark.parametrize("digits", [4000, 4301, 5000])
 def test_new_tables_beside_a_setting_of_t_and_thousands_of_digits(digits):
     """A text setting can be "t" and thousands of digits, e.g. a code to find (Python turns no
-    text of more than 4300 digits into a number). New tables still get ids, and different ones:
-    the id after 4000 nines is longer than the numbers that count. Only ASCII digits count."""
+    text of more than 4300 digits into a number). New tables still get ids, and different ones; a
+    table's id has at most 18 digits, so after 4000 nines they start again from the lowest free
+    one (up to 0.7.0 they had 4001 digits). Only ASCII digits count."""
     project = Project()
     first = project.add_table("First")
     project.add_step(first, "text.replace", {"replacements": [{"find": "t" + "9" * digits}, {"find": "t7"}, {"find": "t٩"}]})
     ids = [project.add_table(name).id for name in ("A", "B", "C")]
-    assert ids == ([f"t{10**4000 + n}" for n in range(3)] if digits == 4000 else ["t8", "t9", "t10"])
+    assert ids == (["t2", "t3", "t4"] if digits == 4000 else ["t8", "t9", "t10"])
+
+
+def test_a_file_with_names_or_ids_beyond_tafls_ranges_does_not_open(tmp_path):
+    """Names of at most 1,000 characters (a project with a name of 10 million took 37 s to open),
+    ids of at most 64, and a table's id of t and at most 18 digits: one of t and 4,301 digits gave
+    "damaged: ValueError: Exceeds the limit (4300 digits)"."""
+
+    def opened(**changes) -> str | None:
+        data = {"format": "tafl-project", "name": "P", "groups": [{"name": "G", "id": "g1"}], "parameters": [{"name": "Day"}]}
+        data["tables"] = [{"name": "T", "id": "t1", "group": "g1", "steps": [{"action": "csv.import", "id": "s1"}]}, {"name": "U"}]
+        for path, value in changes.items():
+            *keys, last = path.split(".")
+            where = data
+            for key in keys:
+                where = where[int(key)] if key.isdigit() else where[key]
+            where[last] = value
+        file = tmp_path / "p.tafl"
+        file.write_text(json.dumps(data), encoding="utf-8")
+        try:
+            Project.load(file)
+        except ProjectError as error:
+            return str(error)
+        return None
+
+    assert opened(**{"name": "n" * 1000, "tables.0.name": "t" * 1000, "groups.0.name": "g" * 1000}) is None
+    assert opened(**{"tables.0.id": "t" + "9" * 18, "tables.0.steps.0.id": "s" * 64, "groups.0.id": "g" * 64}) is None
+    assert opened(**{"tables.0.name": "T" * 1001}) == (
+        f"The project can't be opened: the name of table 1 has 1,001 characters (“{'T' * 39}…”), and a name can have at most 1,000"
+    )
+    assert opened(name="<b>x</b>" + "y " * 5_000_000).startswith("The project can't be opened: the name of the project has 10,000,008")
+    assert opened(**{"parameters.0.name": "D" * 1001}).startswith("The project can't be opened: the name of parameter 1 has")
+    assert opened(**{"tables.0.id": "t" + "9" * 19}) == (
+        "The project can't be opened: the id of table 1 is t and 19 digits (“t9999999999999999999”), and a table's id has at most 18"
+    )
+    assert opened(**{"tables.0.id": "t" + "1" * 4301}).startswith("The project can't be opened: the id of table 1 has 4,302 characters")
+    assert opened(**{"tables.0.steps.0.id": "s" * 65}).startswith("The project can't be opened: the id of step 1 of table 1 has 65")
+
+
+def test_a_project_that_would_not_open_again_is_not_saved(tmp_path):
+    project = sample_project()
+    project.tables[0].name = "x" * 1001
+    with pytest.raises(ProjectError, match="The project can't be saved: the name of table 1 has 1,001 characters"):
+        project.save(tmp_path / "p.tafl")
+    assert not (tmp_path / "p.tafl").exists()
+
+
+def test_ids_after_18_digits_start_from_the_lowest_free_one():
+    data = {"format": "tafl-project", "tables": [{"name": "T", "id": "t" + "9" * 18}, {"name": "U"}, {"name": "V", "id": "t1"}]}
+    project = Project.from_dict(data)
+    assert [t.id for t in project.tables] == ["t" + "9" * 18, "t2", "t1"]
+    assert project.add_table("W").id == "t3"
 
 
 def test_duplicate_or_missing_ids_are_repaired():
@@ -291,7 +343,7 @@ def test_a_file_with_two_tables_of_one_name_does_not_open(tmp_path):
     with pytest.raises(ProjectError, match=r"“Orders” \(t1\) and “orders” \(t2\) have the same name \(upper and lower case count as the same\)"):
         Project.load(hand_written(tmp_path, "Orders", "orders"))
     with pytest.raises(ProjectError, match=r"“" + "x" * 50 + r"…” \(t1\) and “" + "X" * 50 + r"…” \(t2\)"):
-        Project.load(hand_written(tmp_path, "x" * 5_000, "X" * 5_000))
+        Project.load(hand_written(tmp_path, "x" * 1_000, "X" * 1_000))  # the longest names that Tafl takes in
     assert [t.name for t in Project.load(hand_written(tmp_path, "Orders", "Orders 2", "t1")).tables] == ["Orders", "Orders 2", "t1"]
 
 
@@ -309,7 +361,7 @@ def test_the_message_shows_long_ids_cut_and_line_breaks_plainly(tmp_path):
     """Its form stays: an id of 5,000 characters gave a message of 5,171, and a line break in a name
     broke the message into lines."""
     tables = [
-        {"id": "x" * 5_000, "name": "Orders\nnew", "steps": []},
+        {"id": "x" * 64, "name": "Orders\nnew", "steps": []},  # the longest id that Tafl takes in
         {"id": "t2", "name": "ORDERS\nNEW", "steps": []},
     ]
     path = tmp_path / "ids.tafl"

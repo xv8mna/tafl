@@ -457,6 +457,12 @@ def test_problems_with_names_and_overrides():
     ]
 
 
+def test_a_name_has_at_most_1000_characters():
+    """As every name of a project file: one that is longer would not open again."""
+    project = _project(("D" * 1000, "1"), ("E" * 1001, "2"))
+    assert parameters.problems(project) == [f"The parameter name '{'E' * 39}…' can't be used: it has 1,001 characters, at most 1,000"]
+
+
 def test_names_that_cant_be_used_but_nothing_uses_can_be_ignored():
     project = _project(("Größe", "5"), ("_x", "1"), (" Year", "2026"), ("Day", "1"), ("day", "2"))
     project.add_step(project.add_table("Orders"), "csv.import", {"file": "orders_{x}.csv"})

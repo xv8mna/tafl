@@ -3,6 +3,7 @@
 import datetime as dt
 
 import polars as pl
+import pytest
 
 from tafl.core import Project, Status
 
@@ -54,3 +55,14 @@ def test_errors_without_a_way_on_show_no_button(window, session, settle, tmp_pat
     settle(session)
     panel = window.settings_panel
     assert "control character U+0000" in panel.error.text() and panel.remedy_button.isHidden()
+
+
+def test_a_table_name_has_at_most_1000_characters(window, session, settle, demo):
+    """A longer one would make a project file that doesn't open again."""
+    window.open_path(demo)
+    table = session.project.tables[0]
+    session.rename_table(table.id, "N" * 1000)
+    assert session.project.tables[0].name == "N" * 1000
+    with pytest.raises(ValueError, match=r"A table's name can have at most 1,000 characters \(this one has 1,001\)"):
+        session.rename_table(table.id, "N" * 1001)
+    session.undo()

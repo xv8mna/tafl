@@ -281,6 +281,30 @@ def test_a_long_value_with_no_break_spaces_shows_at_once(qtbot):
     assert _wrap_mode("x " * 10_001) == QTextOption.WrapMode.WrapAnywhere
 
 
+def test_a_box_shows_a_million_characters_of_a_longer_text(qtbot):
+    """An error of 10 million characters (a step that named a table by a name that long) took 27 s
+    in the settings: the box shows the first million characters now, which is more than a formula
+    can have, and "…"; ``text()`` is all of it."""
+    host = QWidget()
+    qtbot.addWidget(host)
+    layout = QVBoxLayout(host)
+    box = MessageBox("ErrorBox", host)
+    layout.addWidget(box)
+    host.resize(500, 600)
+    host.show()
+    QApplication.processEvents()
+    text = "Table '" + "y " * 1_500_000 + "' does not exist"
+    started = time.perf_counter()
+    box.setText(text)
+    QApplication.processEvents()
+    assert time.perf_counter() - started < 15
+    shown = box.view.toPlainText()
+    assert 999_990 < len(shown) <= 1_000_000 and shown.endswith("…") and text.startswith(shown[:-1])
+    assert box.text() == text
+    box.setText("short")
+    assert box.view.toPlainText() == "short"
+
+
 def test_a_wrapped_label_ends_what_doesnt_fit_with_dots(qtbot):
     """A word too long for the label (a path) ends with "…" instead of being cut at the edge; a
     label that fills a page ends its last line with "…" when the text needs more lines. The

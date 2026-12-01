@@ -219,14 +219,18 @@ def _lines(text: str, label: QLabel, width: int) -> list[tuple[str, float]]:
 class MessageBox(QFrame):
     """A box for a message of any length (an error, a warning, what a step reports): its text
     wraps into lines, also a long word (a path) where it must; the box grows with the text up
-    to ``lines`` lines, and a longer text scrolls. It never makes the window wider, and its text
-    can be selected and copied. ``name`` (ErrorBox, WarningBox or InfoBox) gives its colors."""
+    to ``lines`` lines, and a longer text scrolls. It shows at most ``_MOST_TEXT`` characters of it,
+    ending with "…": Qt lays a text out in a time that grows with its length (an error of 10
+    million characters took 25 seconds); ``text()`` is all of it.
+    It never makes the window wider, and its text can be selected and copied. ``name`` (ErrorBox,
+    WarningBox or InfoBox) gives its colors."""
 
     def __init__(self, name: str, parent: QWidget | None = None, *, lines: int = 8) -> None:
         super().__init__(parent)
         self.setObjectName(name)  # the style sheet draws the box
         self._most = lines
         self._full = ""
+        self._shown = ""  # what the box shows: at most _MOST_TEXT characters of the text
         self.view = _MessageText(self)
         palette = self.view.palette()  # the colors of the text, without a style sheet of its own:
         background, text = theme.BOXES[name][0], theme.BOXES[name][2]  # (else the scroll bar is black)
@@ -242,11 +246,12 @@ class MessageBox(QFrame):
         text = text or ""
         if text != self._full:
             self._full = text
-            mode = _wrap_mode(text)
+            self._shown = shortened(text, _MOST_TEXT)
+            mode = _wrap_mode(self._shown)
             if self.view.wordWrapMode() != mode:
                 self.view.setPlainText("")  # the text before isn't laid out again the other way first
                 self.view.setWordWrapMode(mode)
-            self.view.setPlainText(text)
+            self.view.setPlainText(self._shown)
             self.fit()
 
     def text(self) -> str:
@@ -256,7 +261,7 @@ class MessageBox(QFrame):
         """As high as the lines of the text at the box's width (whole lines), up to the most;
         more scroll."""
         view = self.view
-        lines = _line_count(self._full, view, view.width(), self._most + 1)
+        lines = _line_count(self._shown, view, view.width(), self._most + 1)
         scrolls = lines > self._most
         policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOn if scrolls else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         if view.verticalScrollBarPolicy() != policy:
@@ -282,6 +287,7 @@ def _wrap_mode(text: str) -> QTextOption.WrapMode:
 
 
 _LONG_TEXT = 20_000  # characters
+_MOST_TEXT = 1_000_000  # characters a MessageBox shows at most (a formula has up to as many): about 2 s to lay them out
 
 
 def _line_count(text: str, widget: QPlainTextEdit, width: int, most: int) -> int:

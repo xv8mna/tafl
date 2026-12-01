@@ -21,6 +21,12 @@ FORMAT_VERSION = 1
 EXTENSION = ".tafl"
 _MAX_NESTING = 100  # a project needs a few levels; a copy of it recurses, and stops at some hundred
 _TABLE_ID = re.compile(r"t[0-9]+")  # the ids the app gives tables: t1, t2, ...
+# What a project file can hold (Tafl's ranges): names of at most 1,000 characters (a name of 10
+# million took 37 s to open), ids of at most 64, and a table's id of t and at most 18 digits (beyond
+# 4,300 digits Python reads no number)
+NAME_CHARACTERS = 1_000
+ID_CHARACTERS = 64
+ID_DIGITS = 18
 _LONGEST_NAME = 255  # characters in the name of a file in Windows (an emoji counts twice)
 _TEMPORARY = ".tmp"  # the end of the name of the file that a save writes first
 
@@ -324,10 +330,7 @@ class Project:
             used |= {text for t in self.tables for s in t.steps for text in _texts(s.params)}
         # At most 4000 digits: Python turns no text of more than 4300 digits into a number
         numbers = [int(m.group(1)) for u in used if (m := re.fullmatch(rf"{prefix}([0-9]{{1,4000}})", u))]
-        number = max(numbers, default=0) + 1
-        while f"{prefix}{number}" in used:  # one that doesn't count, e.g. the id after 4000 nines
-            number += 1
-        return f"{prefix}{number}"
+        return _free_id(prefix, max(numbers, default=0) + 1, used)
 
     # --- files ----------------------------------------------------------------------------
 
@@ -360,8 +363,36 @@ class Project:
             parameters=[Parameter.from_dict(p) for p in data.get("parameters") or []],
             path=path,
         )
+        if (problem := project.range_problem()) is not None:
+            raise ProjectError(f"The project can't be opened: {problem}")
         project._repair_ids()
         return project
+
+    def range_problem(self) -> str | None:
+        """What a project file can't hold (Tafl's ranges): a name of a project, table, group,
+        parameter or connection of more than 1,000 characters, an id of more than 64, or a table's
+        id of t and more than 18 digits. None when all fit."""
+        named = [("the project", self.name)]
+        named += [(f"table {n}", t.name) for n, t in enumerate(self.tables, 1)]
+        named += [(f"group {n}", g.name) for n, g in enumerate(self.groups, 1)]
+        named += [(f"parameter {n}", p.name) for n, p in enumerate(self.parameters, 1)]
+        named += [(f"connection {n}", c.name) for n, c in enumerate(self.connections, 1)]
+        for what, name in named:
+            if len(name) > NAME_CHARACTERS:
+                return (
+                    f"the name of {what} has {len(name):,} characters (“{_start(name)}”), and a name can have at most "
+                    f"{NAME_CHARACTERS:,}"
+                )
+        items = [(f"table {n}", t.id) for n, t in enumerate(self.tables, 1)]
+        items += [(f"group {n}", g.id) for n, g in enumerate(self.groups, 1)]
+        items += [(f"step {k} of table {n}", s.id) for n, t in enumerate(self.tables, 1) for k, s in enumerate(t.steps, 1)]
+        for what, item in items:
+            if len(item) > ID_CHARACTERS:
+                return f"the id of {what} has {len(item):,} characters (“{_start(item)}”), and an id can have at most {ID_CHARACTERS}"
+        for n, table in enumerate(self.tables, 1):
+            if _TABLE_ID.fullmatch(table.id) and len(table.id) > ID_DIGITS + 1:
+                return f"the id of table {n} is t and {len(table.id) - 1} digits (“{_start(table.id)}”), and a table's id has at most {ID_DIGITS}"
+        return None
 
     def save(self, path: str | Path | None = None) -> Path:
         """Write the project; the file is replaced atomically, so a crash can't corrupt it."""
@@ -372,6 +403,8 @@ class Project:
         if (length := _units(target.name)) > _LONGEST_NAME:  # (worded as the file actions word it)
             start = target.name if len(target.name) <= 60 else f"{target.name[:50]}…"
             raise ProjectError(f"A file name can have at most {_LONGEST_NAME} characters (an emoji counts as 2): {start} has {length:,}")
+        if (problem := self.range_problem()) is not None:  # a file that wouldn't open again
+            raise ProjectError(f"The project can't be saved: {problem}")
         try:
             data = (json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         except (TypeError, ValueError, ArithmeticError) as e:
@@ -438,8 +471,10 @@ class Project:
             if prefix not in highest:
                 numbers = [int(m.group(1)) for u in seen if (m := re.fullmatch(rf"{prefix}(\d+)", u))]
                 highest[prefix] = max(numbers, default=0)
-            highest[prefix] += 1
-            return f"{prefix}{highest[prefix]}"
+            found = _free_id(prefix, highest[prefix] + 1, seen)
+            highest[prefix] = int(found[len(prefix) :])
+            seen.add(found)
+            return found
 
         for group in self.groups:
             if not group.id:
@@ -477,6 +512,22 @@ def _shown(text: str) -> str:
     when it is long."""
     text = _LINE_BREAK.sub("⏎", text)
     return text if len(text) <= 60 else text[:50] + "…"
+
+
+def _free_id(prefix: str, number: int, used: set[str]) -> str:
+    """The id ``prefix`` and ``number``, or the next one that isn't ``used``; from the lowest one up
+    when it would have more than ``ID_DIGITS`` digits (a project file that a program wrote can have
+    an id of 18 nines)."""
+    if number >= 10**ID_DIGITS:
+        number = 1
+    while f"{prefix}{number}" in used:
+        number += 1
+    return f"{prefix}{number}"
+
+
+def _start(text: str) -> str:
+    """The start of a long text, for a message."""
+    return text if len(text) <= 40 else text[:39] + "…"
 
 
 def _units(text: str) -> int:

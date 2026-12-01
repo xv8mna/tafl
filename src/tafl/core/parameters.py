@@ -31,7 +31,7 @@ from tafl.api.parameters import (
 from tafl.api.params import Param, is_visible, resolve
 
 from .cancel import stopping
-from .project import Project
+from .project import NAME_CHARACTERS, Project
 
 TIME_LIMIT = 5.0  # seconds a parameter's formula may take
 NOT_WORKED_OUT = "not worked out in protected view"
@@ -220,6 +220,8 @@ def value_label(value: Any) -> str:
 
 
 def _name_problem(name: str) -> str | None:
+    if len(name) > NAME_CHARACTERS:
+        return f"The parameter name '{name[:39]}…' can't be used: it has {len(name):,} characters, at most {NAME_CHARACTERS:,}"
     if name != name.strip() and name.strip():
         return f"The parameter name '{name}' can't be used: it starts or ends with a space"
     if not NAME.fullmatch(name):
