@@ -60,6 +60,8 @@ def replace(df, p, ctx):
     widened = {}  # Whole cell value: the wider type of a column of whole numbers for its new values (see _widened)
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
+        clocks = {}  # of a type of date-time column with a time zone: the moments of its typed local times
+        moments = {}  # the same for each column of such a type (see _local_lit)
         units = {}  # of a type of date-time column: another unit that its new values need, with the first of them
         changed = {}  # the columns that get it: name -> (their type, the unit, the first value that needs it)
         for name in columns:
@@ -67,10 +69,12 @@ def replace(df, p, ctx):
                 if dtype not in kinds:
                     kinds[dtype] = _typed_pairs(_each(pairs, ctx), dtype, read)
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
-                        _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
+                        clocks[dtype] = _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
                         units[dtype] = _new_unit(name, dtype, pairs, kinds[dtype])
                 typed[name] = kinds[dtype]
+                if dtype in clocks:
+                    moments[name] = clocks[dtype]
                 if units.get(dtype) is not None:  # as Fill empty values: the column holds all new values, with all digits
                     changed[name] = (dtype, *units[dtype])
                 if typed[name] is not None and dtype.is_integer() and (wider := _widened(df[name], name, pairs, typed[name], read)):
@@ -82,7 +86,7 @@ def replace(df, p, ctx):
         for name in columns:
             if schema[name] != pl.String and typed[name] is None and (warning := _made_text(name, schema[name], _each(pairs, ctx), misfits, read)):
                 ctx.warn(warning)
-        return _replace_whole_values(df, columns, schema, typed, pairs, p.case_sensitive, ctx, widened)
+        return _replace_whole_values(df, columns, schema, typed, pairs, p.case_sensitive, ctx, widened, moments)
     for start in range(0, len(pairs), _ROWS_AT_ONCE):  # each group on the result of the rows before it
         ctx.check_cancelled()  # a Stop doesn't wait for the end: many rows can take a minute
         updates = []
@@ -247,17 +251,29 @@ def _misfit(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> s
 
 
 def _replace_whole_values(
-    df: pl.DataFrame, columns: list[str], schema: pl.Schema, typed: dict, pairs, case_sensitive: bool, ctx, widened: dict
+    df: pl.DataFrame,
+    columns: list[str],
+    schema: pl.Schema,
+    typed: dict,
+    pairs,
+    case_sensitive: bool,
+    ctx,
+    widened: dict,
+    moments: dict | None = None,
 ) -> pl.DataFrame:
     """Whole cell values: a cell gets the value of the first row whose Find it is. In groups of
     rows (see ``_ROWS_AT_ONCE``), from the last group to the first: each group compares the column
     as it was, and a cell that none of its rows finds gets the result of the groups after it,
     which a column of its own holds in between. ``widened``: the wider types of columns of whole
-    numbers for their new values (see ``_widened``)."""
+    numbers for their new values (see ``_widened``); ``moments``: the moments of the typed local
+    times of columns with a time zone (see ``_local_lit``)."""
+    moments = {} if moments is None else moments
 
     def group(name: str, start: int, otherwise: pl.Expr) -> pl.Expr:
         rows = range(start, min(start + _ROWS_AT_ONCE, len(pairs)))
-        return _replace_whole(name, schema[name], typed.get(name), pairs, case_sensitive, rows, otherwise, widened.get(name))
+        return _replace_whole(
+            name, schema[name], typed.get(name), pairs, case_sensitive, rows, otherwise, widened.get(name), moments.get(name)
+        )
 
     starts = list(range(0, len(pairs), _ROWS_AT_ONCE)) or [0]
     names = list(dict.fromkeys(columns))
@@ -524,32 +540,51 @@ def _local(value):
     return value.local if isinstance(value, _Typed) else value
 
 
-def _exact(value: _Typed, dtype: pl.Datetime) -> pl.Expr:
+def _exact(value: _Typed, dtype: pl.Datetime, moments: dict | None = None) -> pl.Expr:
     """A typed date-time with digits below a microsecond or a time zone (``_Typed``) in the type of
     its column, exactly: a moment for a time zone typed with it, else the local time of the column's
-    zone, as the grid shows it."""
+    zone, as the grid shows it. ``moments``: see ``_local_lit``."""
     if value.offset is not None:  # its own moment (only in a column with a time zone, see _check_digits)
-        utc = pl.lit(value.local, dtype=pl.Datetime("us")).dt.replace_time_zone("UTC").dt.offset_by(f"{-value.offset}m")
+        utc = _local_lit(value.local, pl.Datetime("us")).dt.replace_time_zone("UTC").dt.offset_by(f"{-value.offset}m")
         stamp = utc.dt.convert_time_zone(dtype.time_zone)
     else:
-        stamp = pl.lit(value.local, dtype=pl.Datetime("us", dtype.time_zone))
+        stamp = _local_lit(value.local, pl.Datetime("us", dtype.time_zone), moments)
     if value.nanos:  # only in a column of nanoseconds (see _between)
         return stamp.cast(pl.Datetime("ns", dtype.time_zone)) + pl.duration(nanoseconds=value.nanos)
     return stamp.cast(dtype)
 
 
-def _check_clock(name: str, zone: str, pairs, typed) -> None:
+def _local_lit(local: dt.datetime, dtype: pl.Datetime, moments: dict | None = None) -> pl.Expr:
+    """``pl.lit(local, dtype=dtype)``: a typed local date-time in the type ``dtype`` (microseconds
+    or milliseconds), made from its number. Polars made a series and, in a time zone, a query for
+    each: a tenth of a millisecond, half a millisecond in a time zone, and Replace makes one for
+    each Find and Replace with (4,000 rows took 2 s). In a time zone, the moment comes from
+    ``moments`` (the local times of the step in that zone, see ``_check_clock``: one query for all
+    rows). Polars' own way when there is none, and for nanoseconds (they go through microseconds)."""
+    if not isinstance(local, dt.datetime) or local.tzinfo is not None or dtype.time_unit == "ns":
+        return pl.lit(local, dtype=dtype)
+    micros = (local - _EPOCH) // _MICROSECOND if dtype.time_zone is None else (moments or {}).get(local)
+    if micros is None:
+        return pl.lit(local, dtype=dtype)
+    if dtype.time_unit == "ms":  # rounded down, as Polars does (the offsets of time zones are whole seconds)
+        return pl.lit(micros // 1000, dtype=dtype)
+    return pl.lit(micros, dtype=dtype)
+
+
+def _check_clock(name: str, zone: str, pairs, typed) -> dict[dt.datetime, int]:
     """Whole cell values in the column ``name`` with the time zone ``zone``: a date-time typed in
     Find or Replace with (``typed``, the ``pairs`` in the column's type) is the local time of that
     zone, as the grid shows its values. A time that a clock change skips or repeats there is not one
     moment: it stops the step, as in Filter rows. A date-time parameter, or one typed with a time
-    zone, is one moment: it isn't checked. All rows at once: a step can have thousands of them."""
+    zone, is one moment: it isn't checked. All rows at once: a step can have thousands of them.
+    The moments of the local times (microseconds since 1970 in UTC), for ``_local_lit``."""
     typed_texts = [_local(value) for pair in typed for value in pair]
     values = pl.Series(typed_texts, dtype=pl.Datetime("us"))
     moments = values.dt.replace_time_zone(zone, ambiguous="null", non_existent="null")
     unclear = (moments.is_null() & values.is_not_null()).arg_true()
     if unclear.is_empty():
-        return
+        found = zip(typed_texts, moments.to_physical().to_list(), strict=True)
+        return {local: moment for local, moment in found if local is not None}
     index = unclear[0]
     label, text = ("Find", "Replace with")[index % 2], pairs[index // 2][index % 2].strip()
     where = f"in the time zone of column '{name}' ({zone})"
@@ -568,13 +603,22 @@ def _free_name(name: str, taken: set[str]) -> str:
 
 
 def _replace_whole(
-    name: str, dtype: pl.DataType, typed, pairs, case_sensitive: bool, rows: range, otherwise: pl.Expr, wider=None
+    name: str,
+    dtype: pl.DataType,
+    typed,
+    pairs,
+    case_sensitive: bool,
+    rows: range,
+    otherwise: pl.Expr,
+    wider=None,
+    moments: dict | None = None,
 ) -> pl.Expr:
     """The ``rows`` of ``pairs`` for the column ``name``; a cell that none of them finds gets
     ``otherwise``. ``typed``: the values of the ``pairs`` in the column's type ``dtype``, or None
     when the column is text (it was made text, if need be). ``wider``: the type of the new values of
     a column of whole numbers that gets a wider one (see ``_widened``); the cells are compared in
-    their own type."""
+    their own type. ``moments``: the moments of the typed local times in the column's time zone
+    (see ``_local_lit``)."""
     column = col(name)
     if typed is None:
         dtype = pl.String
@@ -605,9 +649,9 @@ def _replace_whole(
             elif isinstance(find_value, _Moment):  # a date-time parameter: the moment it holds, in the column's unit (as below)
                 condition = column == pl.lit(find_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype, strict=False)
             elif isinstance(find_value, _Typed):  # digits below a microsecond, or a time zone typed with it
-                condition = column == _exact(find_value, dtype)
+                condition = column == _exact(find_value, dtype, moments)
             elif isinstance(dtype, pl.Datetime):  # the local time of the zone, as the grid shows it
-                literal = pl.lit(find_value, dtype=pl.Datetime("us", dtype.time_zone))
+                literal = _local_lit(find_value, pl.Datetime("us", dtype.time_zone), moments)
                 # in nanoseconds: Polars compares them with microseconds in microseconds (08:30 would find
                 # 08:30:00.000000001); beyond them (before 1677 or after 2262) it is empty, and finds no cell
                 condition = column == (literal.cast(dtype, strict=False) if dtype.time_unit == "ns" else literal)
@@ -616,12 +660,14 @@ def _replace_whole(
             if isinstance(new_value, _Moment):
                 value = pl.lit(new_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)
             elif isinstance(new_value, _Typed):
-                value = _exact(new_value, dtype)
+                value = _exact(new_value, dtype, moments)
             elif isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns":  # in microseconds first: Polars makes a
                 # nanosecond one through UTC, which fails near 2262 in Berlin
-                value = pl.lit(new_value, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype)
+                value = _local_lit(new_value, pl.Datetime("us", dtype.time_zone), moments).cast(dtype)
             elif out.is_integer() and new_value is not None and not _within(new_value, out):  # its Find is in no cell
                 condition, value = pl.lit(False), pl.lit(None, dtype=out)  # (see _widened)
+            elif isinstance(new_value, dt.datetime) and isinstance(out, pl.Datetime):
+                value = _local_lit(new_value, out, moments)
             else:
                 value = pl.lit(new_value, dtype=out)
         branches = pl.when(condition).then(value) if branches is None else branches.when(condition).then(value)

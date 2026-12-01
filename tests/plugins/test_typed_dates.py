@@ -3,6 +3,7 @@ cell value): a step reads all of them in one query for each kind (4,000 typed da
 time), with the same results as one at a time."""
 
 import datetime as dt
+import functools
 
 import polars as pl
 import pytest
@@ -117,3 +118,79 @@ def test_a_step_reads_its_typed_dates_in_one_query(act, parsed):
     filled = act("rows.fill", wide, {"columns": wide.columns, "method": "value", "value": "2025-12-31 08:30"})
     assert filled.select(pl.all().last().is_not_null().all()).row(0) == (True,) * 300
     assert len(parsed["parse_datetimes"]) == 1 and len(parsed["_in_zones"]) == 2  # one for each time zone
+
+
+LOCAL_TIMES = [
+    dt.datetime(1, 1, 1), dt.datetime(1677, 9, 21, 0, 12, 44), dt.datetime(1969, 12, 31, 23, 59, 59, 999000),
+    dt.datetime(1969, 12, 31, 23, 59, 59, 999999), dt.datetime(1970, 1, 1), dt.datetime(1970, 1, 1, 0, 0, 0, 1000),
+    dt.datetime(2020, 3, 29, 1, 59, 59), dt.datetime(2020, 3, 29, 3), dt.datetime(2020, 10, 25, 1, 59, 59, 999000),
+    dt.datetime(2020, 10, 25, 3), dt.datetime(2020, 3, 8, 1, 59), dt.datetime(2020, 11, 1, 2), dt.datetime(2262, 4, 11, 23, 47, 16),
+    dt.datetime(2262, 4, 12), dt.datetime(9999, 12, 31, 23, 59, 59, 999000),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin", "America/New_York", "Asia/Kolkata"])
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_replace_makes_its_date_times_as_polars_does(act, monkeypatch, unit, zone):
+    """Replace makes the date-times of Find and Replace with from their numbers, and their moments in
+    a column's time zone in one query: the same values as Polars makes them one at a time, from the
+    year 1 to 9999 (nanoseconds reach from 1677 to 2262), next to clock changes; each cell gets the
+    next value."""
+    local = pl.Series(LOCAL_TIMES)
+    moments = local.dt.replace_time_zone(zone)  # no clock change skips or repeats them
+    fits = local.cast(pl.Datetime(unit), strict=False).is_not_null() & moments.cast(pl.Datetime(unit, zone), strict=False).is_not_null()
+    df = pl.DataFrame({"t": moments.filter(fits).cast(pl.Datetime(unit, zone))})
+    texts = [value.isoformat(sep=" ") for value, fit in zip(LOCAL_TIMES, fits, strict=True) if fit]
+    params = {"columns": ["t"], "match": "whole", "replacements": [{"find": a, "replace": b} for a, b in zip(texts, texts[1:] + texts[:1])]}
+
+    def outcome():
+        try:
+            return act("text.replace", df, params)
+        except Exception as e:  # noqa: BLE001 - Polars' own error, as before
+            return f"{type(e).__name__}: {e}"
+
+    new = outcome()
+    monkeypatch.setattr(text_plugin, "_local_lit", lambda local, dtype, moments=None: pl.lit(local, dtype=dtype))
+    old = outcome()
+    assert isinstance(new, pl.DataFrame) and new.equals(old) and new.schema["t"].time_zone == zone
+
+
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin", "America/New_York", "Asia/Kolkata"])
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_a_date_time_made_from_its_number_is_the_one_polars_makes(unit, zone):
+    """Also where the column's unit doesn't hold the local time or its moment exactly (digits below a
+    millisecond, nanoseconds before 1677 or after 2262): there it is Polars' own, or its message."""
+    dtype = pl.Datetime(unit, zone)
+    moments = None if zone is None else text_plugin._check_clock("t", zone, [("", "")] * len(LOCAL_TIMES), [(t, None) for t in LOCAL_TIMES])
+
+    def made(make, local):
+        try:
+            return pl.select(make(local).to_physical()).item()
+        except Exception as e:  # noqa: BLE001 - Polars' own error, as before
+            return f"{type(e).__name__}: {e}"
+
+    ours, polars_own = functools.partial(text_plugin._local_lit, dtype=dtype, moments=moments), functools.partial(pl.lit, dtype=dtype)
+    for local in LOCAL_TIMES:
+        assert made(ours, local) == made(polars_own, local), local
+
+
+def test_replace_puts_the_local_times_of_its_rows_into_the_time_zone_in_one_query(act, monkeypatch):
+    """Polars made a query for each typed date-time of a column with a time zone: 4,000 rows of
+    Replace took 2 s."""
+    calls = []
+    replace_time_zone = pl.series.datetime.DateTimeNameSpace.replace_time_zone
+
+    def counted(self, *args, **options):
+        calls.append(1)
+        return replace_time_zone(self, *args, **options)
+
+    monkeypatch.setattr(pl.series.datetime.DateTimeNameSpace, "replace_time_zone", counted)
+    days = [dt.date(2020, 1, 1) + dt.timedelta(days=k) for k in range(4000)]
+    stamps = pl.Series([dt.datetime(2020, 1, k + 1, 8, 30) for k in range(10)]).dt.replace_time_zone("Europe/Berlin")
+    df = pl.DataFrame({"T": stamps, "N": stamps.dt.cast_time_unit("ns")})
+    pairs = [{"find": f"{day.isoformat()} 08:30", "replace": f"{day.isoformat()}T08:31:00.5"} for day in days]
+    calls.clear()
+    replaced = act("text.replace", df, {"columns": ["T", "N"], "match": "whole", "replacements": pairs})
+    shifted = [stamp + dt.timedelta(minutes=1, milliseconds=500) for stamp in stamps]
+    assert replaced["T"].to_list() == shifted and replaced["N"].to_list() == shifted
+    assert len(calls) == 2  # one for each type of column
