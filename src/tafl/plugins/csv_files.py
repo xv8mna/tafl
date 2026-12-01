@@ -24,6 +24,7 @@ from tafl.api import (
     endpoints,
     file_endpoint,
     files,
+    selector,
     source_columns,
     source_endpoints,
     source_files,
@@ -177,6 +178,8 @@ def _read_text_file(path: Path, p, warn: Callable[[str], None]) -> tuple[pl.Data
     except pl.exceptions.PolarsError as e:
         reason = _stray_quote(data, separator, skip) or str(e).splitlines()[0]
         raise ActionError(f"Could not read {path.name}: {reason}") from None
+    if _mixed_lines(data, out) and (reason := _stray_quote(data, separator, skip)):
+        raise ActionError(f"Could not read {path.name}: {reason}")
 
     names: list[str] = []
     if p.header and out.height:
@@ -264,6 +267,40 @@ def _stray_quote(data: bytes, separator: str, skip_lines: int) -> str | None:
 
 
 _QUOTED = re.compile(r'"(?:[^"]|"")*+"')  # a value in quotes, with its quotes doubled
+
+
+def _mixed_lines(data: bytes, out: pl.DataFrame) -> bool:
+    """Whether Polars read a value over several lines that the file doesn't have in quotes: a quote
+    out of place (24";Monitor) can start a value in quotes for Polars when a later line has a quote,
+    and then it puts parts of the lines in between into one value, without an error. A value in
+    quotes can hold line ends ("two↵lines"): each such value is looked for in the file as it is
+    written there, in quotes with its quotes doubled, after the one before it. Only a file with a
+    quote can have one."""
+    if b'"' not in data or not out.width:
+        return False
+    found = out.select(pl.all().str.contains("\n", literal=True).any()).row(0)
+    names = [name for name, has in zip(out.columns, found, strict=True) if has]
+    if not names:
+        return False
+    value, place = pl.col("value"), pl.col("place")
+    # The values of these columns in one column, column by column, then in the order of the file: by
+    # row, then by column (one query: one for each column took 3 s for 4,000 columns)
+    cells = out.select(selector(names)).unpivot(value_name="value").select(value).with_row_index("place")
+    cells = cells.filter(value.str.contains("\n", literal=True) & ~value.str.contains("�", literal=True))  # an invalid byte is � only in the value
+    cells = cells.sort(place % out.height, place // out.height)
+    quoted = cells.select((pl.lit('"') + value.str.replace_all('"', '""', literal=True) + pl.lit('"')).cast(pl.Binary)).to_series()
+    del cells
+    start = 0
+    for part in range(0, quoted.len(), _CHUNK_VALUES):  # as Python values a part at a time: they take more memory
+        for written in quoted.slice(part, _CHUNK_VALUES).to_list():
+            where = data.find(written, start)
+            if where < 0:
+                return True
+            start = where + len(written)
+    return False
+
+
+_CHUNK_VALUES = 100_000
 
 
 def _read_long_rows(data: bytes, options: dict) -> tuple[pl.DataFrame, int]:

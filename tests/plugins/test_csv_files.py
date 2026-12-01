@@ -744,6 +744,77 @@ def test_a_quote_out_of_place_in_a_file_with_carriage_returns_as_line_ends(act, 
         act("csv.import", None, {"file": str(tmp_path / "cr.csv")})
 
 
+MIXED = [  # files that Polars read without an error, with parts of other lines in one value
+    (
+        b'h0,h1\r\nGr\xc3\xb6\xc3\x9fe,"24 inch"\r\nPad,Mouse\r\n"x,y",Mouse\r\n"Gr\xc3\xb6\xc3\x9fe","x,y"\r\n"two\nlines",a";b\r\n'
+        b'"two\nlines","two\nlines"\r\n"two\nlines",a;b\r\n"two\nlines",Mouse\r\n',
+        "line 7 has a quote in a value that doesn't start with one: 'lines\",a\";b'",
+    ),
+    (
+        b'"h0","h1","h2",h3\nGr\xc3\xb6\xc3\x9fe,a;b,"say ""hi""","tab\there"\ntab\there,24 inch,,a;b\n"two\nlines",24 inch,Pad,\n'
+        b'"two\nlines",Pad,ta"b\there,"12,50"\n"two\nlines","say ""hi""","","two\nlines"\n',
+        "line 7 has a quote in a value that doesn't start with one: 'lines\",Pad,ta\"b\there,\"12,50\"'",
+    ),
+]
+
+
+@pytest.mark.parametrize(("data", "message"), MIXED, ids=["comma, CRLF", "comma, LF"])
+def test_a_quote_out_of_place_that_mixes_lines_stops_the_import(act, tmp_path, data, message):
+    """These files were read without a message, and parts of other lines went into one value
+    ('a";b\\r\\n"two', then a value 'lines"'): Polars took a quote out of place for the start of a
+    value in quotes. Such a value is not in the file as a value in quotes: the import stops with the
+    line of the quote, as it does when Polars can't read the file."""
+    (tmp_path / "q.csv").write_bytes(data)
+    with pytest.raises(ActionError, match=f"^Could not read q\\.csv: {re.escape(message)}\\. In a CSV file, such a value is in quotes"):
+        act("csv.import", None, {"file": str(tmp_path / "q.csv")})
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder" / "q.csv").write_bytes(data)
+    with pytest.raises(ActionError, match=r"^Could not read q\.csv: line 7 has a quote"):
+        act("csv.import", None, {"source": "folder", "folder": str(tmp_path / "folder")})
+
+
+@pytest.mark.parametrize(
+    ("data", "rows"),
+    [
+        (b'Name;Note;Price\nAnna;"two\nlines";1\nBen;"x";2\n', [("Anna", "two\nlines", "1"), ("Ben", "x", "2")]),
+        (b'Name;Note;Price\r\nAnna;"two\r\nlines";1\r\nBen;"x";2\r\n', [("Anna", "two\r\nlines", "1"), ("Ben", "x", "2")]),
+        (b'Name;Address\nAnna;"Street 1;\nBerlin"\nBen;"Street 2;\nK\xc3\xb6ln"\n', [("Anna", "Street 1;\nBerlin"), ("Ben", "Street 2;\nKöln")]),
+        (b'Name,Address\nAnna,"Street 1,\nBerlin"\nBen,"two\nlines"\nCem,"two\nlines"\n', [("Anna", "Street 1,\nBerlin"), ("Ben", "two\nlines"), ("Cem", "two\nlines")]),
+        (b'Name;Size\nMonitor;"24"" wide\n27"" high"\nMouse;"a ""b"" c\nd"\n', [("Monitor", '24" wide\n27" high'), ("Mouse", 'a "b" c\nd')]),
+        (b'"Name\nfirst";Price\nAnna;1\n', [("Anna", "1")]),
+        (b'Id;Note\r1;"a\rb"\r2;c\r', [("1", "a\nb"), ("2", "c")]),  # line ends of old Macs
+        # a quote out of place that mixes no lines: read as before
+        (b'h0;h1\ntab\there;"two\nlines"\nPad;24 inch\na"Pad;"two\nlines"\n', [("tab\there", "two\nlines"), ("Pad", "24 inch"), ('a"Pad', "two\nlines")]),
+        (b'Name;Size;Note\nMonitor;24";"two\nlines"\nTV;55";x\n', [("Monitor", '24"', "two\nlines"), ("TV", '55"', "x")]),
+        (b'h0;h1;"h2";h3\r\nMouse;"24 inch";tab\there;"a;b"\r\n;12,"50;;"two\nlines"\r\n', [("Mouse", "24 inch", "tab\there", "a;b"), (None, '12,"50', None, "two\nlines")]),
+    ],
+    ids=["LF", "CRLF", "delimiter in it", "comma", "doubled quotes", "column name", "CR", "stray 1", "stray 2", "stray 3"],
+)
+def test_values_of_several_lines_in_quotes_are_read_as_before(act, tmp_path, data, rows):
+    (tmp_path / "m.csv").write_bytes(data)
+    ctx = StubContext()
+    assert act("csv.import", None, {"file": str(tmp_path / "m.csv"), "detect_types": False}, ctx).rows() == rows
+    assert ctx.warnings == []
+
+
+def test_the_check_of_values_of_several_lines_takes_little_time(tmp_path):
+    """Each value of several lines is looked for once, from where the one before it was found: a file
+    of 200,000 of them (and a file without any, or without quotes) takes about as long as before."""
+    from tafl.plugins import csv_files
+
+    line = b'12345;"Some product\nname";99.5;"2025-01-31"\n'
+    data = b"Id;Name;Price;Date\n" + line * 200_000
+    out = pl.read_csv(data, has_header=False, infer_schema=False, separator=";")
+    start = time.perf_counter()
+    assert not csv_files._mixed_lines(data, out)
+    assert time.perf_counter() - start < 1.0
+    plain = b"Id;Name;Price;Date\n" + b'12345;"Some product name";99.5;"2025-01-31"\n' * 200_000
+    out = pl.read_csv(plain, has_header=False, infer_schema=False, separator=";")
+    start = time.perf_counter()
+    assert not csv_files._mixed_lines(plain, out)
+    assert time.perf_counter() - start < 0.3
+
+
 def test_a_quote_that_is_never_closed_is_shown_with_its_line(act, tmp_path):
     """Polars' words were the message, with the rest of the file in them: "could not parse
     `"Mouse;5↵2;Pad;1↵3;Key;2↵` as dtype `str` at column 'column_1' (column number 2)"."""
