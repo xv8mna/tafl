@@ -779,28 +779,37 @@ def test_a_fixed_value_whose_local_time_is_beyond_the_year_9999_stays_text(pc_zo
     assert typed("9999-12-31 14:00+00:00") == dt.datetime(9999, 12, 31, 23, 0)
 
 
-REPEATED = [dt.datetime(2026, 10, 25, 0, 0), dt.datetime(2026, 10, 25, 0, 30), dt.datetime(2026, 10, 25, 1, 0), dt.datetime(2026, 10, 25, 1, 30)]
+#  zone, the local time that the clock change repeats, the moment half an hour before its first pass, its two offsets
+PLACES = {
+    "Berlin": ("Europe/Berlin", "2026-10-25 02:30", dt.datetime(2026, 10, 25, 0, 0), "+02:00", "+01:00"),
+    "New York": ("America/New_York", "2026-11-01 01:30", dt.datetime(2026, 11, 1, 5, 0), "-04:00", "-05:00"),
+}
 
 
+@pytest.mark.parametrize("place", list(PLACES))
 @pytest.mark.parametrize(
     ("value", "moment"),
     [
-        ("=TIMESTAMPTZ '2026-10-25 00:30:00+00'", 1),  # =NOW() at that moment: the first 02:30 in Berlin
-        ("=TIMESTAMPTZ '2026-10-25 01:30:00+00'", 3),  # the second 02:30
-        ("=CAST('2026-10-25 02:30:00+02:00' AS TIMESTAMPTZ)", 1),
-        ("2026-10-25 02:30+02:00", 1),  # a fixed value with its offset
-        ("2026-10-25 02:30+01:00", 3),
-        ("2026-10-25 02:30", 3),  # without a zone: the second, as formulas read it (as before)
-        ("=TIMESTAMP '2026-10-25 02:30:00'", 3),
+        ("=TIMESTAMPTZ '{local}:00{first}'", 1),  # =NOW() at that moment: the first of the two
+        ("=TIMESTAMPTZ '{local}:00{second}'", 3),  # the second
+        ("=CAST('{local}:00{first}' AS TIMESTAMPTZ)", 1),
+        ("{local}{first}", 1),  # a fixed value with its offset
+        ("{local}{second}", 3),
+        ("{local}", 3),  # without a zone: the second, as formulas read it (as before)
+        ("=TIMESTAMP '{local}:00'", 3),
     ],
 )
-def test_a_date_time_parameter_in_the_hour_that_the_clock_change_repeats_keeps_its_moment(pc_zone, registry, tmp_path, value, moment):
+def test_a_date_time_parameter_in_the_hour_that_the_clock_change_repeats_keeps_its_moment(pc_zone, registry, tmp_path, place, value, moment):
     """On a PC in Berlin the clock goes back from 03:00 to 02:00 on 2026-10-25, so 02:30 happens
     twice. =NOW() in the first of the two passes was read as the second in Filter rows, Fill empty
     values and Replace (one hour late); it is that moment now. Texts, SQL and formulas get the local
-    time as before: a formula reads it as the second pass."""
-    pc_zone("Europe/Berlin")
-    at = pl.Series([*REPEATED, None], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
+    time as before: a formula reads it as the second pass. (New York: a zone other than this PC's,
+    so that the whole calculation is seen to use the clock of the formulas.)"""
+    zone, local, start, first, second = PLACES[place]
+    value = value.format(local=local, first=first, second=second)
+    pc_zone(zone)
+    repeated = [start + dt.timedelta(minutes=30 * k) for k in range(4)]  # rows 1 and 3: the first and the second pass
+    at = pl.Series([*repeated, None], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
     pl.DataFrame({"N": [0, 1, 2, 3, None], "At": at}).write_parquet(tmp_path / "times.parquet")
     project = Project(name="Repeated", parameters=[Parameter("Cut", value)])
     project.path = tmp_path / "repeated.tafl"
@@ -817,16 +826,16 @@ def test_a_date_time_parameter_in_the_hour_that_the_clock_change_repeats_keeps_i
         project.add_step(table, "parquet.import", {"file": "times.parquet"})
         project.add_step(table, action, params)
     engine = Engine(project, registry)
-    assert plain(engine.parameter_values()["Cut"]) == dt.datetime(2026, 10, 25, 2, 30)
+    assert plain(engine.parameter_values()["Cut"]) == dt.datetime.fromisoformat(local)
     assert engine.evaluate("Before").df["N"].to_list() == list(range(moment))
     assert engine.evaluate("Equal").df["N"].to_list() == [moment]
-    assert engine.evaluate("Fill").df["At"][4] == REPEATED[moment].replace(tzinfo=dt.UTC)
+    assert engine.evaluate("Fill").df["At"][4] == repeated[moment].replace(tzinfo=dt.UTC)
     assert engine.evaluate("Find").df["At"].dt.year().to_list() == [2000 if n == moment else 2026 for n in range(4)] + [None]
-    assert engine.evaluate("Formula").df["N"].to_list() == [0, 1, 2]  # TIMESTAMP '2026-10-25 02:30:00': the second
-    shown = "2026-10-25 02:30:00" if value.startswith("=") else value  # a fixed value as it was written
+    assert engine.evaluate("Formula").df["N"].to_list() == [0, 1, 2]  # TIMESTAMP '… 02:30:00': the second
+    shown = f"{local}:00" if value.startswith("=") else value  # a fixed value as it was written
     assert engine.evaluate("Text").df["Label"][0] == f"Cut {shown}"
-    assert fill_sql("{Cut}", engine.parameter_values()) == "'2026-10-25 02:30:00'"
-    assert fill_formula("{Cut}", engine.parameter_values()) == "TIMESTAMP '2026-10-25 02:30:00'"
+    assert fill_sql("{Cut}", engine.parameter_values()) == f"'{local}:00'"
+    assert fill_formula("{Cut}", engine.parameter_values()) == f"TIMESTAMP '{local}:00'"
 
 
 def test_the_two_moments_of_a_repeated_time_are_two_cache_keys(pc_zone):
