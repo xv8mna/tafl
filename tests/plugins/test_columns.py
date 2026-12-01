@@ -625,6 +625,8 @@ def test_times_to_text_with_a_format(act, fmt, texts):
         ("%+", "the format '%+' writes a time zone, but a time has none"),
         ("%H:%M %Q", "times can't be written with the format '%H:%M %Q'"),
         ("%H:%M %", "times can't be written with the format '%H:%M %'"),
+        ("%v", "the format '%v' writes a part of a date, but a time has none"),  # d-mmm-yyyy
+        ("Q%q", "the format 'Q%q' writes a part of a date, but a time has none"),  # the quarter
     ],
 )
 def test_times_to_text_with_a_format_for_dates_stops_the_step(act, fmt, problem):
@@ -717,6 +719,20 @@ def test_dates_to_text_write_letters_of_other_scripts_in_quotes(act, fmt, text):
     """As Excel's own formats write them; without quotes they stop the step, as other letters."""
     moments = pl.DataFrame({"When": [dt.datetime(2025, 12, 31, 8, 30, 15)]})
     assert change(act, moments, "When", "text", fmt).to_list() == [text]
+
+
+def test_times_to_text_with_a_code_that_polars_doesnt_know_print_no_crash(act, capfd, monkeypatch):
+    """Polars crashes at such a code on times (the step stopped plainly, but the crash was printed,
+    e.g. in a console that runs a project): the format is tried on a date-time first, where Polars
+    stops without a crash."""
+    from tafl.plugins import columns
+
+    monkeypatch.setattr(columns, "_TIME_FORMATS", {})  # each format is tried again
+    times = pl.DataFrame({"T": [dt.time(8, 30)]})
+    for fmt in ("%H:%M %Q", "%H:%M %E", "%H:%M %"):
+        with pytest.raises(ActionError, match=rf"^T: times can't be written with the format '{re.escape(fmt)}'\. Use codes"):
+            change(act, times, "T", "text", fmt)
+    assert "panicked" not in capfd.readouterr().err
 
 
 def test_the_zone_name_alone_writes_no_part_of_a_date(act):

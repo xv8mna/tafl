@@ -454,7 +454,8 @@ def _format_check(fmt: str, dates: bool, zone: str | None) -> tuple[str, bool]:
 # Two times of day that differ in every part that a time format writes, also in AM/PM
 _TIME_SAMPLES = pl.Series(["04:05:06.789012345", "17:16:17.891234567"]).str.to_time("%H:%M:%S%.f")
 _TIME_FORMATS: dict[str, str] = {}  # the time formats checked so far, with their problem ("" for none)
-_DATE_CODES = set("YymbBhdeaAjDFxcUWVGguwCs")  # strftime's letters for parts of a date (%m is the month, %M the minutes; %s since 1970)
+# strftime's letters for parts of a date (%m is the month, %M the minutes; %s since 1970, %q the quarter, %v d-mmm-yyyy)
+_DATE_CODES = set("YymbBhdeaAjDFxcUWVGguwCsqv")
 _ZONE_CODES = set("Zz:+")  # %Z, %z, %:z and %+ write a time zone or its offset
 
 
@@ -487,9 +488,10 @@ def _time_format_check(fmt: str) -> str:
         )
     if any(digits not in ("3", "6", "9") for digits in re.findall(r"%\.?([0-9])f", code)):  # Polars crashes on times
         return f"times can't be written with the format '{fmt}': use .000, .000000 or .000000000 for fractions of a second"
-    try:
+    try:  # first on a date-time: there, Polars stops at a code it doesn't know (%Q); on times it crashes and prints it
+        _SAMPLES.head(1).dt.strftime(code)
         texts = _TIME_SAMPLES.dt.strftime(code).to_list()
-    except (pl.exceptions.PolarsError, pl.exceptions.PanicException):  # Polars crashes at a code it doesn't know (%Q)
+    except (pl.exceptions.PolarsError, pl.exceptions.PanicException):  # PanicException: a crash on times all the same
         return f"times can't be written with the format '{fmt}'. {use}"
     if texts[0] == texts[1]:
         return f"the format '{fmt}' writes no part of a time. {use}"
