@@ -91,6 +91,11 @@ def test_detected_date_times_keep_digits_below_a_microsecond():
     out, warnings = detect("2025-01-01 08:30:00.000000001999", "2025-01-01 08:30:00.000000002")
     assert out.cast(pl.Int64).to_list() == [second * 10**9 + 1, second * 10**9 + 2]
     assert warnings == ["When: the digits below a nanosecond were cut, e.g. in '2025-01-01 08:30:00.000000001999'"]
+    # nanoseconds are taken in from 1677-09-22 to 2262-04-10: on the day before or after, microseconds
+    assert detect("2262-04-10 23:59:59.999999999", "1677-09-22 00:00:00.000000001")[0].dtype == pl.Datetime("ns")
+    for edge in ("2262-04-11 00:00:00", "1677-09-21 23:59:59"):
+        out, warnings = detect("2025-01-01 08:30:00.000000001", edge)
+        assert out.dtype == pl.Datetime("us") and warnings[0].startswith("When: the digits below a microsecond were cut")
 
 
 _WIDE_NANOSECONDS = """

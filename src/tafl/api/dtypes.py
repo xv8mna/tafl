@@ -894,9 +894,9 @@ def _in_years(s: pl.Series, text: pl.Series, parsed: pl.Series, warn: Callable[[
 
 _BELOW_MICROSECONDS = r"\.[0-9]{6}[0-9]*[1-9]"  # a fraction of a second with digits below a microsecond
 _BELOW_NANOSECONDS = r"\.[0-9]{9}[0-9]*[1-9]"
-# Nanoseconds reach from 1677-09-21 to 2262-04-11 (Int64): those date-times as microseconds, with
-# room for the digits below them
-_NANOSECOND_YEARS = 9_223_372_036_854_774
+# Nanoseconds reach from 1677-09-21 to 2262-04-11 (Int64), and Tafl takes them in from 1677-09-22
+# to 2262-04-10 (DuckDB keeps the ends for -infinity and infinity: ranges.NANOSECONDS), in microseconds
+_NANOSECOND_YEARS = (-9_223_286_400_000_000, 9_223_286_399_999_999)
 
 
 def _with_nanoseconds(
@@ -907,7 +907,7 @@ def _with_nanoseconds(
     the microseconds, and ``warn`` is told. Polars doesn't refuse a date-time beyond those years as
     nanoseconds: it would give another one, so the years are checked first."""
     micros = parsed.cast(pl.Int64)
-    if -_NANOSECOND_YEARS <= micros.min() and micros.max() <= _NANOSECOND_YEARS:
+    if _NANOSECOND_YEARS[0] <= micros.min() and micros.max() <= _NANOSECOND_YEARS[1]:
         exact = _apply(text, _datetime_expr(_VALUE, fmt, "ns"))
         if exact.null_count() == text.null_count():
             cut = values.filter(values.str.contains(_BELOW_NANOSECONDS))
