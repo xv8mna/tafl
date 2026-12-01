@@ -136,17 +136,18 @@ def check_values(s: pl.Series, column: str | None = None) -> pl.Series:
     """``check_frame`` for the values of one column that a step made (a formula's, Change type's,
     a filled or replaced column): an OutsideRange for dates beyond the years 1 to 9999 and time
     spans beyond 10,000 years; date-times in nanoseconds beyond 1677-09-22 to 2262-04-10 become
-    microseconds. ``column``: the column's name in a message (else the Series' own)."""
+    microseconds. ``column``: the column's name in a message (None: the message names none,
+    e.g. for a formula's result)."""
     if s.dtype not in (pl.Date, pl.Datetime, pl.Duration):
         return s
     physical = s.to_physical()
-    fitted = _fitted(s, s.name if column is None else column, physical.min(), physical.max(), cuttable=False)
+    fitted = _fitted(s, column, physical.min(), physical.max(), cuttable=False)
     return s if fitted is None else fitted.alias(s.name)
 
 
 def _fitted(
     values: pl.Series,
-    name: str,
+    name: str | None,
     low: int | None,
     high: int | None,
     *,
@@ -170,7 +171,7 @@ def _fitted(
 
 def _dates(
     values: pl.Series,
-    name: str,
+    name: str | None,
     low: int,
     high: int,
     *,
@@ -242,7 +243,7 @@ def _local_limit(dtype: pl.DataType, local: int) -> int:
     return local
 
 
-def _dates_message(name: str, dtype: pl.DataType, example: int, count: int, *, cuttable: bool) -> str:
+def _dates_message(name: str | None, dtype: pl.DataType, example: int, count: int, *, cuttable: bool) -> str:
     """The message for ``count`` dates or date-times of a column outside the years 1 to 9999, with
     the first one (physical: in UTC for a column with a time zone)."""
     kind = "dates" if dtype == pl.Date else "date-times"
@@ -253,13 +254,18 @@ def _dates_message(name: str, dtype: pl.DataType, example: int, count: int, *, c
         shown = f"{local} in {zone} ({shown} in UTC)" if local else f"{shown} in UTC"
     values = f"{count:,} value{'s are' if count != 1 else ' is'}"
     where = f", in the local time of its time zone ({zone})" if zone else ""
-    message = f"Column “{name}”: {values} outside the {kind} that Tafl takes in, the years {FIRST_YEAR} to {LAST_YEAR}{where}: e.g. {shown}"
+    message = f"{_subject(name)}{values} outside the {kind} that Tafl takes in, the years {FIRST_YEAR} to {LAST_YEAR}{where}: e.g. {shown}"
     if cuttable:
         message += (
             f". The step's setting “Values outside Tafl's ranges” can cut them to {_end_text(dtype, False)} and "
             f"{_end_text(dtype, True)}"
         )
     return message
+
+
+def _subject(name: str | None) -> str:
+    """The start of a message about the values of a column: "Column “Due”: ", or nothing."""
+    return f"Column “{name}”: " if name is not None else ""
 
 
 def _local_text(physical: int, dtype: pl.DataType) -> str | None:
@@ -290,7 +296,7 @@ def _end_text(dtype: pl.DataType, last: bool) -> str:
     return "9999-12-31 23:59:59." + "9" * {"ms": 3, "us": 6, "ns": 9}[dtype.time_unit]
 
 
-def _nanoseconds(values: pl.Series, name: str, low: int, high: int) -> pl.Series | None:
+def _nanoseconds(values: pl.Series, name: str | None, low: int, high: int) -> pl.Series | None:
     """For a column of date-times in nanoseconds: None when all are from 1677-09-22 to
     2262-04-10; else the column in microseconds, when none of its values has digits below a
     microsecond; else an OutsideRange."""
@@ -301,7 +307,8 @@ def _nanoseconds(values: pl.Series, name: str, low: int, high: int) -> pl.Series
     if finer.len():
         beyond = physical.filter((physical < NANOSECONDS[0]) | (physical > NANOSECONDS[1]))
         raise OutsideRange(
-            f"Column “{name}” holds date-times in nanoseconds, which Tafl takes in from 1677-09-22 to 2262-04-10, and "
+            f"{f'Column “{name}”' if name is not None else 'The result'} holds date-times in nanoseconds, which Tafl takes in "
+            "from 1677-09-22 to 2262-04-10, and "
             f"{beyond.len():,} {'is' if beyond.len() == 1 else 'are'} beyond (e.g. {text_of(beyond[0], values.dtype)}); in "
             f"microseconds, which reach further, {finer.len():,} value{'s' if finer.len() != 1 else ''} would lose "
             f"{'its' if finer.len() == 1 else 'their'} digits below a microsecond (e.g. {text_of(finer[0], values.dtype)})"
@@ -309,7 +316,7 @@ def _nanoseconds(values: pl.Series, name: str, low: int, high: int) -> pl.Series
     return values.dt.cast_time_unit("us")
 
 
-def check_spans(values: pl.Series, name: str, low: int | None = None, high: int | None = None) -> None:
+def check_spans(values: pl.Series, name: str | None, low: int | None = None, high: int | None = None) -> None:
     """For a column of time spans: at most 10,000 years either way (``low`` and ``high``: its
     lowest and highest physical values, if they are known)."""
     if values.dtype != pl.Duration:
@@ -329,7 +336,7 @@ def check_spans(values: pl.Series, name: str, low: int | None = None, high: int 
     example = pl.select(text_expr(pl.lit(values.filter(beyond).head(1)), values.dtype)).item()
     count = int(beyond.sum())
     raise OutsideRange(
-        f"Column “{name}”: {count:,} time span{'s are' if count != 1 else ' is'} longer than the 10,000 years that Tafl "
+        f"{_subject(name)}{count:,} time span{'s are' if count != 1 else ' is'} longer than the 10,000 years that Tafl "
         f"takes in (at most {SPAN_DAYS:,} days either way), e.g. {example}"
     )
 
@@ -394,9 +401,9 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     return frame.select((big | small).fill_null(False).alias(texts.name)).to_series()
 
 
-def typed_float_problem(text: str, number: float | None, column: str) -> str | None:
-    """For one number typed in a setting (``number``: its decimal number): the message when it
-    is beyond decimal numbers, else None."""
+def typed_float_problem(text: str, number: float | None, column: str | None) -> str | None:
+    """For one number typed in a setting (``number``: its decimal number) for the column
+    ``column`` (None: no column): the message when it is beyond decimal numbers, else None."""
     if number is None:
         return None
     if not floats_outside(pl.Series([text]), pl.Series([number], dtype=pl.Float64))[0]:
@@ -404,35 +411,36 @@ def typed_float_problem(text: str, number: float | None, column: str) -> str | N
     return float_problem(text.strip(), number, column)
 
 
-def float_problem(text: str, number: float, column: str, count: int = 1) -> str:
+def float_problem(text: str, number: float, column: str | None, count: int = 1) -> str:
     """The message for numbers beyond decimal numbers: ``text`` the first, ``count`` of them."""
     what = f"'{text}'" if count == 1 else f"{count:,} values, e.g. '{text}',"
-    if number != number or abs(number) == float("inf"):
-        verb = "is" if count == 1 else "are"
-        return f"{what} {verb} too big for a decimal number (column '{column}'): decimal numbers reach up to {FLOAT_LARGEST!r}"
     verb = "is" if count == 1 else "are"
+    where = f" (column '{column}')" if column is not None else ""
+    if number != number or abs(number) == float("inf"):
+        return f"{what} {verb} too big for a decimal number{where}: decimal numbers reach up to {FLOAT_LARGEST!r}"
     return (
-        f"{what} {verb} too close to 0 for a decimal number (column '{column}'): a value other than 0 needs to be at least "
+        f"{what} {verb} too close to 0 for a decimal number{where}: a value other than 0 needs to be at least "
         f"{FLOAT_SMALLEST!r}"
     )
 
 
-def typed_digits_problem(text: str, number: float | None, column: str, decimal: str) -> str | None:
-    """For one number typed in a setting that is compared with (or written into) a column of
-    decimal numbers: the message when its decimal number ``number`` doesn't keep its digits (a
-    decimal number keeps about 15), else None."""
-    from .dtypes import float_loses_digits, plain_numbers, text_expr
+def typed_digits_problem(text: str, number: float | None, column: str | None, decimal: str) -> str | None:
+    """For one number typed in a setting that is compared with (or written into) the column
+    ``column`` of decimal numbers (None: a value of its own): the message when its decimal number
+    ``number`` doesn't keep its digits (a decimal number keeps about 15), else None."""
+    from .dtypes import plain_numbers, text_expr
 
     if number is None or number != number or abs(number) == float("inf"):
         return None
-    plain = plain_numbers(pl.Series([text.strip()]), decimal)
-    if not float_loses_digits(plain, ".")[0]:
+    plain = plain_numbers(pl.Series([text.strip()]), decimal)[0]
+    try:  # the digits as typed, and those of the shortest text of its decimal number (1.7976931348623157e308 keeps them)
+        if plain is None or Decimal(plain) == Decimal(repr(number)):
+            return None
+    except ArithmeticError:  # no number after all
         return None
     shown = pl.select(text_expr(pl.lit(number, dtype=pl.Float64), pl.Float64)).item()
-    return (
-        f"'{text.strip()}' has more digits than a decimal number keeps (about 15), so in column '{column}' it would be "
-        f"{shown}"
-    )
+    where = f"in column '{column}' " if column is not None else ""
+    return f"'{text.strip()}' has more digits than a decimal number keeps (about 15), so {where}it would be {shown}"
 
 
 # --- exact decimals -------------------------------------------------------------------------------------

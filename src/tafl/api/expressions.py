@@ -34,6 +34,7 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
+from . import ranges
 from .dtypes import float_loses_digits, normalize, text_expr
 from .errors import ActionError
 from .files import _new_scratch_folder
@@ -106,7 +107,14 @@ _FRAME = "__frame"  # the data of a formula that is calculated on a table (see _
 # The rows of one part of a result, as DuckDB makes them. Each part keeps room for the rows asked
 # for, so DuckDB's default of a million makes a column hold 8 MB per part, however few rows it has.
 _PART_ROWS = 122_880
-_SAFE = {"enable_external_access": False, "autoinstall_known_extensions": False, "autoload_known_extensions": False}
+# Locked down (see _connection); a formula nested deeper than ranges.FORMULA_DEPTH levels stops before
+# DuckDB works on it: Python 3.12 ended the program at about 870 levels (DuckDB's own default is 1,000)
+_SAFE = {
+    "enable_external_access": False,
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": False,
+    "max_expression_depth": ranges.FORMULA_DEPTH,
+}
 # DuckDB's settings and catalog: no use in a formula, and they show paths of this computer. The
 # same for functions that run or plan a text as a query (what it calls can't be seen) and for
 # those that would stay in force for the formulas of the next project.
@@ -130,6 +138,15 @@ _TOO_LONG = (
     "the result needs more than 38 digits, decimal places included, more than an exact number holds. "
     "For a decimal number (about 15 digits) write CAST(... AS DOUBLE)"
 )
+# DuckDB's messages for a whole-number result beyond its type, and the type's name and highest number
+_WHOLE_OVERFLOW = re.compile(r"Overflow in (?:addition|subtraction|multiplication|division) of (U?INT(?:8|16|32|64))\b")
+_WHOLE_TYPES = {
+    "INT8": ("TINYINT", 2**7 - 1), "INT16": ("SMALLINT", 2**15 - 1), "INT32": ("INTEGER", 2**31 - 1), "INT64": ("BIGINT", 2**63 - 1),
+    "UINT8": ("UTINYINT", 2**8 - 1), "UINT16": ("USMALLINT", 2**16 - 1), "UINT32": ("UINTEGER", 2**32 - 1), "UINT64": ("UBIGINT", 2**64 - 1),
+}  # fmt: skip
+_DIVISION = re.compile(r"Overflow in division of (-?\d+) /")
+_ABS = re.compile(r"Overflow on abs\((-?\d+)\)")
+_DEPTH = re.compile(r"Max expression depth limit of \d+ exceeded")
 # DuckDB's messages for a time of day with nanoseconds (TIME_NS) against one without (TIME): a
 # comparison, BETWEEN, COALESCE, GREATEST and LEAST, + INTERVAL, DATE + time
 _TIME_MIX = re.compile(  # not TIME WITH TIME ZONE (TIMETZ), for which a CAST AS TIME doesn't help
@@ -402,33 +419,49 @@ def _with_row_number(df: pl.DataFrame, formula: str) -> pl.DataFrame:
 
 
 def evaluate(
-    df: pl.DataFrame, formula: str, *, condition: bool = False, warn: Callable[[str], None] | None = None
+    df: pl.DataFrame,
+    formula: str,
+    *,
+    condition: bool = False,
+    warn: Callable[[str], None] | None = None,
+    exact: bool = False,
 ) -> pl.Series:
     """Evaluate a formula for every row; returns one value per row, in row order. With
     ``condition``, the result must be true or false. A result of exact decimals with decimal
     places becomes decimal numbers, which keep about 15 digits: ``warn`` is told when values lose
     digits that way, and when the formula has a date-time in quotes and reads a column with
-    another time zone than this PC's (it reads the date-time in this PC's zone)."""
+    another time zone than this PC's (it reads the date-time in this PC's zone); with ``exact`` (for
+    a value that decides which rows match, as a parameter's) such a result stops the formula. A
+    formula or a result beyond Tafl's ranges stops too (``tafl.api.ranges``): a formula of more than
+    a million characters or nested too deeply, a number written with more than 38 digits, whole
+    numbers of more than 38 digits, dates beyond the years 1 to 9999."""
     scope = _split.set({})
     try:
-        return _evaluate(df, formula, condition=condition, warn=warn)
+        return _evaluate(df, formula, condition=condition, warn=warn, exact=exact)
     finally:
         _split.reset(scope)
 
 
-def _evaluate_zoned(df: pl.DataFrame, formula: str) -> pl.Series:
+def _evaluate_zoned(df: pl.DataFrame, formula: str, exact: bool = False) -> pl.Series:
     """``evaluate``, in which a result with a time zone (NOW()) stays one, in UTC: the moments,
     which a date-time parameter keeps (see ``_local_time``). Through ``evaluate`` itself, as any
-    formula."""
+    formula; ``exact`` as there."""
     scope = _zoned.set(True)
     try:
-        return evaluate(df, formula)
+        return evaluate(df, formula, exact=exact)
     finally:
         _zoned.reset(scope)
 
 
-def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable[[str], None] | None = None) -> pl.Series:
+def _evaluate(
+    df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable[[str], None] | None = None, exact: bool = False
+) -> pl.Series:
     """``evaluate``, in which each formula is split into tokens once."""
+    if len(formula) > ranges.FORMULA_CHARACTERS:  # before any work: a formula is read several times
+        raise ranges.OutsideRange(
+            f"Formula error: the formula has {len(formula):,} characters, more than the {ranges.FORMULA_CHARACTERS:,} that "
+            f"Tafl takes in: {ranges.SPLIT}, or into several formulas"
+        )
     if not formula or all(t.kind in ("space", "comment") for t in tokenize(formula)):
         raise ActionError("The formula is empty")
     from .parameters import left_in_formula
@@ -445,6 +478,7 @@ def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable
     body = translate(formula, row_number=not table)
     _check_calls(formula)
     _check_names(formula, df.columns)
+    _check_numbers(formula)
     con = _connection()
     exact_times = "time_ns" in {_fold(formula[t.start : t.end]) for t in tokenize(formula) if t.kind == "word"}
     parsed: list[dict] = []
@@ -479,7 +513,9 @@ def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable
             "The formula must give one value per row. For totals use the Aggregate action, "
             "or a window function such as SUM([Amount]) OVER ()."
         )
-    if warn is not None and isinstance(values.dtype, pl.Decimal) and values.dtype.scale:
+    if exact and isinstance(values.dtype, pl.Decimal) and values.dtype.scale:
+        _stop_rounded(values, formula)
+    elif warn is not None and isinstance(values.dtype, pl.Decimal) and values.dtype.scale:
         _warn_rounded(values, warn)
     elif warn is not None and values.dtype.is_float():  # DuckDB divides and averages exact decimals as decimal numbers
         for name, dtype in df.schema.items():
@@ -487,7 +523,45 @@ def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable
                 _warn_read_rounded(df[name], name, warn)
     if warn is not None:  # the frame has the columns that the formula names (all for COLUMNS(*) and such)
         _warn_zones(frame, formula, reads, warn)
-    return normalize(values)
+    result = normalize(values)
+    if result.dtype == pl.String and values.dtype != pl.String:  # whole numbers of more than 38 digits (Tafl's range)
+        raise ranges.OutsideRange(f"Formula error: {_TOO_LONG}\nFormula: {formula}")
+    if _zoned.get() and result.dtype in (pl.Date, pl.Datetime):  # a parameter's: its own check says it as a parameter's
+        return result  # value, by its moment in UTC (see core.parameters._outside_years)
+    try:
+        return ranges.check_values(result)  # dates of the years 1 to 9999, nanoseconds within their days
+    except ranges.OutsideRange as e:
+        raise ranges.OutsideRange(f"Formula error: {e}\nFormula: {formula}") from None
+
+
+def _stop_rounded(values: pl.Series, formula: str) -> None:
+    """For a value that decides which rows match (a parameter's): exact decimals that a decimal
+    number doesn't keep stop the formula, with one of them and what it would become."""
+    lost = float_loses_digits(values)
+    if lost.any():
+        exact = values.filter(lost).head(1)
+        rounded = pl.select(text_expr(pl.lit(exact.cast(pl.Float64)), pl.Float64)).item()
+        raise ranges.OutsideRange(
+            f"Formula error: the result {_exact_text(exact[0])} has more digits than a decimal number keeps (about 15), so it "
+            f"would be {rounded}. ROUND(..., 2) or fewer digits keeps it a decimal number, CAST(... AS VARCHAR) makes it text"
+            f"\nFormula: {formula}"
+        )
+
+
+def _check_numbers(formula: str) -> None:
+    """A number written in a formula with more than 38 digits, decimal places included (without
+    an exponent), stops it: DuckDB would make it a decimal number of about 15 digits, and
+    compare it so (...003.02 would equal ...002.02)."""
+    for token in tokenize(formula):
+        if token.kind != "number":
+            continue
+        text = formula[token.start : token.end]
+        if "e" not in text.lower() and (digits := ranges.literal_digits(text)) > ranges.DECIMAL_DIGITS:
+            shown = text if len(text) <= 60 else text[:59] + "…"
+            raise ranges.OutsideRange(
+                f"Formula error: the number {shown} has {digits:,} digits, more than the 38 of an exact number that Tafl takes "
+                f"in. For a decimal number (about 15 digits) write it with an exponent, e.g. 1.2E36\nFormula: {formula}"
+            )
 
 
 # A date or a date-time as DuckDB reads one from a text, without a time zone (2026-01-01, 2026-01-01 08:30:00.5)
@@ -1491,6 +1565,14 @@ def _clean_error(
             f"Formula error: the whole number {int(too_big.group(1)):,} is too big (at most {2**127 - 1:,}). For a decimal "
             f"number write CAST(... AS DOUBLE)\nFormula: {formula}"
         )
+    if _DEPTH.search(text):  # deeper than ranges.FORMULA_DEPTH
+        return (
+            f"Formula error: the formula is nested too deeply: Tafl takes in {ranges.FORMULA_DEPTH} levels, such as about "
+            f"{ranges.FORMULA_DEPTH} additions in a row or functions inside each other. {ranges.SPLIT[0].upper()}"
+            f"{ranges.SPLIT[1:]}, or into several formulas\nFormula: {formula}"
+        )
+    if whole := _whole_overflow(text):  # a whole-number result beyond its type
+        return f"Formula error: {whole}\nFormula: {formula}"
     # e.g. a result beyond Int64 (an exact decimal) times itself: DuckDB's hint, a cast to a decimal
     # with a smaller scale, doesn't help a whole number. The decimal places count: 12.5 * 10 of two
     # DECIMAL(38,18) needs 36 of them. Not for DECIMAL(18): there DuckDB's hint, a bigger decimal, helps
@@ -1725,6 +1807,31 @@ def _is_date_time(text: str) -> bool:
         except ValueError:
             return False
     return True
+
+
+def _whole_overflow(text: str) -> str | None:
+    """DuckDB's message for a whole-number result beyond its type in plain words: which type,
+    up to which number, and what holds a bigger one. None for other messages."""
+    found = _WHOLE_OVERFLOW.search(text)
+    if found:
+        name, highest = _WHOLE_TYPES[found.group(1)]
+    elif (division := _DIVISION.search(text) or _ABS.search(text)) is not None:  # the lowest number by -1, or its abs
+        name, highest = ("HUGEINT", 2**127 - 1) if abs(int(division.group(1))) > 2**63 else ("BIGINT", 2**63 - 1)
+    elif "Overflow in negation of numeric value" in text:  # -x of the lowest number of its type
+        return (
+            "a whole number can't be made positive: it is the lowest of its type (BIGINT reaches from "
+            f"{-(2**63):,} to {2**63 - 1:,}). For a bigger type write CAST(... AS HUGEINT), for a decimal number "
+            "CAST(... AS DOUBLE)"
+        )
+    else:
+        return None
+    if name == "HUGEINT":
+        return _TOO_LONG
+    bigger = "HUGEINT" if name in ("BIGINT", "UBIGINT") else "BIGINT"
+    return (
+        f"the result is beyond the whole numbers of its type, {name}, which go up to {highest:,}. For bigger whole numbers "
+        f"write CAST(... AS {bigger}), for a decimal number (about 15 digits) CAST(... AS DOUBLE)"
+    )
 
 
 def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str], schema: Mapping[str, pl.DataType]) -> str | None:

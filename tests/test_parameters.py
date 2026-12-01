@@ -457,6 +457,43 @@ def test_problems_with_names_and_overrides():
     ]
 
 
+def test_a_value_that_a_decimal_number_doesnt_keep_is_an_error():
+    """A parameter decides which rows match, in a formula or in SQL: a decimal number keeps about 15
+    digits, and 12345678901234567.25 became 1.2345678901234568e+16 without a word, and a formula
+    of 39 digits became text that the formulas using it stopped at. Both are errors now, also a
+    value beyond decimal numbers (1.0e400 was infinite)."""
+    project = _project(
+        ("Exact", "=12345678901234567.25"),
+        ("Short", "=1234567890123.25"),
+        ("Fixed", "12345678901234567.25"),
+        ("Plain", "0.1"),
+        ("Huge", "1.0e400"),
+        ("Tiny", "1.0e-400"),
+        ("Long", "=CAST('170141183460469231731687303715884105727' AS HUGEINT)"),
+        ("Wide", "=170141183460469231731687303715884105727"),
+        ("Whole", "12345678901234567890"),
+        ("Text", "='12345678901234567.25'"),
+    )
+    found = parameters.values(project)
+    assert found["Exact"] == Failed(
+        "the result 12345678901234567.25 has more digits than a decimal number keeps (about 15), so it would be "
+        "12345678901234568. ROUND(..., 2) or fewer digits keeps it a decimal number, CAST(... AS VARCHAR) makes it text"
+    )
+    assert found["Short"] == 1234567890123.25 and found["Plain"] == Fixed(0.1, "0.1")
+    assert found["Fixed"] == Failed(
+        "'12345678901234567.25' has more digits than a decimal number keeps (about 15), so it would be 12345678901234568. "
+        "Write it with at most 15 digits, or as text with a formula: ='12345678901234567.25'"
+    )
+    assert found["Huge"] == Failed(
+        "'1.0e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308. Write it with at most "
+        "15 digits, or as text with a formula: ='1.0e400'"
+    )
+    assert found["Tiny"].message.startswith("'1.0e-400' is too close to 0 for a decimal number")
+    assert found["Long"].message.startswith("the result needs more than 38 digits, decimal places included")
+    assert found["Wide"].message.startswith("the number 170141183460469231731687303715884105727 has 39 digits")
+    assert found["Whole"] == Fixed(12345678901234567890, "12345678901234567890") and found["Text"] == "12345678901234567.25"
+
+
 def test_a_name_has_at_most_1000_characters():
     """As every name of a project file: one that is longer would not open again."""
     project = _project(("D" * 1000, "1"), ("E" * 1001, "2"))

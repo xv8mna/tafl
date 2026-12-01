@@ -12,12 +12,13 @@ from typing import Any
 
 import polars as pl
 
-from tafl.api import ActionError, Cancelled, P, dtypes, expressions
+from tafl.api import ActionError, Cancelled, P, dtypes, expressions, ranges
 from tafl.api.parameters import (
     NAME,
     PLACE,
     DateTimeText,
     Failed,
+    Fixed,
     _fixed_all,
     as_text,
     fill_formula,
@@ -92,13 +93,14 @@ def written(project: Project) -> dict[str, Any]:
 def _fixed_values(texts: Sequence[str]) -> dict[str, Any]:
     """Fixed values (text -> its ``Fixed``), with one query for all the date-times with a time zone
     among them: one each took about 1.3 ms. A date-time with digits below a microsecond is a
-    Failed: a date-time parameter keeps microseconds."""
+    Failed: a date-time parameter keeps microseconds; so is a value beyond Tafl's ranges
+    (``_in_range``)."""
     found: dict[str, Any] = {}
     for text, value in zip(texts, _fixed_all(texts), strict=True):
         if isinstance(value.value, dt.datetime) and _below_microseconds(value.text):
             found[text] = Failed(f"'{value.text}' has {_KEEPS}: write at most 6 digits after the seconds")
         else:
-            found[text] = value
+            found[text] = _in_range(value)
     return found
 
 
@@ -328,6 +330,18 @@ def _value(text: str, earlier: Mapping[str, Any], names: Sequence[str], limit: f
     return _calculated(formula, limit)
 
 
+def _in_range(value: Fixed) -> Any:
+    """A fixed value, or a Failed when it is a decimal number beyond decimal numbers (1.0e400
+    is infinite) or one that doesn't keep its digits (12345678901234567.25 would be
+    12345678901234568): in a formula and in SQL the value counts, and decides which rows match."""
+    if isinstance(value.value, float):
+        problem = ranges.typed_float_problem(value.text, value.value, None)
+        problem = problem or ranges.typed_digits_problem(value.text, value.value, None, ".")
+        if problem is not None:
+            return Failed(f"{problem}. Write it with at most 15 digits, or as text with a formula: ='{value.text}'")
+    return value
+
+
 def _calculated(formula: str, limit: float) -> Any:
     """The value of a formula. One that takes longer than ``limit`` seconds is stopped: a timer
     interrupts DuckDB on this thread, again and again until the formula is over (DuckDB forgets
@@ -351,8 +365,9 @@ def _calculated(formula: str, limit: float) -> Any:
     timer = threading.Timer(limit, interrupt)
     timer.daemon = True
     timer.start()
-    try:  # a date-time with a time zone (NOW()) as its moment: a local time alone can be two of them
-        result = expressions._evaluate_zoned(pl.DataFrame({"__one": [0]}), formula)
+    try:  # a date-time with a time zone (NOW()) as its moment: a local time alone can be two of them;
+        # exact: a value that loses digits would compare with other rows
+        result = expressions._evaluate_zoned(pl.DataFrame({"__one": [0]}), formula, exact=True)
     except Exception as e:
         if stopping():
             raise Cancelled() from None

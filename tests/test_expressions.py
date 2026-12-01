@@ -395,7 +395,7 @@ def test_helpful_messages(people):
         expressions.evaluate(people, "REPLICATE('x', 3)")
     with pytest.raises(ActionError, match=r"there is no function TRY_CONVERT: use TRY_CAST"):
         expressions.evaluate(people, "TRY_CONVERT(INT, [Name])")
-    with pytest.raises(ActionError, match=r"^Formula error: Overflow"):  # without DuckDB's "Out of Range Error:"
+    with pytest.raises(ActionError, match=r"^Formula error: the result is beyond the whole numbers of its type, TINYINT, which go up to 127"):
         expressions.evaluate(people, "CAST([Age] AS TINYINT) * 100")
     with pytest.raises(ActionError, match="The formula is empty"):
         expressions.evaluate(people, "-- only a note")
@@ -573,15 +573,16 @@ def test_whole_numbers_of_128_bits():
 
 def test_whole_numbers_beyond_int64_keep_their_digits():
     """DuckDB gives them (HUGEINT, DECIMAL(38,0)) as decimals of 38 digits: they became decimal
-    numbers, rounded beyond 15 digits. They are exact decimals now, or text beyond 38 digits (a
-    HUGEINT can have 39). Results with decimal places stay decimal numbers."""
+    numbers, rounded beyond 15 digits. They are exact decimals now; beyond 38 digits (a HUGEINT can
+    have 39) the formula stops (up to 0.7.0 they became text). Results with decimal places stay
+    decimal numbers."""
     df = pl.DataFrame({"id": pl.Series([2**64, 5, None], dtype=pl.Int128), "n": [1, 2, None]})
     beyond = expressions.evaluate(df, "CAST(9223372036854775807 AS HUGEINT) + [n]")
     assert beyond.dtype == pl.Decimal(38, 0) and beyond.to_list() == [Decimal(2**63), Decimal(2**63 + 1), None]
     assert expressions.evaluate(df, "[id] + 1").to_list() == [Decimal(2**64 + 1), Decimal(6), None]
     assert expressions.evaluate(df, "SUM([id]) OVER ()").to_list() == [Decimal(2**64 + 5)] * 3
-    top = expressions.evaluate(df, "CAST('170141183460469231731687303715884105727' AS HUGEINT) - [n]")
-    assert top.to_list() == ["170141183460469231731687303715884105726", "170141183460469231731687303715884105725", None]
+    with pytest.raises(ActionError, match="^Formula error: the result needs more than 38 digits"):
+        expressions.evaluate(df, "CAST('170141183460469231731687303715884105727' AS HUGEINT) - [n]")
     assert expressions.evaluate(df, "CAST(5 AS HUGEINT) + [n]").dtype == pl.Int64  # as before: they fit
     assert expressions.evaluate(df, "[n] * 1.5").dtype == pl.Float64  # as before: decimal numbers
 
@@ -1016,8 +1017,8 @@ def test_a_sum_beyond_38_digits_stops():
     twice gave a text of 39 digits, while [v] + [v] stopped. Such a sum is calculated again with the
     decimal places that the values use; only when it still needs more than 38 digits does it stop
     (a sum of 6000000000000000000.5 twice with 19 decimal places is a decimal number, as in 0.6.3;
-    so is [v] + [v] of them, which stopped in 0.6.4). Whole numbers of 128 bits keep their 39
-    digits as text, as before."""
+    so is [v] + [v] of them, which stopped in 0.6.4). Whole numbers of 128 bits stop beyond 38
+    digits too (up to 0.7.0 they kept their 39 digits as text)."""
     needs = "the result needs more than 38 digits, decimal places included"
     whole = pl.DataFrame({"v": pl.Series([Decimal(6 * 10**37)] * 2, dtype=pl.Decimal(38, 0))})
     scaled = pl.DataFrame({"v": pl.Series([Decimal("6000000000000000000.5")] * 2, dtype=pl.Decimal(38, 19))})
@@ -1028,7 +1029,8 @@ def test_a_sum_beyond_38_digits_stops():
         assert expressions.evaluate(scaled, formula).to_list() == [pytest.approx(1.2e19)] * 2
     assert expressions.evaluate(whole, "SUM([v]) OVER () - [v]").to_list() == [Decimal(6 * 10**37)] * 2
     wide = pl.DataFrame({"h": pl.Series([6 * 10**37] * 2, dtype=pl.Int128)})
-    assert expressions.evaluate(wide, "SUM([h]) OVER ()").to_list() == [str(12 * 10**37)] * 2
+    with pytest.raises(ActionError, match=needs):
+        expressions.evaluate(wide, "SUM([h]) OVER ()")
 
 
 def test_exact_decimals_of_other_widths_are_calculated_in_38_digits():
@@ -1057,7 +1059,7 @@ def test_unsigned_64_bit_numbers_below_2_63_keep_results_beyond_int64():
     assert expressions.evaluate(df, "[Id] * 2").to_list() == [Decimal(10**19), Decimal(14), None]
     assert expressions.evaluate(df, "[Id] + [Id] + [n]").to_list() == [Decimal(10**19 + 1), Decimal(16), None]
     assert expressions.evaluate(df, "-[Id]").to_list() == [-5 * 10**18, -7, None]
-    with pytest.raises(ActionError, match=r"Overflow in multiplication of INT64"):  # of a signed column: as before
+    with pytest.raises(ActionError, match="beyond the whole numbers of its type, BIGINT"):  # of a signed column
         expressions.evaluate(pl.DataFrame({"x": [5 * 10**18]}), "[x] * 2")
 
 
@@ -2358,3 +2360,90 @@ def test_steps_with_formulas_warn_about_a_typed_date_time(pc_zone, registry, tmp
         result = engine.evaluate(name)
         warnings = [text for kind, text in result.steps[1].messages if kind == "warning"]
         assert len(warnings) == warned and all("[At] is in the time zone UTC" in text for text in warnings), (name, warnings)
+
+
+def test_results_beyond_tafls_ranges_stop_the_formula():
+    """Dates of the years 1 to 9999 (DuckDB goes on to the year 294,247: the grid couldn't show
+    them), whole numbers of up to 38 digits (39 became text), date-times in nanoseconds within
+    1677-09-22 to 2262-04-10 (others become microseconds)."""
+    df = pl.DataFrame({"d": [dt.date(9999, 12, 31), None], "n": [1, 2]})
+    assert expressions.evaluate(df, "[d] + 0").to_list() == [dt.date(9999, 12, 31), None]  # the last day
+    with pytest.raises(ActionError) as stop:
+        expressions.evaluate(df, "[d] + 1")
+    assert str(stop.value) == (
+        "Formula error: 1 value is outside the dates that Tafl takes in, the years 1 to 9999: e.g. 10000-01-01\nFormula: [d] + 1"
+    )
+    with pytest.raises(ActionError, match="outside the date-times that Tafl takes in, the years 1 to 9999: e.g. 0000-12-31 23:59:59"):
+        expressions.evaluate(df, "TIMESTAMP '0001-01-01 00:00:00' - INTERVAL 1 SECOND")
+    with pytest.raises(ActionError, match=r"2 values are outside the date-times .* e\.g\. 294247-01-10 04:00:54\.775807"):
+        expressions.evaluate(df, "CAST('infinity' AS TIMESTAMP)")
+    out = expressions.evaluate(df, "TIMESTAMP_NS '2262-04-11 00:00:00'")  # beyond the days of nanoseconds: microseconds
+    assert out.dtype == pl.Datetime("us") and out.to_list() == [dt.datetime(2262, 4, 11)] * 2
+    with pytest.raises(ActionError) as stop:
+        expressions.evaluate(df, "CAST('170141183460469231731687303715884105727' AS HUGEINT) - [n]")
+    assert str(stop.value).startswith("Formula error: the result needs more than 38 digits, decimal places included")
+    assert expressions.evaluate(df, "CAST('99999999999999999999999999999999999999' AS HUGEINT) - [n]").dtype == pl.Decimal(38, 0)
+
+
+def test_a_number_of_more_than_38_digits_stops_the_formula():
+    """DuckDB reads such a number as a decimal number: = ...003.02 kept the rows whose exact sum was
+    ...002.02, and > ...001.02 kept none. A number with an exponent is a decimal number as written."""
+    df = pl.DataFrame({"v": [Decimal("120000000000000000000000000000000002.02")]}, schema={"v": pl.Decimal(38, 2)})
+    with pytest.raises(ActionError) as stop:
+        expressions.filter_rows(df, "[v] < 1200000000000000000000000000000000003.02")
+    assert str(stop.value).startswith(
+        "Formula error: the number 1200000000000000000000000000000000003.02 has 39 digits, more than the 38 of an exact number "
+        "that Tafl takes in. For a decimal number (about 15 digits) write it with an exponent, e.g. 1.2E36"
+    )
+    assert expressions.filter_rows(df, "[v] = 120000000000000000000000000000000002.02").height == 1  # 38 digits
+    assert expressions.filter_rows(df, "[v] = 120000000000000000000000000000000002.03").height == 0
+    assert expressions.filter_rows(df, "[v] > 1.1E35").height == 1
+    long = "1234567890123456789012345678901234567890"
+    assert expressions.evaluate(df, f"'{long}' || ''").to_list() == [long]  # a text
+    assert expressions.evaluate(df, "0000000000000000000000000000000000000000001 + 1").to_list() == [2]  # zeros in front don't count
+
+
+def test_a_whole_number_beyond_its_type_says_so_plainly():
+    """DuckDB's "Overflow in multiplication of INT64 (...)!" was shown as it is."""
+    df = pl.DataFrame({"n": [2**62, 2]})
+    with pytest.raises(ActionError) as stop:
+        expressions.evaluate(df, "[n] * 4")
+    assert str(stop.value) == (
+        "Formula error: the result is beyond the whole numbers of its type, BIGINT, which go up to 9,223,372,036,854,775,807. "
+        "For bigger whole numbers write CAST(... AS HUGEINT), for a decimal number (about 15 digits) CAST(... AS DOUBLE)\n"
+        "Formula: [n] * 4"
+    )
+    assert expressions.evaluate(df, "CAST([n] AS HUGEINT) * 4").to_list() == [Decimal(2**64), Decimal(8)]
+    with pytest.raises(ActionError, match="its type, INTEGER, which go up to 2,147,483,647. For bigger whole numbers write CAST"):
+        expressions.evaluate(df, "2147483647 * 2")  # numbers written in a formula are INTEGER
+    lowest = "CAST('-170141183460469231731687303715884105728' AS HUGEINT)"
+    with pytest.raises(ActionError, match="^Formula error: the result needs more than 38 digits"):
+        expressions.evaluate(df, f"ABS({lowest})")
+    with pytest.raises(ActionError, match="^Formula error: a whole number can't be made positive: it is the lowest of its type"):
+        expressions.evaluate(df, f"-({lowest})")
+    with pytest.raises(ActionError, match="its type, BIGINT, which go up to"):
+        expressions.evaluate(df, "ABS(CAST(-9223372036854775808 AS BIGINT))")
+
+
+def test_a_formula_of_more_than_a_million_characters_or_nested_too_deeply_stops():
+    """A formula of 900 additions ended Python 3.12 with a stack overflow (DuckDB works on it in the
+    thread's stack); Tafl takes in 800 levels on every version now. A formula of up to a million
+    characters works."""
+    df = pl.DataFrame({"n": [1, 2]})
+    assert expressions.evaluate(df, "[n]" + " " * (1_000_000 - 3)).to_list() == [1, 2]
+    started = time.perf_counter()
+    with pytest.raises(ActionError) as stop:
+        expressions.evaluate(df, "[n]" + " " * (1_000_000 - 2))
+    assert time.perf_counter() - started < 1  # before any work
+    assert str(stop.value) == (
+        "Formula error: the formula has 1,000,001 characters, more than the 1,000,000 that Tafl takes in: split it into several "
+        "steps, or into several formulas"
+    )
+    assert expressions.evaluate(df, "+".join(["[n]"] * 700)).to_list() == [700, 1400]
+    for formula in ("+".join(["[n]"] * 900), "ABS(" * 900 + "[n]" + ")" * 900):
+        with pytest.raises(ActionError) as stop:
+            expressions.evaluate(df, formula)
+        assert str(stop.value).startswith(
+            "Formula error: the formula is nested too deeply: Tafl takes in 800 levels, such as about 800 additions in a row or "
+            "functions inside each other. Split it into several steps, or into several formulas"
+        )
