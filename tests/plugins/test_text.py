@@ -840,13 +840,22 @@ def test_replace_with_digits_that_no_unit_holds_stops(act, unit):
 
 
 def test_replace_with_nanoseconds_in_a_column_with_values_beyond_them_stops(act):
-    """With 08:30:00.0000005 the column would hold nanoseconds, which can't hold its 2300."""
+    """With 08:30:00.0000005 the column would hold nanoseconds, which can't hold its 2300. A column
+    of milliseconds with a value in the year 318,857 can't become microseconds either: Polars can't
+    write such a year, so the message has no example."""
     df = pl.DataFrame({"D": [dt.datetime(2025, 1, 1, 9), dt.datetime(2300, 1, 1)]})
     with pytest.raises(ActionError) as error:
         replace(act, df, ["D"], [("2025-01-01 09:00", "2030-01-01 08:30:00.0000005")], match="whole")
     assert str(error.value) == (
         "Replace with: '2030-01-01 08:30:00.0000005' doesn't fit column 'D': with it the column holds nanoseconds, "
         "which reach only from 1677 to 2262, but it has values beyond them (e.g. 2300-01-01 00:00:00)"
+    )
+    far = pl.DataFrame({"D": pl.Series([10**12, 10**16], dtype=pl.Int64).cast(pl.Datetime("ms"))})
+    with pytest.raises(ActionError) as error:
+        replace(act, far, ["D"], [("", "2030-01-01 08:30:00.0005")], match="whole")
+    assert str(error.value) == (
+        "Replace with: '2030-01-01 08:30:00.0005' doesn't fit column 'D': with it the column holds microseconds, "
+        "but it has values beyond them"
     )
 
 

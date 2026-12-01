@@ -361,6 +361,7 @@ def _new_unit(name: str, dtype: pl.Datetime, pairs, typed) -> tuple[str, str] | 
 
 _UNITS = ("ms", "us", "ns")  # the units of date-times, the coarsest first
 _UNIT_NAMES = {"us": "microseconds", "ns": "nanoseconds"}
+_SHOWN = (-62_135_596_800, 253_402_300_800)  # seconds since 1970 (UTC) of the years 1 to 9999, which Tafl writes
 
 
 def _unit_of(value) -> str:
@@ -393,10 +394,9 @@ def _finer(df: pl.DataFrame, name: str, dtype: pl.Datetime, unit: str, text: str
     values = df.get_column(name).alias("value")  # a fixed name: Polars' Series methods would read ^a.*$ as a pattern
     beyond = values.filter(values.is_not_null() & values.cast(target, strict=False).is_null())
     if beyond.len():
-        try:
-            example = f" (e.g. {pl.select(dtypes.text_expr(pl.lit(beyond.head(1)), dtype)).item()})"
-        except Exception:  # a year far beyond 9999: Polars can't write its text
-            example = ""
+        per_second = 10 ** (3 * _UNITS.index(dtype.time_unit) + 3)  # Polars can't write the text of a year far beyond 9999: it panics
+        shown = beyond.filter(beyond.to_physical().is_between(_SHOWN[0] * per_second, _SHOWN[1] * per_second))
+        example = f" (e.g. {pl.select(dtypes.text_expr(pl.lit(shown.head(1)), dtype)).item()})" if shown.len() else ""
         reach = ", which reach only from 1677 to 2262" if unit == "ns" else ""
         raise ActionError(
             f"Replace with: '{text}' doesn't fit column '{name}': with it the column holds {_UNIT_NAMES[unit]}{reach}, "
