@@ -91,6 +91,10 @@ class MainWindow(QMainWindow):
         self.data_panel.status_message.connect(lambda text: self.statusBar().showMessage(text, 10000))
         self._close_after_run = False  # closing waits for the run to end
         self._going_on_closing = False  # a sheet ended the writing that closing waited for
+        self._closing_timer = QTimer(self)  # closing goes on when no sheet reads and no question is open (_go_on)
+        self._closing_timer.setSingleShot(True)
+        self._closing_timer.setInterval(100)
+        self._closing_timer.timeout.connect(self._go_on)
         self._sheets: list[SheetWindow] = []  # the open sheets
         self._sheet_number = 0
         self.views = QStackedWidget(self)
@@ -813,7 +817,7 @@ class MainWindow(QMainWindow):
             if QApplication.activeModalWidget() is None and not reading:
                 self.close()
             else:
-                QTimer.singleShot(100, self, self._go_on)
+                self._closing_timer.start()
 
     def _closing_stopped(self) -> None:
         """A Cancel: the next closing is a new one, and a sheet that is writing doesn't go on with it."""
@@ -824,7 +828,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         # A click on X during the write that closing waits for belongs to the same closing
-        if not (self._going_on_closing or any(window.busy and window.closes_app for window in self._sheets)):
+        waiting = self._going_on_closing  # (also for a read, see _go_on)
+        if not (waiting or any(window.busy and window.closes_app for window in self._sheets)):
             for window in self._sheets:
                 window.answered_state = None
         if self.session.running:  # closes when the run is over: it may be writing files
@@ -857,6 +862,9 @@ class MainWindow(QMainWindow):
             if not window.may_close(app=True):
                 if window.busy:
                     self.statusBar().showMessage(window.status_text, 10000)
+                    if waiting and not window.writing:  # the read that the closing waits for: it goes on after it
+                        self._going_on_closing = True  # (a second X ended it, and a third one closed)
+                        self._closing_timer.start()
                 else:
                     self._closing_stopped()
                 event.ignore()

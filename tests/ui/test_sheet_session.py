@@ -1654,6 +1654,42 @@ def test_closing_waits_for_a_sheet_that_reads(window, session, add, edit, qtbot,
     qtbot.waitUntil(lambda: "project" in asked, timeout=10_000)
 
 
+def test_a_second_x_during_the_wait_for_a_read_keeps_the_closing(window, session, add, edit, qtbot, monkeypatch):
+    """The closing waits for the read: a click on X meanwhile is refused as before, and the
+    closing goes on after the read. It ended the closing, and a third X closed."""
+    asked = []
+    add("c.csv", "a\tb\n1\t2\n")
+    opened = edit(session.table.steps[0])
+    reading = {"on": True}
+    monkeypatch.setattr(SheetWindow, "busy", property(lambda self: reading["on"]))
+    monkeypatch.setattr(window, "ask_save", lambda reason: asked.append("project") or "discard")
+    window.show()
+    window.go_on_closing()
+    qtbot.wait(150)
+    assert not window.close()  # the second X: the sheet still reads
+    assert window.statusBar().currentMessage() == opened.status_text == "The data is being read: wait a moment."
+    qtbot.wait(250)
+    assert window.isVisible() and not asked
+    reading["on"] = False
+    qtbot.waitUntil(lambda: "project" in asked, timeout=10_000)
+    assert not window.isVisible()
+
+
+def test_a_first_x_during_a_read_stays_refused(window, session, add, edit, qtbot, monkeypatch):
+    """No closing waits then: the window stays, and the sheet says why (as before)."""
+    asked = []
+    add("c.csv", "a\tb\n1\t2\n")
+    edit(session.table.steps[0])
+    reading = {"on": True}
+    monkeypatch.setattr(SheetWindow, "busy", property(lambda self: reading["on"]))
+    monkeypatch.setattr(window, "ask_save", lambda reason: asked.append("project") or "discard")
+    window.show()
+    assert not window.close()
+    reading["on"] = False
+    qtbot.wait(300)
+    assert window.isVisible() and not asked
+
+
 def test_a_sheet_saved_by_hand_during_the_wait_goes_on_with_the_closing(
     window, session, add, edit, qtbot, slow_write, monkeypatch
 ):
