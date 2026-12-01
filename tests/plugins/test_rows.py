@@ -733,8 +733,9 @@ def test_filling_a_column_of_fixed_values_with_another_one_says_which_it_holds(a
 
 
 CATEGORY_VALUES = ["a", "b", None, "c", "a", "A", " ", "10", "9"]
+IN_ORDER = (">", ">=", "<", "<=")
 CATEGORY_CONDITIONS = [
-    *((op, value) for op in ("=", "!=", ">", ">=", "<", "<=") for value in ("A", "a", "x", "B", " ", "9")),
+    *((op, value) for op in ("=", "!=", *IN_ORDER) for value in ("A", "a", "x", "B", " ", "9")),
     ("in", "A;B"), ("in", "x; 10"), ("not_in", "A"), ("not_in", "x;c"),
     ("contains", "A"), ("not_contains", "a"), ("starts", "1"), ("ends", "A"), ("empty", ""), ("not_empty", ""),
 ]  # fmt: skip
@@ -744,13 +745,14 @@ CATEGORY_CONDITIONS = [
 @pytest.mark.parametrize("case_sensitive", [False, True])
 def test_categories_are_compared_as_text(act, dtype, case_sensitive):
     """Columns of categories (a plugin's Categorical or Enum) are text, as the grid shows them, so
-    Filter rows compares them as it compares text. Before, > and < with a value that is not one of
-    an Enum's categories stopped with "InvalidOperationError: conversion from `str` to `enum`
-    failed", an Enum compared in the order of its categories, "Upper/lower case matters" off was
-    ignored (= 'A' kept no 'a'), and a value of nothing but spaces was not empty."""
+    Filter rows compares them as it compares text; only an Enum keeps the order of its values for
+    is greater or less than (see below). Before, "Upper/lower case matters" off was ignored (= 'A'
+    kept no 'a'), and a value of nothing but spaces was not empty."""
     text = pl.DataFrame({"Name": list("abcdefghi"), "V": pl.Series(CATEGORY_VALUES, dtype=pl.String)})
     categories = text.with_columns(pl.col("V").cast(dtype))
     for op, value in CATEGORY_CONDITIONS:
+        if isinstance(dtype, pl.Enum) and op in IN_ORDER:
+            continue
         options = {"case_sensitive": case_sensitive}
         text_ctx, categories_ctx = StubContext(), StubContext()
         expected = act("rows.filter", text, {"conditions": [{"column": "V", "operator": op, "value": value}], **options}, text_ctx)
@@ -761,16 +763,56 @@ def test_categories_are_compared_as_text(act, dtype, case_sensitive):
     assert names(flt(act, categories, ("V", "empty", ""))) == ["c", "g"]
 
 
-def test_an_enum_is_compared_in_the_order_of_its_texts(act):
-    """Not in the order of its categories, which nothing in the window shows: low < medium < high
-    as categories, but high < low < medium as texts, as in a column of text."""
-    df = pl.DataFrame({"Name": list("abcd"), "V": pl.Series(["low", "high", None, "medium"], dtype=pl.Enum(["low", "medium", "high"]))})
-    assert names(flt(act, df, ("V", ">", "low"))) == ["d"]
-    assert names(flt(act, df, ("V", "<=", "LOW"))) == ["a", "b"]
-    assert names(flt(act, df, ("V", ">", "x"))) == []
-    ctx = StubContext()
-    assert names(act("rows.filter", df, {"conditions": [{"column": "V", "operator": ">", "value": "5"}]}, ctx)) == ["a", "b", "d"]
-    assert ctx.warnings and ctx.warnings[0].startswith("Column 'V' holds text, so the condition is greater than '5' compares the texts")
+SIZES = pl.DataFrame({"Name": list("abcde"), "V": pl.Series(["low", "high", None, "medium", "low"], dtype=pl.Enum(["low", "medium", "high"]))})
+
+
+@pytest.mark.parametrize(
+    ("operator", "value", "expected"),
+    [
+        (">", "low", ["b", "d"]),  # as texts, high < low < medium: only medium
+        (">=", "medium", ["b", "d"]),
+        ("<", "high", ["a", "d", "e"]),
+        ("<=", "low", ["a", "e"]),
+        (">", "HIGH", []),  # upper/lower case doesn't matter
+        ("<", "Medium", ["a", "e"]),
+    ],
+)
+def test_an_enum_is_compared_in_the_order_of_its_values(act, operator, value, expected):
+    """An Enum's values have an order of their own, in which Sort sorts them: is greater or less
+    than compares in it. Before, a value that is not one of them stopped with "InvalidOperationError:
+    conversion from `str` to `enum` failed"."""
+    assert names(flt(act, SIZES, ("V", operator, value))) == expected
+    assert names(flt(act, SIZES, ("V", operator, value.lower()), case_sensitive=True)) == expected
+    assert names(act("rows.sort", SIZES, {"by": [{"column": "V", "order": "asc"}]})) == ["a", "e", "d", "b", "c"]  # the same order
+
+
+@pytest.mark.parametrize("operator", IN_ORDER)
+def test_a_value_that_is_not_one_of_an_enums_values_stops_is_greater_or_less_than(act, operator):
+    message = "is not a value of column 'V', which holds only these values, in this order: 'low', 'medium', 'high'"
+    for value, case_sensitive in (("x", False), ("Low", True), ("low ", False), ("", False)):
+        with pytest.raises(ActionError, match=f"^'{re.escape(value)}' {re.escape(message)}$"):
+            flt(act, SIZES, ("V", operator, value), case_sensitive=case_sensitive)
+    many = pl.DataFrame({"V": pl.Series(["v0"], dtype=pl.Enum([f"v{i}" for i in range(12)]))})
+    with pytest.raises(ActionError, match=r"in this order: 'v0', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9' and 2 more$"):
+        flt(act, many, ("V", operator, "x"))
+    both = pl.DataFrame({"Name": list("abc"), "V": pl.Series(["a", "A", "b"], dtype=pl.Enum(["a", "b", "A"]))})
+    with pytest.raises(ActionError) as raised:  # two values when upper/lower case doesn't matter
+        flt(act, both, ("V", operator, "a"))
+    assert str(raised.value) == (
+        "'a' names 2 values of column 'V' when upper/lower case doesn't matter ('a' and 'A'): turn on 'Upper/lower case "
+        "matters' to compare in their order"
+    )
+    assert names(flt(act, both, ("V", operator, "a"), case_sensitive=True)) == {">": ["b", "c"], ">=": ["a", "b", "c"], "<": [], "<=": ["a"]}[operator]
+    assert names(flt(act, both, ("V", operator, "B"))) == {">": ["b"], ">=": ["b", "c"], "<": ["a"], "<=": ["a", "c"]}[operator]
+
+
+def test_other_conditions_on_an_enum_compare_texts(act):
+    """=, is one of, contains and the others compare the texts, with the setting for upper and lower
+    case, as for a column of text; a value that is not one of the Enum's values is no error there."""
+    assert names(flt(act, SIZES, ("V", "=", "LOW"))) == ["a", "e"]
+    assert names(flt(act, SIZES, ("V", "in", "x;HIGH"))) == ["b"]
+    assert names(flt(act, SIZES, ("V", "!=", "x"))) == ["a", "b", "c", "d", "e"]
+    assert names(flt(act, SIZES, ("V", "starts", "M"))) == ["d"]
 
 
 @pytest.mark.parametrize(

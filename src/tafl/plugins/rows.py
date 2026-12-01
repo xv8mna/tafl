@@ -233,8 +233,7 @@ def fill(df, p, ctx):
                 raise ActionError(_no_typed_value(name, held))
             value = _typed(p.value, dtype, name, typed)  # a value that the column's type can't take stops the step
             if isinstance(dtype, pl.Enum) and value not in (held := dtype.categories.to_list()):  # Polars left the cells empty
-                listed = ", ".join(f"'{v}'" for v in held[:10]) + (f" and {len(held) - 10:,} more" if len(held) > 10 else "")
-                raise ActionError(f"'{p.value}' doesn't fit column '{name}': it holds only these values: {listed}")
+                raise ActionError(f"'{p.value}' doesn't fit column '{name}': it holds only these values: {_listed(held)}")
             if dtype != pl.String and not df[name].null_count():  # nothing to fill: the column stays as it is, its
                 continue  # type too (Polars makes it the type of the value: a whole number 1.5 a decimal number)
             if isinstance(value, _Moment):  # in the column's unit, or in a finer one that holds it
@@ -291,10 +290,12 @@ def _condition(
 ) -> pl.Expr:
     column = col(c.column)
     dtype = (df.schema if schema is None else schema)[c.column]
+    op = c.operator
+    if isinstance(dtype, pl.Enum) and op in (">", ">=", "<", "<="):  # in the order of its values, as Sort sorts them
+        return _COMPARE[op](column, pl.lit(_category(c.value, dtype, c.column, case_sensitive), dtype=dtype))
     if isinstance(dtype, pl.Categorical | pl.Enum):  # categories (from plugins) are text, as the grid shows them
         column, dtype = column.cast(pl.String), pl.String
     text_column = dtype == pl.String
-    op = c.operator
 
     if op in ("empty", "not_empty"):
         empty = column.is_null()
@@ -358,6 +359,29 @@ def _condition(
     else:
         compared = _COMPARE[op](column, _for_polars(value, dtype))
     return compared.fill_null(True) if op == "!=" else compared
+
+
+def _category(text: str, dtype: pl.Enum, column: str, case_sensitive: bool) -> str:
+    """The value of an Enum column (a plugin's fixed list of values) that a typed value names, for
+    is greater or less than: an Enum compares its values in their order, as Sort sorts them, not
+    as texts. Upper/lower case matters as the step says. A value that names none of them stops
+    the step, and so does one that names two of them when upper/lower case doesn't matter."""
+    values = dtype.categories.to_list()
+    named = [value for value in values if (value == text if case_sensitive else value.lower() == text.lower())]
+    if len(named) == 1:
+        return named[0]
+    if named:
+        shown = ", ".join(f"'{value}'" for value in named[:-1]) + f" and '{named[-1]}'"
+        raise ActionError(
+            f"'{text}' names {len(named):,} values of column '{column}' when upper/lower case doesn't matter ({shown}): "
+            "turn on 'Upper/lower case matters' to compare in their order"
+        )
+    raise ActionError(f"'{text}' is not a value of column '{column}', which holds only these values, in this order: {_listed(values)}")
+
+
+def _listed(values: list[str]) -> str:
+    """Values for a message, at most 10 of them: 'S', 'M', 'L' and 2 more."""
+    return ", ".join(f"'{value}'" for value in values[:10]) + (f" and {len(values) - 10:,} more" if len(values) > 10 else "")
 
 
 def _text_test(text: pl.Expr, op: str, needle: str, case_sensitive: bool, decimal: bool = False) -> pl.Expr:
