@@ -1526,6 +1526,31 @@ def test_a_fine_date_time_written_elsewhere_keeps_the_plain_message(formula):
         assert _message(formula, table) == "'abc' is not a whole number, but the formula needs a whole number there"
 
 
+_WHEN = dt.datetime(2025, 1, 1, 8)
+FINE_COLUMNS = pl.DataFrame({
+    "n": [1, 2], "s": ["abc", "x"], "When": [_WHEN, None],
+    "Fine": pl.Series([_WHEN, None], dtype=pl.Datetime("ns")), "Milli": pl.Series([_WHEN, None], dtype=pl.Datetime("ms")),
+})
+
+
+@pytest.mark.parametrize("formula", ["[n] NOT IN ('abc') AND [Fine] IS NOT NULL", "[n] NOT IN ('abc', 5) AND [Milli] IS NULL"])
+def test_not_in_tells_what_the_text_is_compared_with(formula):
+    """The value before NOT IN (not the word NOT) is what the values of the list are compared with."""
+    assert _message(formula, FINE_COLUMNS) == "'abc' is not a whole number, but the formula needs a whole number there"
+
+
+@pytest.mark.parametrize("formula", ["TIMESTAMP_MS '300000-01-01'", "TIMESTAMP_S '300000-01-01'", "CAST('300000-01-01' AS TIMESTAMP_MS)"])
+def test_the_range_of_nanoseconds_is_named_only_for_timestamp_ns(formula):
+    """A date-time in ms or s beyond DuckDB's range gets no message about the nanoseconds."""
+    assert _message(formula, FINE_COLUMNS) == "'300000-01-01' is not a date-time, but the formula needs a date-time there"
+
+
+@pytest.mark.parametrize("formula", ["[n] = [s] AND [Milli] > [When]", "[n] = [s] AND [When] < [Fine]"])
+def test_a_column_of_text_is_known_by_its_own_comparisons(formula):
+    """The comparison of two other columns (one a date-time in ms or ns) is not one of [s]."""
+    assert _message(formula, FINE_COLUMNS).startswith("[s] holds texts that are not whole numbers, such as 'abc'")
+
+
 def test_a_typed_date_is_not_the_column_date():
     """DATE '2025-01-01' is a date written in the formula, also beside a column named Date."""
     numbers = PARTS.with_columns(pl.Series("Date", [20250101, 20250201]))
