@@ -202,7 +202,11 @@ Where the schema and Tafl's own check of a step differ:
     than the second.
   - **Copy files**, **Move files** and **Delete files**: "All files this table's import read"
     needs a table whose first step is an import of all files in a folder.
+  - **Export to Excel file**: a column can't have two different formats in the rows of the
+    formats for single columns (the same format twice counts once).
   - **Pivot**: the row keys can't include the column of the names or of the values.
+  - **Rename columns**: a column can't have two different new names in its rows (the same new
+    name twice counts once).
   - **Unpivot**: the two new columns need names that are not only spaces, and different ones.
 
 The schemas use only these keywords: `$schema`, `type`, `properties`, `patternProperties`,
