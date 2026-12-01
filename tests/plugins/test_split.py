@@ -460,7 +460,8 @@ def test_a_million_rows_into_columns(act, separator):
     step = _best(lambda: act("text.split", df, params))
     out = act("text.split", df, params)
     assert out.columns == ["Id", "Last", "First"] and out.row(1) == ((1, "1", "7") if separator == "," else (1, "1,", "7"))
-    assert step < 3 * plain + 0.5, (step, plain)  # a busy machine can take 0.4 s for what takes 0.25 s here
+    # at a space 0.35 s against 0.05 s here, 0.5 s on a busy PC; a split of each value in Python: 1.6 s
+    assert step < 3 * plain + 1.0, (step, plain)
 
 
 def test_many_new_columns_without_removing_spaces(act):
@@ -485,7 +486,7 @@ def test_the_rest_after_thousands_of_parts(act, separator, joint):
     params = {"column": "t", "separator": separator, "parts": [{"name": f"c{i}"} for i in range(count)]}
     start = time.perf_counter()
     out = act("text.split", df, params)
-    assert time.perf_counter() - start < 5
+    assert time.perf_counter() - start < 10  # 1.5 s here, 2.2 s on a busy PC; with a query for each new column 35 s
     assert out.width == count and out.row(2)[-2:] == ("w11998", f"w11999{joint}w12000{joint}w12001")
 
 

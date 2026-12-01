@@ -887,16 +887,15 @@ def test_the_quote_check_is_as_fast_as_one_without_carriage_returns_in_values():
     without = re.compile(rf'(?:(?>"(?:[^"]|"")*+"|{plain}(?:"{plain}"{plain})*+)(?:;|\r?\n|\Z))*+')
     text = data.decode()
 
-    def best(work) -> float:
-        times = []
-        for _ in range(3):
-            start = time.perf_counter()
-            work()
-            times.append(time.perf_counter() - start)
-        return min(times)
+    def seconds(work) -> float:
+        start = time.perf_counter()
+        work()
+        return time.perf_counter() - start
 
     assert csv_files._stray_quote(data, ";", 0).startswith("line 250002 has a quote")
-    assert best(lambda: csv_files._stray_quote(data, ";", 0)) < 1.6 * best(lambda: without.match(text)) + 0.05
+    times = [(seconds(lambda: csv_files._stray_quote(data, ";", 0)), seconds(lambda: without.match(text))) for _ in range(3)]
+    check, plain = min(check for check, _ in times), min(plain for _, plain in times)  # by turns: a busy PC slows both alike
+    assert check < 1.6 * plain + 0.05, (check, plain)
 
 
 def test_a_lone_carriage_return_in_a_value_is_no_end_of_the_line(act, tmp_path):

@@ -640,9 +640,9 @@ def test_many_stored_values_are_read_at_once():
     """Half of the values of a big column applied: the grid reads them for each change (one by
     one that took about a second for 400,000)."""
     for values, dtype in (([i / 8 for i in range(400_000)], pl.Float64), ([f"C{i}" for i in range(400_000)], pl.String)):
-        started = time.perf_counter()
+        started = time.process_time()  # Python in this one thread: other programs on a busy PC don't count (0.03 s)
         assert from_json([*values, None], dtype) == values
-        assert time.perf_counter() - started < 0.15
+        assert time.process_time() - started < 0.15
 
 
 @pytest.fixture
@@ -929,7 +929,8 @@ def test_applying_half_of_many_values_is_short(window, settle, session, registry
     started = time.perf_counter()
     card.apply()
     took = time.perf_counter() - started
-    assert took < 0.5, f"{took:.2f} s"  # (0.15 s here, 2.7 s before)
+    # 0.2 s here, 0.3 s on a busy PC; filters compared by their text and each value converted on its own 1.3 s
+    assert took < 0.9, f"{took:.2f} s"  # (2.7 s before)
     stored = session.filters(table_id)[0]
     assert stored == {"column": "Price", "values": [row[2] for row in card.model.rows[:200_000]]}
     assert panel.model.rowCount() == window.map_view.data.model.rowCount() == 200_000

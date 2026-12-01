@@ -867,19 +867,18 @@ def test_text_expr_of_decimal_numbers_with_an_exponent_is_quick():
     frame = numbers.to_frame()
     assert numbers.cast(pl.String).str.contains("e").sum() > 990_000
 
-    def best(run) -> float:
-        times = []
-        for _ in range(3):
-            start = time.perf_counter()
-            run()
-            times.append(time.perf_counter() - start)
-        return min(times)
+    def seconds(run) -> float:
+        start = time.perf_counter()
+        run()
+        return time.perf_counter() - start
 
-    plain = best(lambda: frame.select(pl.col("v").cast(pl.String)))
-    step = best(lambda: frame.select(dtypes.text_expr(pl.col("v"), pl.Float64)))
+    # by turns: a busy PC slows both alike
+    times = [(seconds(lambda: frame.select(pl.col("v").cast(pl.String))), seconds(lambda: frame.select(dtypes.text_expr(pl.col("v"), pl.Float64)))) for _ in range(3)]
+    plain, step = min(plain for plain, _ in times), min(step for _, step in times)
     texts = frame.select(dtypes.text_expr(pl.col("v"), pl.Float64))["v"]
     assert not texts.str.contains("e").any() and texts.cast(pl.Float64).equals(numbers)
-    assert step < 10 * plain + 0.4, (step, plain)
+    # 0.5 s against 0.04 s here, 0.75 s on a busy PC; written again in Python one by one: 2.2 s
+    assert step < 10 * plain + 1.0, (step, plain)
 
 
 _OF_A_SERIES = [

@@ -1371,7 +1371,8 @@ def test_the_checks_during_a_read_take_next_to_no_time(tmp_path):
             assert frame_from_cursor(cursor, **options).height == 400_000
             return time.perf_counter() - start
 
-    plain, checked = min(read(False) for _ in range(5)), min(read(True) for _ in range(5))
+    times = [(read(False), read(True)) for _ in range(5)]  # by turns: a busy PC slows both alike
+    plain, checked = min(plain for plain, _ in times), min(checked for _, checked in times)
     assert checked < 1.3 * plain
 
 

@@ -89,7 +89,9 @@ def test_coloring_a_long_formula_is_quick(qapp):
         started = time.perf_counter()
         edit.textCursor().insertText("1")
         seconds.append(time.perf_counter() - started)
-    assert statistics.median(seconds) < 0.01  # one pause of the garbage collector is no slow coloring
+    # one pause of the garbage collector is no slow coloring; 5 ms here, 8 ms on a busy PC, and 0.24 s when the colors
+    # of the whole formula are worked out for each of its lines
+    assert statistics.median(seconds) < 0.025
 
 
 def test_the_time_to_color_a_formula_grows_with_its_lines(qapp):

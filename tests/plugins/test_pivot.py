@@ -524,13 +524,15 @@ def test_in_a_project(registry, tmp_path):
     assert result.steps[1].error == "Row keys: “Month” gives the column names, so it can't be a row key too"
 
 
-def _best(run, rounds=3) -> float:
-    times = []
+def _bests(first, second, rounds=3) -> tuple[float, float]:
+    """The shortest time of each of two pieces of work, measured by turns: a busy PC slows both alike."""
+    times: tuple[list[float], list[float]] = ([], [])
     for _ in range(rounds):
-        start = time.perf_counter()
-        run()
-        times.append(time.perf_counter() - start)
-    return min(times)
+        for run, found in zip((first, second), times, strict=True):
+            start = time.perf_counter()
+            run()
+            found.append(time.perf_counter() - start)
+    return min(times[0]), min(times[1])
 
 
 def test_a_million_rows_stay_fast(act):
@@ -542,9 +544,10 @@ def test_a_million_rows_stay_fast(act):
         Month=(pl.int_range(rows).hash(2) % 12 + 1).cast(pl.String).str.zfill(2),
         Amount=(pl.int_range(rows).hash(3) % 1000).cast(pl.Int64),
     )
-    plain = _best(lambda: df.pivot(on="Month", index="Customer", values="Amount", aggregate_function="sum"))
     params = {"rows": ["Customer"], "column": "Month", "value": "Amount"}
-    step = _best(lambda: act("reshape.pivot", df, params))
+    plain, step = _bests(
+        lambda: df.pivot(on="Month", index="Customer", values="Amount", aggregate_function="sum"), lambda: act("reshape.pivot", df, params)
+    )
     out = act("reshape.pivot", df, params)
     assert out.shape == (10_000, 13) and out.columns[1:] == [f"{m:02d}" for m in range(1, 13)]
     assert out.select(pl.sum_horizontal(pl.exclude("Customer")).sum()).item() == df["Amount"].sum()
@@ -560,9 +563,8 @@ def test_long_names_stay_fast(act):
         O=pl.datetime(2020, 1, 1) + pl.duration(minutes=pl.int_range(rows).hash(2) % 999),
         V=(pl.int_range(rows).hash(3) % 1000).cast(pl.Int64),
     )
-    plain = _best(lambda: df.pivot(on="O", index="K", values="V", aggregate_function="sum"))
     params = {"rows": ["K"], "column": "O", "value": "V"}
-    step = _best(lambda: act("reshape.pivot", df, params))
+    plain, step = _bests(lambda: df.pivot(on="O", index="K", values="V", aggregate_function="sum"), lambda: act("reshape.pivot", df, params))
     out = act("reshape.pivot", df, params)
     assert out.shape == (1_000, 1_000) and out.columns[1:3] == ["2020-01-01 00:00:00", "2020-01-01 00:01:00"]
     assert out.select(pl.sum_horizontal(pl.exclude("K")).sum()).item() == df["V"].sum()

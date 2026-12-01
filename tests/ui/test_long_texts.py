@@ -239,19 +239,21 @@ def test_a_message_with_a_very_long_word_shows_at_once(qtbot):
     host.show()
     QApplication.processEvents()
     text = "The value '" + "7" * 300_000 + "' can't be read as a date"
-    started = time.perf_counter()
+    # the CPU time of this process: Qt lays the text out in this one thread, and other programs on a busy PC
+    # don't count (the wall time went from 0.75 s to 3.4 s beside them); wrapped at spaces over a minute
+    started = time.process_time()
     box.setText(text)
     QApplication.processEvents()
     host.resize(650, 800)  # another width: the lines are made again, once
     QApplication.processEvents()
-    assert time.perf_counter() - started < 3
+    assert time.process_time() - started < 3
     box.view.selectAll()
     assert box.view.textCursor().selectedText() == text  # all of it can be copied
     ordinary = "A message with words, which wrap at the spaces between them as they always did, in a narrow box"
-    started = time.perf_counter()
+    started = time.process_time()
     box.setText(ordinary)  # (the long text is not laid out again first)
     QApplication.processEvents()
-    assert time.perf_counter() - started < 3
+    assert time.process_time() - started < 3
     block = box.view.document().firstBlock()
     ends = [block.layout().lineAt(i).textStart() + block.layout().lineAt(i).textLength() for i in range(block.layout().lineCount())]
     assert len(ends) > 1 and all(end == len(ordinary) or ordinary[end - 1] == " " for end in ends)
