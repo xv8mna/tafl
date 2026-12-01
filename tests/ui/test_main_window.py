@@ -179,6 +179,22 @@ def _odd_project(tmp_path) -> Path:
     return path
 
 
+def test_a_project_with_two_tables_of_one_name_says_why_it_does_not_open(window, session, tmp_path, monkeypatch):
+    """The app never writes such a file; one written by hand opened, and its steps used one table or
+    the other, as their order was."""
+    shown = []
+    monkeypatch.setattr(main_window, "message_box", lambda parent, title, text, *rest: shown.append((title, text)))
+    tables = [{"id": f"t{n}", "name": name, "steps": []} for n, name in ((1, "Orders"), (2, "ORDERS"))]
+    path = tmp_path / "two.tafl"
+    path.write_text(json.dumps({"format": "tafl-project", "format_version": 1, "tables": tables}), encoding="utf-8")
+    before = session.project
+    assert not window.open_path(path)
+    assert shown == [(
+        "Open project",
+        f"Could not open {path}:\n\nThe project file two.tafl can't be opened: the tables “Orders” (t1) and “ORDERS” (t2) have "
+        "the same name (upper and lower case count as the same). Each table needs a name of its own: rename one of them in the file.",
+    )]  # fmt: skip
+    assert session.project is before
 
 
 def menu_texts(monkeypatch, module, show):

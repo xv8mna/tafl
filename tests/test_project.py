@@ -5,6 +5,7 @@ import re
 import stat
 import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -263,6 +264,45 @@ def test_invalid_files_are_rejected(tmp_path):
     newer.write_text('{"format": "tafl-project", "format_version": 99}', encoding="utf-8")
     with pytest.raises(ProjectError, match="newer"):
         Project.load(newer)
+
+
+def hand_written(tmp_path, *names: str) -> Path:
+    """A project file as a program may write it: tables with these names (each reads a.csv)."""
+    tables = [
+        {"id": f"t{number}", "name": name, "steps": [{"id": f"s{number}", "action": "csv.import", "params": {"file": "a.csv"}}]}
+        for number, name in enumerate(names, start=1)
+    ]
+    path = tmp_path / "hand.tafl"
+    path.write_text(json.dumps({"format": "tafl-project", "format_version": 1, "tables": tables}), encoding="utf-8")
+    return path
+
+
+def test_a_file_with_two_tables_of_one_name_does_not_open(tmp_path):
+    """A step finds a table by its name too: it used the first of the two, and after a change of
+    their order the other one, and nothing was calculated again. The app never writes such a file."""
+    path = hand_written(tmp_path, "Orders", "Customers", "Orders")
+    message = (
+        "The project file hand.tafl can't be opened: the tables “Orders” (t1) and “Orders” (t3) have the same "
+        "name. Each table needs a name of its own: rename one of them in the file."
+    )
+    with pytest.raises(ProjectError) as caught:
+        Project.load(path)
+    assert str(caught.value) == message
+    with pytest.raises(ProjectError, match=r"“Orders” \(t1\) and “orders” \(t2\) have the same name \(upper and lower case count as the same\)"):
+        Project.load(hand_written(tmp_path, "Orders", "orders"))
+    with pytest.raises(ProjectError, match=r"“" + "x" * 50 + r"…” \(t1\) and “" + "X" * 50 + r"…” \(t2\)"):
+        Project.load(hand_written(tmp_path, "x" * 5_000, "X" * 5_000))
+    assert [t.name for t in Project.load(hand_written(tmp_path, "Orders", "Orders 2", "t1")).tables] == ["Orders", "Orders 2", "t1"]
+
+
+def test_the_check_of_the_names_of_many_tables_takes_little_time(tmp_path):
+    path = hand_written(tmp_path, *(f"Table {number}" for number in range(5_000)))
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        assert len(Project.load(path).tables) == 5_000
+        times.append(time.perf_counter() - started)
+    assert sorted(times)[1] < 2
 
 
 # Valid JSON, but not what a project has: what the message says, and the change of the sample

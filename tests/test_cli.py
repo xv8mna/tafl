@@ -82,6 +82,16 @@ def test_plugins_and_missing_project(capsys, tmp_path):
     assert main(["run", str(tmp_path / "missing.tafl")]) == 2
 
 
+def test_a_project_with_two_tables_of_one_name_does_not_run(capsys, tmp_path):
+    tables = [{"id": f"t{n}", "name": "Orders", "steps": []} for n in (1, 2)]
+    path = tmp_path / "two.tafl"
+    path.write_text(json.dumps({"format": "tafl-project", "format_version": 1, "tables": tables}), encoding="utf-8")
+    assert main(["run", str(path)]) == 2
+    printed = capsys.readouterr()
+    assert "two.tafl can't be opened: the tables" in printed.out + printed.err
+    assert "Orders” (t1) and “Orders” (t2) have the same name" in printed.out + printed.err
+
+
 def test_a_console_without_unicode_gets_words_for_the_symbols(capsys):
     console = Console()
     console.unicode = False  # e.g. output to a file in the Windows code page

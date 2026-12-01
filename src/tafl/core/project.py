@@ -409,6 +409,8 @@ class Project:
         except Exception as e:  # valid JSON, but parts are missing or of the wrong kind
             problem = _content_problem(data) or f"{type(e).__name__}: {e}"
             raise ProjectError(f"The project file {file.name} is damaged: {problem}") from e
+        if (twice := _name_used_twice(project.tables)) is not None:
+            raise ProjectError(f"The project file {file.name} can't be opened: {twice}")
         project.digest = hashlib.sha256(raw).hexdigest()
         return project
 
@@ -441,6 +443,24 @@ class Project:
             for step in table.steps:
                 if not step.id:
                     step.id = new_id("s")
+
+
+def _name_used_twice(tables: list[Table]) -> str | None:
+    """Why the project can't have these tables: two of them have the same name (upper and lower case
+    count as the same, as everywhere a table is found by its name). The app never writes such a
+    file; in one written by hand, the steps would use the first of them, until the order changed."""
+    first: dict[str, Table] = {}
+    for table in tables:
+        other = first.setdefault(table.name.lower(), table)
+        if other is not table:
+            names = f"“{_short(other.name)}” ({other.id}) and “{_short(table.name)}” ({table.id})"
+            same = "the same name" if other.name == table.name else "the same name (upper and lower case count as the same)"
+            return f"the tables {names} have {same}. Each table needs a name of its own: rename one of them in the file."
+    return None
+
+
+def _short(name: str) -> str:
+    return name if len(name) <= 60 else name[:50] + "…"
 
 
 def _units(text: str) -> int:
