@@ -369,6 +369,12 @@ def _calculated(formula: str, limit: float) -> Any:
     if result.dtype == pl.Datetime and result.dtype.time_unit == "ns" and (result.dt.nanosecond() % 1000).fill_null(0)[0]:
         shown = pl.select(dtypes.text_expr(pl.lit(result), result.dtype)).item()
         return Failed(f"the formula's date-time {shown} has {_KEEPS}: write CAST(... AS TIMESTAMP) around it")
+    if result.dtype == pl.Time and (result.cast(pl.Int64) % 1000).fill_null(0)[0]:  # TIME_NS: Python's time ends there too
+        shown = pl.select(dtypes.text_expr(pl.lit(result), result.dtype)).item()
+        return Failed(
+            f"the formula's time {shown} has digits below a microsecond, which a time parameter doesn't keep: write "
+            "CAST(... AS TIME) around it"
+        )
     if isinstance(value, dt.datetime):  # this PC's local time, whose fold tells the two moments of a repeated hour apart
         try:
             local = expressions._local_time(value)
@@ -405,6 +411,8 @@ def _outside_years(result: pl.Series) -> str | None:
         if _DAYS[0] <= raw < _DAYS[1]:
             return None
         what, sql, zone = "date", "SELECT CAST(DATE '1970-01-01' + CAST(? AS INTEGER) AS VARCHAR)", ""
+    elif dtype.time_unit == "ns" and abs(raw) == 2**63 - 1:  # DuckDB's infinity: its last nanosecond is one earlier
+        return "the formula's date-time is outside the years 1 to 9999 that Tafl takes in"
     else:
         per_second = _PER_SECOND[dtype.time_unit]
         if _SECONDS[0] * per_second <= raw < _SECONDS[1] * per_second:

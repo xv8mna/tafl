@@ -654,6 +654,7 @@ def _calculate(
     errors, and _TooLong, are passed on: the caller may try again (see _wider)."""
     order = "rowid" if table else _ROW
     moments = False  # a result with a time zone that stays one: its moments as numbers (see below)
+    day_times = False  # times of a date-time parameter's formula: nanoseconds after midnight (see below)
     columns = _selected(frame.columns, kinds)
     view = not table and columns != "*"  # a view that gives columns their own types back
     # On lines of its own: an error on the line after the formula means it ends too early
@@ -671,6 +672,13 @@ def _calculate(
         if result_type.startswith("TIMESTAMP WITH TIME ZONE") and zoned:  # the moments, as UTC's time (infinity stays one)
             relation = _query(con, f"SELECT timezone('UTC', (\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
             moments = True
+        elif zoned and result_type in ("TIMESTAMP_S", "TIMESTAMP_MS"):  # in microseconds: Polars makes seconds
+            # milliseconds, which turns infinity into 1969-12-31 23:59:59 (a cast keeps it infinity)
+            relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
+            result_type = "TIMESTAMP"
+        elif zoned and result_type in ("TIME", "TIME_NS"):  # as numbers: DuckDB's 24:00:00 is no time of Polars' (empty)
+            relation = _query(con, f"SELECT epoch_ns((\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
+            day_times = True
         elif result_type.startswith("TIMESTAMP WITH TIME ZONE"):  # local time: the grid shows no zones
             relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
             result_type = "TIMESTAMP"
@@ -703,6 +711,13 @@ def _calculate(
     values = result.to_series(0)
     if moments:
         return values.to_physical().cast(pl.Datetime("us", "UTC"))
+    if day_times:
+        if (values >= _DAY_NS).any():
+            raise ActionError(
+                "Formula error: the formula's time 24:00:00 is beyond the times of a day, which end at 23:59:59.999999999"
+                f"\nFormula: {formula}"
+            )
+        return values.cast(pl.Time)
     if result_type.startswith("DECIMAL(") and _beyond_its_digits(values, result_type):
         raise _TooLong
     return values
@@ -1010,6 +1025,7 @@ SELECT u, epoch_us(CAST(m AS TIMESTAMP)), epoch_us(CAST(CAST(m AS TIMESTAMP) AS 
 FROM (SELECT u, make_timestamptz(u) AS m FROM (SELECT CAST(unnest(string_split(?, ',')) AS BIGINT) AS u))
 """
 _EPOCH = dt.datetime(1970, 1, 1)
+_DAY_NS = 86_400 * 10**9  # nanoseconds of a day: a time of day is less
 _EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 # The two moments of a local time (see _passes): DuckDB's reading, and the one before it whose local
 # time is the same, a clock change earlier (the offset 6 hours before minus the one at that moment)

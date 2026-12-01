@@ -873,6 +873,10 @@ def test_a_date_time_formula_beyond_the_year_9999_in_this_pcs_zone_has_an_error(
         ("CAST('infinity' AS TIMESTAMP)", "date-time"),  # no such date-time to name
         ("CAST('infinity' AS TIMESTAMPTZ)", "date-time"),  # not an empty value
         ("CAST('-infinity' AS TIMESTAMPTZ)", "date-time"),
+        ("CAST('infinity' AS TIMESTAMP_NS)", "date-time"),  # not "2262-04-11 23:47:16.854775807 has digits below ..."
+        ("CAST('-infinity' AS TIMESTAMP_NS)", "date-time"),
+        ("CAST('infinity' AS TIMESTAMP_MS)", "date-time"),
+        ("CAST('infinity' AS TIMESTAMP_S)", "date-time"),  # not 1969-12-31 23:59:59
         ("DATE '9999-12-31' + 1", "date 10000-01-01"),
         ("CAST('infinity' AS DATE)", "date"),
     ],
@@ -883,6 +887,29 @@ def test_a_formula_beyond_the_years_1_to_9999_has_a_plain_error(pc_zone, formula
     found = parameters.values(Project(parameters=[Parameter("Far", f"={formula}"), Parameter("Next", "1")]))
     assert found["Far"] == Failed(f"the formula's {shown} is outside the years 1 to 9999 that Tafl takes in")
     assert plain(found["Next"]) == 1
+
+
+@pytest.mark.parametrize("formula", ["TIME '24:00:00'", "MAKE_TIME(24, 0, 0)", "TIME_NS '24:00:00'", "CAST('24:00:00' AS TIME)"])
+def test_a_formula_time_of_24_00_has_a_plain_error(formula):
+    """DuckDB has the time 24:00:00 (the end of a day), which no time of day is: before, the parameter
+    was empty, without a message."""
+    found = parameters.values(Project(parameters=[Parameter("End", f"={formula}")]))["End"]
+    assert found == Failed("the formula's time 24:00:00 is beyond the times of a day, which end at 23:59:59.999999999")
+
+
+def test_formula_times_keep_their_value_or_say_what_they_lose():
+    def value(formula):
+        return parameters.values(Project(parameters=[Parameter("T", formula)]))["T"]
+
+    assert value("=TIME '23:59:59.999999'") == dt.time(23, 59, 59, 999999)
+    assert value("=TIME '23:59:59' + INTERVAL 1 SECOND") == dt.time(0, 0)  # DuckDB goes round the clock
+    assert value("=NULL::TIME") is None
+    assert value("=TIME_NS '12:00:00.123456789'") == Failed(
+        "the formula's time 12:00:00.123456789 has digits below a microsecond, which a time parameter doesn't keep: write "
+        "CAST(... AS TIME) around it"
+    )  # before, its value was 12:00:00.123456 without a message
+    assert value("=CAST(TIME_NS '12:00:00.123456789' AS TIME)") == dt.time(12, 0, 0, 123457)  # DuckDB rounds
+    assert isinstance(value("=CAST(TIME_NS '23:59:59.999999999' AS TIME)"), Failed)  # rounded, it is 24:00:00
 
 
 @pytest.mark.parametrize(
