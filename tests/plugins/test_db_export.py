@@ -2479,6 +2479,51 @@ def test_sqlserver_an_error_after_a_commit_of_the_steps_transaction_says_what_is
             db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
 
 
+class _Ids:
+    """In place of the module uuid for the plugin: the ids it makes, in ``made``."""
+
+    def __init__(self):
+        self.made = []
+
+    def uuid4(self):
+        self.made.append(uuid.uuid4())
+        return self.made[-1]
+
+
+@_SQLSERVER
+def test_sqlserver_a_command_stopped_after_a_commit_leaves_no_table_of_its_own(registry, monkeypatch):
+    """A command tells a COMMIT of the step's transaction by a #temporary table of its own. After
+    such a COMMIT and a stop, the table stayed in the session until its connection was used again or
+    closed. The stop drops it, and what the command stored stays stored."""
+    from tafl.plugins import databases
+
+    ids = _Ids()
+    monkeypatch.setattr(databases, "uuid", ids)
+    ctx, name = _sqlserver()
+    delete = f"DELETE FROM {name} WHERE N = 1"
+    cases = [  # commands that stop, and what stays stored
+        (f"{delete}; COMMIT; SELECT 1/0;", [2, 3]),  # an error after the COMMIT
+        (f"{delete}; COMMIT;", [2, 3]),  # the check at the end of the batch
+        (f"{delete}; COMMIT; BEGIN TRAN; BEGIN TRAN;", [2, 3]),  # a transaction left open at the end
+        (f"{delete}; SELECT 1/0;", [1, 2, 3]),  # no COMMIT: the step's rollback drops it, as before
+    ]
+    with ctx.database("server") as watch:  # a session of its own: the step's connection isn't used again
+        try:
+            for sql, kept in cases:
+                watch.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                watch.execute(f"CREATE TABLE {name} (N int)")
+                watch.execute(f"INSERT INTO {name} VALUES (1), (2), (3)")
+                watch.commit()
+                with pytest.raises(ActionError):
+                    registry.actions["db.command"](DATA, {"connection": "server", "sql": sql}, ctx)
+                marker = f"#tafl[_]step[_]{ids.made[-1].hex[:12]}%"
+                assert watch.read(f"SELECT COUNT(*) AS n FROM tempdb.sys.tables WHERE name LIKE '{marker}'").item() == 0, sql
+                assert sorted(watch.read(f"SELECT N FROM {name}")["N"].to_list()) == kept, sql
+                watch.commit()
+        finally:
+            watch.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
 @_SQLSERVER
 def test_sqlserver_a_synonym_is_written_as_its_table(registry):
     """The columns of a synonym were read by its own name, which has none: by a datetime2(0) key,

@@ -600,11 +600,12 @@ class SqlServer(Connector):
         an EXEC that ends the transaction or begins one of its own: SQL Server reports it (error
         266), and the message says what that means. A statement that fails stops the batch before
         its check: whether a COMMIT ended the transaction of the step before it is told by the
-        transaction's id and a #temporary table made in it (``_ended_before``)."""
+        transaction's id and a #temporary table made in it (``_ended_before``), which a stop drops
+        (``_drop_marker``)."""
         total, counted = 0, False
+        marker = f"#tafl_step_{uuid.uuid4().hex[:12]}"
         cursor = conn.cursor()
         try:
-            marker = f"#tafl_step_{uuid.uuid4().hex[:12]}"
             open_at_start, transaction = _command_start(cursor, marker)
             check = _TRANSACTION_CHECK.format(count=int(open_at_start))
             for start, end, count in _batch_spans(sql):
@@ -633,6 +634,9 @@ class SqlServer(Connector):
                     f"and its changes were undone. Add the COMMIT, or leave out the BEGIN TRAN: {APP_NAME} runs the command "
                     "in one transaction."
                 )
+        except Exception:
+            _drop_marker(cursor, marker)
+            raise
         finally:
             cursor.close()
         return total if counted else -1
@@ -1185,6 +1189,18 @@ def _command_start(cursor, marker: str) -> tuple[int, int | None]:
     except Exception:  # e.g. no CURRENT_TRANSACTION_ID
         cursor.execute("SELECT @@TRANCOUNT")
         return cursor.fetchone()[0], None
+
+
+def _drop_marker(cursor, marker: str) -> None:
+    """At a stop of a command, the #temporary table ``marker`` (``_command_start``) is dropped where
+    the session still allows it: when a COMMIT of the command stored it, it stayed in the session
+    until the connection was used again or closed. The step's transaction is rolled back first, as
+    the stop does anyway, so that the drop is all that is committed; nothing is committed when the
+    rollback fails."""
+    with contextlib.suppress(Exception):  # e.g. the connection is gone, and the table with it
+        cursor.connection.rollback()
+        cursor.execute(f"IF OBJECT_ID(N'tempdb..{marker}') IS NOT NULL DROP TABLE {marker}")
+        cursor.connection.commit()
 
 
 def _ended_before(cursor, transaction: int | None, marker: str, error: Exception, line: int, message) -> str | None:
