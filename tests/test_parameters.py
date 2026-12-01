@@ -994,3 +994,38 @@ def test_in_protected_view_no_formula_is_worked_out(monkeypatch):
     assert found["Day"] == Failed(parameters.NOT_WORKED_OUT)
     with pytest.raises(ActionError, match=r"\{Day\} has an error: not worked out in protected view"):
         fill_text("{Day}.csv", found)
+
+
+@pytest.mark.parametrize("text", ["2026-10-25 02:30:00.1234567", "2026-10-25T02:30:00.000000001+02:00", " 2026-10-25 02:30:00.9999999 "])
+def test_a_fixed_date_time_with_digits_below_a_microsecond_has_an_error(registry, tmp_path, text):
+    """A date-time parameter keeps microseconds (in formulas, SQL and settings). Before, the digits
+    below them were dropped without a message; only its text kept them. A step that uses it stops."""
+    message = f"'{text.strip()}' has digits below a microsecond, which a date-time parameter doesn't keep: write at most 6 digits after the seconds"
+    assert parameters.values(Project(parameters=[Parameter("At", text)]))["At"] == Failed(message)
+    assert parameters.values(Project(parameters=[Parameter("At", "2026-01-01")]), {"At": text})["At"] == Failed(message)  # tafl run --set
+    pl.DataFrame({"D": [dt.datetime(2026, 10, 25)]}).write_parquet(tmp_path / "d.parquet")
+    project = Project(name="Digits", parameters=[Parameter("At", text)])
+    project.path = tmp_path / "digits.tafl"
+    table = project.add_table("T")
+    project.add_step(table, "parquet.import", {"file": "d.parquet"})
+    project.add_step(table, "rows.filter", {"conditions": [{"column": "D", "operator": "<", "value": "{At}"}]})
+    assert Engine(project, registry).evaluate("T").steps[1].error == f"The parameter {{At}} has an error: {message}"
+
+
+@pytest.mark.parametrize("text", ["2026-10-25 02:30:00.1234560", "2026-10-25 02:30:00.123456", "2026-10-25 02:30:00.0000000+01:00"])
+def test_a_fixed_date_time_with_zeros_below_a_microsecond_is_its_value(text):
+    found = parameters.values(Project(parameters=[Parameter("At", text)]))["At"]
+    assert isinstance(found, Fixed) and isinstance(found.value, dt.datetime) and found.text == text
+
+
+def test_a_formula_date_time_with_digits_below_a_microsecond_has_an_error():
+    """A formula's TIMESTAMP_NS lost them without a message."""
+    def value(formula):
+        return parameters.values(Project(parameters=[Parameter("At", formula)]))["At"]
+
+    assert value("=TIMESTAMP_NS '2026-10-25 08:30:00.123456789'") == Failed(
+        "the formula's date-time 2026-10-25 08:30:00.123456789 has digits below a microsecond, which a date-time "
+        "parameter doesn't keep: write CAST(... AS TIMESTAMP) around it"
+    )
+    assert value("=CAST(TIMESTAMP_NS '2026-10-25 08:30:00.123456789' AS TIMESTAMP)") == dt.datetime(2026, 10, 25, 8, 30, 0, 123456)
+    assert value("=TIMESTAMP_NS '2026-10-25 08:30:00.123456'") == dt.datetime(2026, 10, 25, 8, 30, 0, 123456)

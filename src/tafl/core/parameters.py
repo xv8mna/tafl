@@ -12,7 +12,7 @@ from typing import Any
 
 import polars as pl
 
-from tafl.api import ActionError, Cancelled, P, expressions
+from tafl.api import ActionError, Cancelled, P, dtypes, expressions
 from tafl.api.parameters import (
     NAME,
     PLACE,
@@ -35,6 +35,16 @@ from .project import Project
 
 TIME_LIMIT = 5.0  # seconds a parameter's formula may take
 NOT_WORKED_OUT = "not worked out in protected view"
+# A date-time parameter is a Python date-time, which keeps microseconds: in formulas, SQL and settings
+_KEEPS = "digits below a microsecond, which a date-time parameter doesn't keep"
+_FRACTION = re.compile(r":[0-9]{2}\.([0-9]+)(?:\s*(?:[zZ]|[+-][0-9:]+))?$")  # the digits of a second, before an offset
+
+
+def _below_microseconds(text: str) -> bool:
+    """Whether a date-time typed as a fixed value has digits below a microsecond that aren't 0
+    (2026-10-25 02:30:00.1234567): Python reads it without them."""
+    fraction = _FRACTION.search(text.strip())
+    return fraction is not None and fraction[1][6:].strip("0") != ""
 # The settings that get the values as text (P.Code with a language other than SQL too)
 _TEXTS = (P.Text, P.File, P.Folder, P.Column, P.Columns)
 
@@ -279,7 +289,10 @@ def _texts(params: Sequence[Param], raw: Mapping[str, Any]) -> Iterator[tuple[Pa
 def _value(text: str, earlier: Mapping[str, Any], names: Sequence[str], limit: float) -> Any:
     """The value of a parameter; ``names`` are its own (folded) name and those below it."""
     if not text.lstrip().startswith("="):
-        return fixed(text)
+        value = fixed(text)
+        if isinstance(value.value, dt.datetime) and _below_microseconds(value.text):
+            return Failed(f"'{value.text}' has {_KEEPS}: write at most 6 digits after the seconds")
+        return value
     formula = text.lstrip()[1:]
     above = {name.strip().lower() for name in earlier}
     for _start, _end, name, _place in formula_places(formula):
@@ -334,6 +347,9 @@ def _calculated(formula: str, limit: float) -> Any:
         with lock:
             running = False
     value = result[0]
+    if result.dtype == pl.Datetime and result.dtype.time_unit == "ns" and (result.dt.nanosecond() % 1000).fill_null(0)[0]:
+        shown = pl.select(dtypes.text_expr(pl.lit(result), result.dtype)).item()
+        return Failed(f"the formula's date-time {shown} has {_KEEPS}: write CAST(... AS TIMESTAMP) around it")
     if isinstance(value, dt.datetime):  # this PC's local time, whose fold tells the two moments of a repeated hour apart
         try:
             local = expressions._local_time(value)
