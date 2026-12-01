@@ -991,6 +991,31 @@ def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values,
 
 
 @pytest.mark.parametrize(
+    "values, dtype, kept",
+    [
+        ([10**15 + 1, 0.5, None], pl.Decimal(19, 2), [D("1000000000000001.00"), D("0.50"), None]),  # was ...000.96
+        ([9883310005563997, 0.25], pl.Decimal(18, 2), [D("9883310005563997.00"), D("0.25")]),  # was ...996.16
+        ([2**53 + 1, -0.5], pl.Decimal(20, 2), [D("9007199254740993.00"), D("-0.50")]),  # beyond 2^53: each value's own text
+        ([1234.56, 1.0], pl.Decimal(38, 10), [D("1234.5600000000"), D("1.0000000000")]),  # was 1234.5599999999
+        ([0.1, 2.675, -0.0], pl.Decimal(10, 3), [D("0.100"), D("2.675"), D("0.000")]),
+        ([123.45, 7], pl.Decimal(5, 2), [D("123.45"), D("7.00")]),  # at the limit
+    ],
+)
+def test_whole_and_decimal_numbers_keep_their_digits_in_a_connectors_decimal_type(values, dtype, kept):
+    """Polars made decimals of a driver's decimal numbers from their binary values, cut at the type's
+    places (1234.56 was 1234.5599999999 with 10 places), and of whole numbers beside them through
+    decimal numbers (1000000000000001 was 1000000000000000.96). The decimals come from the digits that
+    each value shows; values that the type can't hold are kept as before (a decimal number, text)."""
+    from tafl.api import make_series
+
+    series = make_series("n", values, dtype)
+    assert series.dtype == dtype and series.to_list() == kept
+    assert make_series("n", [123.456, 7], pl.Decimal(5, 2)).to_list() == [123.456, 7.0]  # just beyond: a decimal number, as before
+    assert make_series("n", [123456.5, 1], pl.Decimal(5, 1)).to_list() == [123456.5, 1.0]  # too long for the type: also
+    assert make_series("n", [1.5e-7, 2.5], pl.Decimal(10, 3)).to_list() == [1.5e-7, 2.5]  # written with an exponent: also
+
+
+@pytest.mark.parametrize(
     "values, dtype, kept, kind",
     [
         ([D("1.5"), D(2), None], pl.Decimal(10, 0), [1.5, 2.0, None], pl.Float64),  # was [1, 2]

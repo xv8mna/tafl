@@ -602,22 +602,40 @@ def _as_decimals(name: str, values: list[Any], dtype: pl.Decimal, floats: bool) 
     """``make_series`` for whole and decimal numbers (``floats``: some are decimal numbers) with a
     Decimal ``dtype``: of that type when it holds every value as it is, else as ``_decimals`` keeps
     the driver's decimals (whole numbers, decimal numbers, or text). Polars empties a value that
-    doesn't fit, and rounds one with more decimal places (or one too close to 0)."""
+    doesn't fit, and rounds one with more decimal places (or one too close to 0). Of decimal numbers
+    it makes decimals from their binary values, cut at the type's places (1234.56 is 1234.5599999999
+    with 10), and of whole numbers beside them through decimal numbers (1000000000000001 is
+    1000000000000000.96): so with decimal numbers, from the digits that each value shows."""
+    if floats:
+        series, texts = _from_texts(values, dtype)
+        plain = texts.str.contains(r"^-?[0-9]+(\.[0-9]+)?$").fill_null(True)  # not 1e+16, NaN, inf
+        places = texts.str.extract(r"\.([0-9]*?)0*$", 1).str.len_chars().fill_null(0)  # 2.0 has none
+        if series.null_count() == values.count(None) and bool(plain.all()) and bool((places <= dtype.scale).all()):
+            return series.alias(name)
+        return _decimals(name, values, dtype, checked=True)
     try:
         series = pl.Series(values=values, dtype=dtype, strict=False)  # named afterwards, as in make_series
     except Exception:  # e.g. a whole number beyond what Polars takes
         return _decimals(name, values, dtype, checked=True)
-    kept = series.null_count() == values.count(None)
-    if kept and floats:  # the values as decimal numbers again: a rounded one differs (ints beyond 2^53 change alike)
-        numbers = pl.Series(values=values, dtype=pl.Float64, strict=False)
-        kept = bool((numbers == series.cast(pl.Float64)).fill_null(True).all())
-    if kept:
+    if series.null_count() == values.count(None):
         return series.alias(name)
     if not floats and dtype.scale == 0:  # whole numbers: Int64 when they fit, as _decimals gives them (at once)
         whole = pl.Series(values=values, dtype=pl.Int64, strict=False)
         if whole.null_count() == values.count(None):
             return whole.alias(name)
     return _decimals(name, values, dtype, checked=True)
+
+
+def _from_texts(values: list[Any], dtype: pl.Decimal) -> tuple[pl.Series, pl.Series]:
+    """Whole and decimal numbers as decimals of ``dtype`` made from the shortest text of each value
+    (Polars rounds places beyond the type's: the caller counts them), and those texts. Polars writes
+    the texts at once, as Python's repr does, when every whole number is a decimal number as it is
+    (up to 2^53); else each value is written on its own."""
+    if max((abs(v) for v in values if type(v) is int), default=0) <= 2**53:
+        texts = pl.Series(values=values, dtype=pl.Float64, strict=False).cast(pl.String)
+    else:
+        texts = pl.Series([None if v is None else repr(v) if type(v) is float else str(v) for v in values], dtype=pl.String)
+    return texts.cast(dtype, strict=False), texts
 
 
 def _float_keeps(value: decimal.Decimal | None, number: float | None) -> bool:
