@@ -716,7 +716,9 @@ def quick_action(card, kind, rng):
     if not card.apply_button.isEnabled():
         return True
     everything = len(rows) == len(card.model.all) and card._merged_selection() == [(0, len(rows) - 1)]
-    change = ([], True) if everything else card._stored(card.pending())
+    shown = {id(item) for item in rows}
+    hidden = [item[2] for item in card.model.all if item[5] and id(item) not in shown]  # a search keeps them applied
+    change = ([], True) if everything else card._stored(card.pending() + hidden)
     card.apply_button.click()
     return change
 
@@ -724,9 +726,9 @@ def quick_action(card, kind, rng):
 def test_quick_changes_end_as_the_actions_say(window, settle, session, registry, tmp_path, qtbot):
     """Changes one after the other, each before the lists of the one before are made (big data:
     they are made in the background). When the lists are made, the cards are as the actions say,
-    as in 0.6.4: their applied values selected, Apply and Revert off (unless a search hides
-    applied values). Before, a double-click and then Clear on the same card left the value
-    selected, with Apply on: Enter applied it again."""
+    as in 0.6.4: their applied values selected, Apply and Revert off (also where a search hides
+    applied values: Apply keeps them). Before, a double-click and then Clear on the same card left
+    the value selected, with Apply on: Enter applied it again."""
     i = pl.int_range(0, 30_000, eager=True)
     df = pl.select(
         Price=(i * 7919 % 10_007) / 100,
@@ -770,7 +772,7 @@ def test_quick_changes_end_as_the_actions_say(window, settle, session, registry,
             listing = card.model.listing
             selected = sorted({ix.row() for ix in card.view.selectionModel().selectedIndexes()})
             assert selected == list(range(listing.shown)), (index, card.column)
-            assert card.apply_button.isEnabled() == card.revert_button.isEnabled() == (listing.applied != listing.shown)
+            assert not card.apply_button.isEnabled() and not card.revert_button.isEnabled(), (index, card.column)
     assert changes > 30  # (of 75 actions; the others: on a list being made, a search, a Revert, or nothing to apply)
     panel.filter_button.setChecked(False)
 
@@ -2035,34 +2037,91 @@ def test_a_pattern_of_text_and_anchors_as_a_step_keeps_the_rows_of_the_card(act)
     assert formula(Filter("T", ["match"], "regex", {"pattern": "^^"}), pl.String) == "regexp_matches([T], '(^^)')"
 
 
-def test_apply_and_revert_follow_a_search_that_hides_the_applied_values(session, qtbot):
-    """The selection stays empty when the search hides the applied values, and Qt then says
-    nothing: Apply and Revert stayed off, where the card's rule turns them on."""
-
-    def as_the_rule_says(card):
-        listing = card.model.listing
-        applied = [(0, listing.shown - 1)] if listing.shown else []
-        changed = card._merged_selection() != applied or listing.applied != listing.shown
-        return card.apply_button.isEnabled() == card.revert_button.isEnabled() == changed
-
-    df = pl.DataFrame({"A": ["x1", "x2", "y1", "y2"]})
-    table = session.project.add_table("T")
-    session.set_filters(table.id, [{"column": "A", "values": ["x1"]}])
+def card_of(session, qtbot, values, applied):
+    """A filter pane with one card of the column A (``values``), with ``applied`` applied."""
+    df = pl.DataFrame({"A": values})
+    table = session.project.add_table(f"T{len(session.project.tables)}")
+    session.set_filters(table.id, [{"column": "A", "values": applied}])
     pane = FilterPane(session)
     qtbot.addWidget(pane)
     pane.show_data(table.id, df)
-    (card,) = pane.cards
-    assert card.pending() == ["x1"] and not card.apply_button.isEnabled()
+
+    def applied_now() -> list:
+        pane.show_data(table.id, df)  # as the data panel does after a change of the filters
+        return sorted(session.filters(table.id)[0]["values"])
+
+    return pane.cards[0], applied_now
+
+
+def buttons(card) -> tuple[bool, bool]:
+    return card.apply_button.isEnabled(), card.revert_button.isEnabled()
+
+
+def test_a_search_keeps_the_applied_values_that_it_hides(session, qtbot):
+    """A search narrows the list to choose from: Apply keeps the applied values that it hides, and
+    with nothing else changed Apply and Revert are off. With the applied x1 hidden by a search and
+    nothing selected, Apply was on, and it cleared the filter (all rows passed). A sort changes
+    nothing either (Qt says nothing when the selection stays as it was)."""
+    card, applied_now = card_of(session, qtbot, ["x1", "x2", "y1", "y2"], ["x1"])
+    assert card.pending() == ["x1"] and buttons(card) == (False, False)
     card.search.setText("y")  # x1, the applied value, is hidden
-    assert card.apply_button.isEnabled() and card.revert_button.isEnabled() and as_the_rule_says(card)
-    for text in ("x", "", "y2", "zz"):
-        card.search.setText(text)
-        assert as_the_rule_says(card), text
+    assert card.pending() == [] and buttons(card) == (False, False)
+    card.view.horizontalHeader().setSortIndicator(1, Qt.SortOrder.DescendingOrder)
+    assert buttons(card) == (False, False)
+    card.quick_select("all")  # y1 and y2 as well
+    assert buttons(card) == (True, True)
+    card.apply()
+    assert applied_now() == ["x1", "y1", "y2"]
+    card.quick_select("none")  # y1 and y2 out again: x1 stays
+    card.apply()
+    assert applied_now() == ["x1"] and card.search.text() == "y"
     card.search.setText("")
-    card.revert_button.click()
-    assert card.pending() == ["x1"] and not card.apply_button.isEnabled() and as_the_rule_says(card)
-    card.view.horizontalHeader().setSortIndicator(1, Qt.SortOrder.DescendingOrder)  # a sort keeps the selection
-    assert as_the_rule_says(card) and not card.apply_button.isEnabled()
+    assert card.pending() == ["x1"] and buttons(card) == (False, False)
+
+
+def test_a_search_keeps_the_choice_of_the_values_that_it_hides(session, qtbot):
+    """Also a value chosen or left out before the search hid it: the search doesn't change the
+    choice. Revert goes back to the applied values, the hidden ones too."""
+    card, applied_now = card_of(session, qtbot, ["x1", "x2", "y1", "y2"], ["x1", "y1"])
+    card._select_rows([row_of(card, "x1")])  # y1 left out
+    assert buttons(card) == (True, True)
+    card.search.setText("x")  # y1 is hidden, and stays left out
+    assert card.pending() == ["x1"] and buttons(card) == (True, True)
+    card.revert_button.click()  # back to x1 and y1
+    assert card.pending() == ["x1"] and buttons(card) == (False, False)
+    card.search.setText("")
+    assert sorted(card.pending()) == ["x1", "y1"] and buttons(card) == (False, False)
+    card._select_rows([row_of(card, "x1")])
+    card.search.setText("x")
+    card.search.setText("")  # y1 is shown again: still left out
+    assert card.pending() == ["x1"] and buttons(card) == (True, True)
+    card.search.setText("x")
+    card.apply()
+    assert applied_now() == ["x1"]
+    card.search.setText("")
+    card._select_rows([row_of(card, "x1"), row_of(card, "y2")])  # y2 chosen, not applied yet
+    card.search.setText("x")  # y2 is hidden, and stays chosen
+    assert card.pending() == ["x1"] and buttons(card) == (True, True)
+    card.search.setText("2")  # y2 is shown again: still chosen; x1 is hidden
+    assert card.pending() == ["y2"] and buttons(card) == (True, True)
+    card.apply()
+    assert applied_now() == ["x1", "y2"]
+
+
+def test_a_search_in_a_long_list_keeps_the_hidden_choice_quickly(session, qtbot):
+    """The chosen values that a search hides are found with sets: no search through the list for
+    each value."""
+    values = [f"v{number:06d}" for number in range(300_000)]
+    card, _ = card_of(session, qtbot, values, values[:180_000])
+    qtbot.waitUntil(lambda: not card.updating, timeout=60_000)
+    card.search.setText("v00")  # 10,000 shown, all of them applied; 170,000 applied ones hidden
+    times = []
+    for text in ("v000", "v0001", "v00"):
+        started = time.perf_counter()
+        card.search.setText(text)
+        times.append(time.perf_counter() - started)
+    assert sorted(times)[1] < 3 and buttons(card) == (False, False)
+    assert len(card.pending()) == 10_000 and len(card._hidden_chosen()) == 170_000
 
 
 @pytest.mark.parametrize("first", [0.0, -0.0])

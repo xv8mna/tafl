@@ -369,6 +369,10 @@ class FilterCard(QFrame):
         self._marked: tuple[Any, ...] | None = None  # the values it marks as applied
         self._status = ""  # the status line of the list shown
         self._why: str | None = None  # why it lists nothing
+        # Where the choice of the values that the search hides differs from the applied values: the
+        # applied ones left out and the others added (value_key -> stored form; see _note_choice)
+        self._left_out: dict[Any, Any] = {}
+        self._added: dict[Any, Any] = {}
         self.updating = False  # a list is being made in the background
         self.setObjectName("FilterCard")
         self.title = QLabel(f.column, self)
@@ -665,11 +669,12 @@ class FilterCard(QFrame):
         return display.formatter(self._dtype) if self._dtype is not None else str
 
     def _select_applied(self) -> None:
-        self._select_rows(range(self.model.listing.shown))  # the applied values are the first rows
-
-    def _select(self, values: list[Any]) -> None:
-        keys = {value_key(v) for v in values}
-        self._select_rows([row for row, item in enumerate(self.model.rows) if value_key(item[2]) in keys])
+        """Choose the applied values, also those that the search hides (see _keeping_selection): the
+        applied values that are shown are the first rows."""
+        self._left_out.clear()
+        self._added.clear()
+        self._select_rows(range(self.model.listing.shown))
+        self._selection_changed()  # (also where the selection stays as it was: Qt says nothing then)
 
     def _select_rows(self, rows: list[int] | range) -> None:
         """Select these rows (ascending), in as few ranges as possible."""
@@ -690,13 +695,53 @@ class FilterCard(QFrame):
         self.view.selectionModel().select(selection, flags)
 
     def _keeping_selection(self, change: Callable[[], None]) -> None:
-        """Search and sort without losing the values selected so far. Apply and Revert follow the
-        rows shown now: the selection may stay as it was (Qt says nothing then), and a search
-        can hide applied values (they stayed off)."""
-        selected = self.pending()
+        """Search and sort without losing the values chosen so far. A search narrows the list to
+        choose from: the values that it hides keep their choice, and Apply keeps the applied ones
+        among them (it left them out: a search and Apply could clear the filter). Apply and Revert
+        follow the rows shown now: the selection may stay as it was, and Qt says nothing then."""
+        self._note_choice()
         change()
-        self._select(selected)
+        self._show_choice()
         self._selection_changed()
+
+    def _note_choice(self) -> None:
+        """Note where the selection differs from the applied values shown (the first rows), before
+        the rows change: the applied values it leaves out and the values it adds. Only the values that
+        differ: the choice of a long list is mostly as it is applied."""
+        listing = self.model.listing
+        first, rows = listing.shown, listing.rows
+        merged = self._merged_selection()
+        if merged == ([(0, first - 1)] if first else []):
+            return
+        position = 0
+        for top, bottom in [*merged, (len(rows), len(rows))]:  # (the last: the applied rows after the selected ones)
+            for item in rows[position : min(top, first)]:
+                self._left_out[value_key(item[2])] = item[2]
+            for item in rows[max(top, first) : bottom + 1]:
+                self._added[value_key(item[2])] = item[2]
+            position = bottom + 1
+
+    def _show_choice(self) -> None:
+        """Select the chosen values among the rows shown now. The choice of the values that no row
+        shows stays noted (see _note_choice)."""
+        listing = self.model.listing
+        first, rows = listing.shown, listing.rows
+        left_out: list[int] = []
+        added: list[int] = []
+        if self._left_out or self._added:
+            for row, item in enumerate(rows):
+                key = value_key(item[2])
+                if key in self._left_out:
+                    left_out.append(row)
+                    del self._left_out[key]
+                elif key in self._added:
+                    added.append(row)
+                    del self._added[key]
+        if not left_out and not added:
+            self._select_rows(range(first))
+            return
+        out = set(left_out)
+        self._select_rows(sorted([row for row in range(first) if row not in out] + added))
 
     def pending(self) -> list[Any]:
         """The stored form of the selected values, in list order."""
@@ -706,6 +751,18 @@ class FilterCard(QFrame):
     def _stored(self, chosen: list[Any]) -> tuple[list[Any], bool]:
         """How the filter stores these chosen values: ``filters.selection``."""
         return selection(chosen, [item[2] for item in self.model.all])
+
+    def _hidden_chosen(self) -> list[Any]:
+        """The stored form of the chosen values that the search hides: the applied ones, except those
+        left out while they were shown, and those added then."""
+        listing = self.model.listing
+        search = listing.arrangement[0]
+        hidden = []
+        if search and listing.applied != listing.shown:
+            hidden = [item[2] for item in listing.all if item[5] and search not in _lower(item, listing.label)]
+            if self._left_out:
+                hidden = [stored for stored in hidden if value_key(stored) not in self._left_out]
+        return hidden + list(self._added.values())
 
     def _merged_selection(self) -> list[tuple[int, int]]:
         """The selected rows, as (first, last) of each run of rows."""
@@ -718,11 +775,12 @@ class FilterCard(QFrame):
         return merged
 
     def _selection_changed(self, *_: Any) -> None:
-        # Applied, the selected values would be the ones applied: is that what is applied now? The
-        # applied values are the first rows, all of them unless the search hides some
+        # Applied, the chosen values (the selected ones and those that the search hides) would be the
+        # ones applied: is that what is applied now? The applied values that are shown are the first
+        # rows
         listing = self.model.listing
         applied = [(0, listing.shown - 1)] if listing.shown else []
-        changed = self._merged_selection() != applied or listing.applied != listing.shown
+        changed = self._merged_selection() != applied or bool(self._left_out or self._added)
         filtering = bool(self._filter.values)
         self.apply_button.setEnabled(changed and self.view.isEnabled())
         self.revert_button.setEnabled(changed and self.view.isEnabled())
@@ -732,13 +790,14 @@ class FilterCard(QFrame):
     # --- choosing values -----------------------------------------------------------------------
 
     def apply(self) -> None:
+        """Filter by the chosen values: the selected ones, and those that the search hides."""
         if not self.view.isEnabled():
             return
         rows = self.model.rows
         if len(rows) == len(self.model.all) and self._merged_selection() == [(0, len(rows) - 1)]:
             self.pane.set_values(self.index, [], True)  # all values (as _stored says, without going through them)
         else:
-            self.pane.set_values(self.index, *self._stored(self.pending()))
+            self.pane.set_values(self.index, *self._stored(self.pending() + self._hidden_chosen()))
 
     def apply_only(self, index: QModelIndex) -> None:
         self.pane.set_values(self.index, [self.model.rows[index.row()][2]])
