@@ -171,8 +171,8 @@ def filter_formula(df, p, ctx):
 def sort(df, p, ctx):
     """Sorts the rows. Text is sorted like in Excel: upper and lower case count the same, letters
     with accents sort with their base letter (ä with a), ß like ss. So are categories from a
-    plugin, as Filter rows compares them as text; a fixed list of values (an Enum) is sorted in its
-    own order. Rows with equal values keep their order."""
+    plugin, as Filter rows compares them as text; categories that a plugin gives a fixed order are
+    sorted in that order. Rows with equal values keep their order."""
     text = {name for name, dtype in df.schema.items() if dtype == pl.String or dtype == pl.Categorical}
     return df.sort(
         [dtypes.text_sort_key(df[b.column].cast(pl.String)) if b.column in text else col(b.column) for b in p.by],
