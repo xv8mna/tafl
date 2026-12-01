@@ -113,3 +113,28 @@ def test_a_row_of_thousands_of_time_span_columns_is_copied_in_one_go(qapp, monke
     tail = columns[3_999:]
     rows = [[columns[0][0], columns[1][0], *[""] * len(tail)], ["", "", *(column[2] for column in tail)]]
     assert data_panel.selection_text(frame, ranges, texts) == "\r\n".join("\t".join(row) for row in rows) and calls == []
+
+
+def test_time_spans_in_columns_named_like_patterns(qapp):
+    """Columns are taken by their names: read as patterns, ^a.*$ and * would also take the binary and
+    text columns beside them, and Polars would stop on those (the grid's blocks and Ctrl+C)."""
+    frame = pl.DataFrame(
+        {
+            "^a.*$": pl.Series([-20_000_000, None], dtype=pl.Int64).cast(pl.Duration("ns")),
+            "abc": pl.Series([b"\x00\xff", None], dtype=pl.Binary),
+            "*": pl.Series([1, 2], dtype=pl.Int64).cast(pl.Duration("us")),
+            "a text": ["x\ty", None],
+            ".*": pl.Series([3_600_000, None], dtype=pl.Int64).cast(pl.Duration("ms")),
+            "^S$": pl.Series([b"", b"\x01"], dtype=pl.Binary),
+            "S": pl.Series([None, 86_400], dtype=pl.Int64).cast(pl.Duration("ms")),
+        }
+    )
+    model = FrameModel()
+    model.set_frame(frame)
+    shown = [[model.data(model.index(row, column)) for column in range(frame.width)] for row in range(2)]
+    assert shown == [["-20ms", "0x00FF", "1µs", "x\ty", "1h", "0x", ""], ["", "", "2µs", "", "", "0x01", "1m 26s 400ms"]]
+    copied = data_panel.selection_text(frame, [(0, 1, 0, frame.width - 1)], model.copier())
+    assert copied == '-20ms\t0x00FF\t1µs\t"x\ty"\t1h\t0x\t\r\n\t\t2µs\t\t\t0x01\t1m 26s 400ms'
+    assert copied.split("\r\n")[1] == data_panel.selection_text(frame, [(1, 1, 0, frame.width - 1)], model.copier())
+    written = frame_model.spans_as_text(frame, range(frame.width))
+    assert [str(dtype) for dtype in written.dtypes] == ["String", "Binary", "String", "String", "String", "Binary", "String"]

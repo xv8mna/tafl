@@ -658,6 +658,23 @@ def test_a_double_click_on_a_table_whose_id_a_new_table_got_selects_nothing(runn
     assert session.table_id == slow.id and session.step_id == slow.steps[1].id
 
 
+def test_a_double_click_on_a_table_renamed_only_in_case_since_the_run_selects_nothing(running, settle):
+    """The name of the run counts as it is written: Slow renamed to SLOW is not known as the table
+    of the run (the same rule as for any other rename)."""
+    window, session = running, running.session
+    quick, slow, last = session.project.tables
+    RELEASE.set()
+    settle(session)
+    session.rename_table(slow.id, "SLOW")
+    session.select_table(quick.id)
+    tree = window.run_panel.tree
+    assert [line[0] for line in lines(tree)] == ["Quick", "Slow", "Last"]
+    tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)  # Slow, as the run had it
+    assert session.table_id == quick.id
+    tree.itemDoubleClicked.emit(tree.topLevelItem(2), 0)  # Last: its id and its name
+    assert session.table_id == last.id
+
+
 def test_a_double_click_on_a_table_deleted_since_the_run_finds_no_table_named_like_its_id(running, settle):
     """Ids are t1, t2, ...: the run results looked the id up by name too. With another table named
     "T2", a double-click on the deleted t2 selected the id t2, and the window showed that other table

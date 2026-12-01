@@ -9,7 +9,7 @@ from decimal import Decimal as D
 
 import polars as pl
 import pytest
-from PySide6.QtCore import QLocale, QPoint, Qt
+from PySide6.QtCore import QItemSelectionModel, QLocale, QPoint, Qt
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 
 from tafl.api import dtypes
@@ -2122,6 +2122,165 @@ def test_a_search_in_a_long_list_keeps_the_hidden_choice_quickly(session, qtbot)
         times.append(time.perf_counter() - started)
     assert sorted(times)[1] < 3 and buttons(card) == (False, False)
     assert len(card.pending()) == 10_000 and len(card._hidden_chosen()) == 170_000
+
+
+CHOICE_TEXTS = [f"x{n}" for n in range(8)] + [f"y{n}" for n in range(8)] + ["X5", "z", "", None, "x12", "y21"]
+TEXT_SEARCHES = ["", "", "x", "y", "1", "x1", "X", " y ", "zz", "(empty", "2", "y1"]
+CHOICE_NUMBERS = [0.0, -0.0, 1.5, -1.5, 2.5, 10.0, 0.1, 100.25, math.nan, None, 5.0, 15.0, -2.5, 1e-9, 1e20]
+NUMBER_SEARCHES = ["", "", "1", "nan", "0", "-", "2.5", "(empty", "5", "zz", "1.5"]
+USER_ACTIONS = (
+    "search search search select toggle toggle quick sort apply enter revert double-click clear other-card clear-search"
+).split()
+
+
+def choice_problems(session, qtbot, seed: int, values: list, dtype: pl.DataType, searches: list[str], actions: int) -> list:
+    """A random sequence of what a user does on the card of a column: search (also for no value),
+    select, toggle a row, All / Possible / Excluded / None, sort, Apply (the button, or Enter also
+    when it is off), Revert, a double-click, Clear, and a change of another card (the counts change,
+    and the list is made again). The test keeps the user's choice of every value: a search narrows
+    the list, and the values it hides keep their choice; a list made again starts from the applied
+    values. After each action the selected rows must be the chosen values shown, Apply and Revert on
+    exactly when the choice differs from the applied values, and after Apply the filter the choice.
+    Returns the first problem, if any."""
+    rng = random.Random(seed)
+    cells = [rng.choice(values) for _ in range(rng.randint(30, 90))]
+    df = pl.DataFrame({"A": cells, "B": [f"b{rng.randint(0, 4)}" for _ in cells]}, schema={"A": dtype, "B": pl.String})
+    table = session.project.add_table(f"T{seed}")
+    present = [value for value in dict.fromkeys(df["A"].to_list()) if value == value]  # (not NaN: one of them is enough)
+    first = {"column": "A", "values": rng.sample(present, rng.randint(0, len(present)))}
+    if rng.random() < 0.2:
+        first = {"column": "A", "values": rng.sample(present, min(2, len(present))), "except": True}
+    session.set_filters(table.id, [first, {"column": "B", "values": []}])
+    pane = FilterPane(session)
+    qtbot.addWidget(pane)
+
+    def made_again() -> None:
+        pane.show_data(table.id, df)  # as the data panel does after a change of the filters
+        qtbot.waitUntil(lambda: not pane.updating, timeout=20_000)
+
+    made_again()
+    card = pane.cards[0]
+    everything = {value_key(item[2]) for item in card.model.all}
+
+    def applied() -> set:
+        stored = session.filters(table.id)[0]
+        keys = {value_key(value) for value in stored.get("values") or []}
+        return everything - keys if stored.get("except") else keys
+
+    choice = applied()
+    done: list[str] = []
+
+    def problem(after: str) -> tuple | None:
+        rows = card.model.rows
+        selected = {index.row() for index in card.view.selectionModel().selectedRows()}
+        if selected != {row for row, item in enumerate(rows) if value_key(item[2]) in choice}:
+            return seed, after, "the selection is not the chosen values shown", done[-8:]
+        differs = choice != applied()
+        if (card.apply_button.isEnabled(), card.revert_button.isEnabled()) != (differs, differs):
+            return seed, after, f"Apply and Revert on: {card.apply_button.isEnabled()}, the choice differs: {differs}", done[-8:]
+        return None
+
+    if found := problem("start"):
+        return [found]
+    for _ in range(actions):
+        action = rng.choice(USER_ACTIONS)
+        rows = card.model.rows
+        if action in ("search", "clear-search"):
+            text = "" if action == "clear-search" else rng.choice(searches)
+            done.append(f"search {text!r}")
+            card.search.setText(text)
+        elif action == "select" and rows:
+            picked = set(rng.sample(range(len(rows)), rng.randint(0, len(rows))))
+            done.append(f"select {sorted(str(rows[row][2]) for row in picked)}")
+            card._select_rows(sorted(picked))
+            for row, item in enumerate(rows):
+                (choice.add if row in picked else choice.discard)(value_key(item[2]))
+        elif action == "toggle" and rows:
+            row = rng.randrange(len(rows))
+            done.append(f"toggle {rows[row][2]!r}")
+            flags = QItemSelectionModel.SelectionFlag.Toggle | QItemSelectionModel.SelectionFlag.Rows
+            card.view.selectionModel().select(card.model.index(row, 0), flags)
+            choice ^= {value_key(rows[row][2])}
+        elif action == "quick":
+            kind = rng.choice(["all", "possible", "excluded", "none"])
+            done.append(f"quick {kind}")
+            if kind in ("all", "none"):
+                marks = [kind == "all"] * len(rows)
+            elif kind == "possible":
+                marks = [item[1] > 0 for item in rows]
+            else:  # the values not among the rows shown now (see is_excluded)
+                marks = [card.model.is_excluded(row) for row in range(len(rows))]
+            card.quick_select(kind)
+            for row, item in enumerate(rows):
+                (choice.add if marks[row] else choice.discard)(value_key(item[2]))
+        elif action == "sort":
+            column, order = rng.choice([0, 1]), rng.choice([Qt.SortOrder.AscendingOrder, Qt.SortOrder.DescendingOrder])
+            done.append(f"sort {column} {order.name}")
+            card.view.horizontalHeader().setSortIndicator(column, order)
+        elif action in ("apply", "enter"):
+            done.append(f"{action} (Apply on: {card.apply_button.isEnabled()})")
+            if action == "apply" and not card.apply_button.isEnabled():
+                continue
+            before = session.filters(table.id)
+            card.apply()
+            made_again()
+            if applied() != choice:
+                return [(seed, action, "the filter is not the choice", done[-8:])]
+            if session.filters(table.id) != before:  # the list is marked again: the choice starts from it
+                choice = applied()
+        elif action == "revert":
+            done.append(f"revert (on: {card.revert_button.isEnabled()})")
+            if card.revert_button.isEnabled():
+                card.revert_button.click()
+                choice = applied()
+        elif action == "double-click" and rows:
+            row = rng.randrange(len(rows))
+            done.append(f"double-click {rows[row][2]!r}")
+            card._select_rows([row])  # the press of the double-click selects the row alone
+            for number, item in enumerate(rows):
+                (choice.add if number == row else choice.discard)(value_key(item[2]))
+            before = session.filters(table.id)
+            card.apply_only(card.model.index(row, 0))
+            made_again()
+            if session.filters(table.id) != before:
+                choice = applied()
+        elif action == "clear":
+            if not card.clear_button.isEnabled():  # (it can't be clicked then)
+                continue
+            done.append("clear")
+            pane.set_values(0, [])
+            made_again()
+            choice = applied()
+        elif action == "other-card":
+            picked = rng.sample([f"b{n}" for n in range(5)], rng.randint(0, 4))
+            done.append(f"other card {picked}")
+            before = session.filters(table.id)
+            pane.set_values(1, picked)
+            made_again()
+            if session.filters(table.id) != before:  # the list is made again: the choice starts from the applied values
+                choice = applied()
+        if card is not pane.cards[0]:
+            return [(seed, action, "the card was made anew", done[-8:])]
+        if found := problem(action):
+            return [found]
+    pane.deleteLater()
+    return []
+
+
+@pytest.mark.parametrize(
+    "values, dtype, searches, sequences",
+    [
+        pytest.param(CHOICE_TEXTS, pl.String, TEXT_SEARCHES, 100, id="texts"),
+        pytest.param(CHOICE_NUMBERS, pl.Float64, NUMBER_SEARCHES, 120, id="numbers"),
+    ],
+)
+def test_a_card_keeps_the_choice_of_every_value_under_random_actions(session, qtbot, values, dtype, searches, sequences):
+    """Sequences of 40 random actions (see choice_problems), with fixed seeds. Numbers with NaN,
+    which is not equal to itself, an empty cell, 0 and -0 (one value), 1e-9 and 1e20."""
+    problems = []
+    for seed in range(1, sequences + 1):
+        problems += choice_problems(session, qtbot, seed, values, dtype, searches, actions=40)
+    assert not problems, problems[:3]
 
 
 @pytest.mark.parametrize("first", [0.0, -0.0])
