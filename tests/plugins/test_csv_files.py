@@ -1263,3 +1263,13 @@ def test_export_with_a_code_that_polars_doesnt_know_stops_plainly(act, tmp_path,
             f"Date-time format '{fmt}' can't write date-times. Use codes such as dd.mm.yyyy hh:mm:ss, and .000, .000000 or "
             ".000000000 for fractions of a second"
         )
+
+
+@pytest.mark.parametrize(("header", "message"), [("a\x01b", r"the control character U\+0001"), ("n" * 1001, "it has 1,001 characters")])
+def test_a_column_name_that_tafl_doesnt_take_in_stops_the_import(act, tmp_path, header, message):
+    """A name with a control character (other than tabs and line breaks) or of more than 1,000
+    characters: later steps and the grid can't work with it."""
+    path = tmp_path / "names.csv"
+    path.write_text(f"{header};x\n1;2\n", encoding="utf-8")
+    with pytest.raises(ActionError, match=message):
+        act("csv.import", None, {"file": str(path)})

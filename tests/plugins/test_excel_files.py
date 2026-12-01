@@ -552,6 +552,17 @@ def test_export_to_a_workbook_that_is_open(act, tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["out.xlsx"]
 
 
+def test_a_column_name_that_tafl_doesnt_take_in_stops_the_import(act, tmp_path):
+    """A header of more than 1,000 characters: later steps and the grid can't work with it."""
+    path = tmp_path / "names.xlsx"
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["n" * 1001, "x"])
+    workbook.active.append([1, 2])
+    workbook.save(path)
+    with pytest.raises(ActionError, match="it has 1,001 characters, and a column's name can have at most 1,000"):
+        act("excel.import", None, {"file": str(path)})
+
+
 @pytest.mark.parametrize(("serial", "shown"), [(2958466, "10000-01-01"), (10_000_000, "29279-01-24")])
 def test_dates_beyond_the_year_9999_make_their_column_text(act, tmp_path, serial, shown):
     """A date format on a number of 2958466 or more (an id, for example) is a date after 9999-12-31,

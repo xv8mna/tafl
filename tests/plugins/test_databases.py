@@ -3035,6 +3035,30 @@ def test_sqlserver_takes_the_local_time_of_nanoseconds_beyond_them(registry):
     ]
 
 
+class _FarStamps(_SqliteFile):
+    """A plugin's connector whose driver gives date-times as microseconds since 1970 (numbers), and
+    says that they are date-times: one of them is in the year 10000."""
+
+    def dtype_for(self, description):
+        return pl.Datetime("us") if description[0] == "at" else None
+
+
+def test_the_import_cuts_date_times_beyond_the_year_9999_as_its_setting_says(project, registry, monkeypatch, tmp_path):
+    con = sqlite3.connect(tmp_path / "data.db")
+    con.execute("CREATE TABLE stamps (at INTEGER, n INTEGER)")
+    con.executemany("INSERT INTO stamps VALUES (?, ?)", [(253_402_300_800_000_000, 1), (0, 2)])  # 10000-01-01 and 1970
+    con.commit()
+    con.close()
+    monkeypatch.setitem(registry.connectors, "plugin", _FarStamps())
+    project.add_connection("plugin", "plugin", file="data.db")
+    stopped = import_table(project, registry, connection="plugin", table="stamps")
+    assert stopped.first_error.startswith("Column “at”: 1 value is outside the date-times that Tafl takes in")
+    assert stopped.steps[0].remedy == {"outside": "cut"}
+    cut = import_table(project, registry, connection="plugin", table="stamps", outside="cut")
+    assert cut.first_error is None and cut.df["at"].to_list() == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999), dt.datetime(1970, 1, 1)]
+    assert cut.steps[0].messages == [("warning", "1 value of [at] was cut to 9999-12-31 23:59:59.999999")]
+
+
 def test_the_cut_of_make_series_that_rounds_up_takes_one_decimal_place_fewer():
     """As in a Parquet import: 9…9.95 (37 nines) to 1 decimal place is 10…0.0 of 39 digits, which
     ended with Polars' "Decimal is too large to fit in Decimal128"; values that lose only zeros of

@@ -279,6 +279,22 @@ def test_the_cut_rounds_half_away_from_zero():
     assert places == 8 and fitted == [D("1" * 30 + ".12345679"), D("-" + "1" * 30 + ".12345679")]
 
 
+@pytest.mark.parametrize("name", ["*", "^a.*$", "^x$"])
+def test_the_checks_take_a_column_named_like_a_pattern(name):
+    """Polars' Series methods find a Series by its name, which they read as a pattern (an IndexError,
+    or every column): the checks give it a fixed name."""
+    nanoseconds = pl.DataFrame({name: pl.Series([-9_223_372_000_000_000_000, 0], dtype=pl.Int64).cast(pl.Datetime("ns"))})
+    assert ranges.check_frame(nanoseconds).schema == {name: pl.Datetime("us")}  # whole microseconds beyond their days
+    assert ranges.check_values(nanoseconds[name], name).dtype == pl.Datetime("us")
+    dates = pl.DataFrame({name: [dt.date(2020, 1, 1)], "abc": [dt.date(10, 1, 1)]})
+    assert ranges.check_frame(dates).equals(dates)
+    span = pl.Series(name, [ranges.SPAN_DAYS * 86_400_000_001], dtype=pl.Int64).cast(pl.Duration("us"))
+    with pytest.raises(OutsideRange, match="1 time span is longer"):
+        ranges.check_spans(span, name)
+    outside = ranges.floats_outside(pl.Series(name, ["1", "1e400"]), pl.Series(name, [1.0, float("inf")]))
+    assert outside.name == "outside" and outside.to_list() == [False, True]
+
+
 @pytest.mark.parametrize(
     ("zone", "first", "last"),
     [

@@ -1929,3 +1929,21 @@ def test_filter_rows_takes_up_to_4000_conditions(act):
     with pytest.raises(ActionError) as stop:
         act("rows.filter", df, {"conditions": conditions[:4001]})
     assert str(stop.value) == "Filter rows has 4,001 conditions, more than the 4,000 that one step takes: split it into several steps"
+
+
+def test_a_16_digit_typed_number_that_a_decimal_number_changes_stops(act):
+    """9007199254740993 has 16 digits, and a decimal number makes it 9007199254740992: on a column
+    of decimal numbers it stops Filter rows and Fill, as a longer one does; 15 digits are kept."""
+    df = pl.DataFrame({"x": [1.5, None]})
+    message = (
+        "'9007199254740993' has more digits than a decimal number keeps (about 15), so in column 'x' it would be "
+        "9007199254740992"
+    )
+    for action, params in (
+        ("rows.filter", {"conditions": [{"column": "x", "operator": "=", "value": "9007199254740993"}]}),
+        ("rows.fill", {"columns": ["x"], "method": "value", "value": "9007199254740993"}),
+    ):
+        with pytest.raises(ActionError) as stop:
+            act(action, df, params)
+        assert str(stop.value) == message
+    assert act("rows.fill", df, {"columns": ["x"], "method": "value", "value": "900719925474099"})["x"][1] == 900719925474099.0

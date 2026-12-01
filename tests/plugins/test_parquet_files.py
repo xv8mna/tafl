@@ -185,7 +185,8 @@ def test_whole_numbers_of_128_bits_follow_the_rules_of_decimals(act, tmp_path):
     assert df.schema == {"Small": pl.Int64, "Id": pl.Decimal(38, 0), "Unsigned": pl.Decimal(38, 0), "Top": pl.Decimal(38, 0)}
     assert df.rows() == [(2**40, D(2**64), D(2**64), D(10**38 - 1)), (None, D(-5), D(5), D(5))]
     assert ctx.warnings == []
-    pl.DataFrame({"Top": pl.Series([2**128 - 1, 10**38, 5], dtype=pl.UInt128)}).write_parquet(tmp_path / "top.parquet")
+    top = pl.Series([2**128 - 1, 10**38, 10**38 - 1, 5], dtype=pl.UInt128)  # 39, 39, 38 and 1 digits
+    pl.DataFrame({"Top": top}).write_parquet(tmp_path / "top.parquet")
     with pytest.raises(ActionError) as stop:
         act("parquet.import", None, {"file": str(tmp_path / "top.parquet"), "outside": "cut"})
     assert str(stop.value) == (
