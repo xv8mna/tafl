@@ -186,10 +186,7 @@ def merge(df, p, ctx):
             if out.select((col(name).is_not_null() | col(key).is_null() | same).all()).item():
                 out = out.with_columns(pl.coalesce(col(name), back).alias(name))
             else:
-                wide = _cast_key(col(name), dtype, out.schema[key], as_hex)
-                if out.select((col(name).is_not_null() & wide.is_null()).any()).item():
-                    raise ActionError(_no_common_type(df, name, other, other_name, out.schema[key]))
-                out = out.with_columns(pl.coalesce(wide, col(key)).alias(name))
+                out = out.with_columns(_full_join_key(out, df, other, name, other_name, key, dtype, as_hex).alias(name))
     if df.height or added:  # a full join of an empty table: the rows of the other table
         ctx.log(_feedback(p.how, df.height, unmatched, _bytes_as_text(df, missed), other.height, added))
     return out.drop([*(key for *_, key in compared), *kept.values()])
@@ -335,6 +332,32 @@ def _compared_keys(left, right, left_on, right_on, ctx):
         left_keys[index] = right_keys[index] = key
         compared.append((left_name, right_name, key))
     return left, right, left_keys, right_keys, compared
+
+
+def _full_join_key(out, df, other, name, other_name, key, dtype, as_hex) -> pl.Expr:
+    """The key column ``name`` (of type ``dtype``) of a full join whose other table has keys that
+    don't fit its type: in a type that fits both, the type they were compared in. Date-times keep
+    this column's time zone: two zones were compared in UTC, and a key without a zone (compared as
+    a local time) is that local time in this zone, when each of them is one moment there. Keys
+    compared in nanoseconds are microseconds when nanoseconds can't hold a value of this column
+    (before 1677, after 2262) and no key has digits below a microsecond. Else the step stops."""
+    compared = out.schema[key]
+    wide = _cast_key(col(name), dtype, compared, as_hex)
+    if out.select((col(name).is_not_null() & wide.is_null()).any()).item():
+        nanoseconds = compared == pl.Datetime and compared.time_unit == "ns"
+        if not nanoseconds or out.select((col(key).dt.nanosecond() % 1000 != 0).any()).item():
+            raise ActionError(_no_common_type(df, name, other, other_name, compared))
+        compared = pl.Datetime("us", compared.time_zone)  # microseconds hold this column's years beyond nanoseconds
+        wide = _cast_key(col(name), dtype, compared, as_hex)
+    keys = col(key).cast(compared)
+    if not (dtype == pl.Datetime and dtype.time_zone is not None and compared == pl.Datetime):
+        return pl.coalesce(wide, keys)
+    if compared.time_zone is not None:  # moments of two zones, compared in UTC: in this column's zone, as the grid showed them
+        return pl.coalesce(wide, keys).dt.convert_time_zone(dtype.time_zone)
+    zoned = keys.dt.replace_time_zone(dtype.time_zone, ambiguous="null", non_existent="null")  # local times there
+    if out.select((col(name).is_null() & col(key).is_not_null() & zoned.is_null()).any()).item():
+        return pl.coalesce(wide, keys)  # a time that a clock change repeats or skips: the local times, without a zone
+    return pl.coalesce(col(name).cast(pl.Datetime(compared.time_unit, dtype.time_zone)), zoned)
 
 
 def _check_lists(left_name: str, left_type: pl.DataType, right_name: str, right_type: pl.DataType) -> None:

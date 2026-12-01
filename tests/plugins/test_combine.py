@@ -1193,3 +1193,48 @@ def test_the_hint_doubles_a_bracket_in_a_column_name(act):
     assert str(raised.value).endswith("such as CAST([a]]b] AS VARCHAR)")
     out = act("calc.columns", pl.DataFrame({"a]b": SPAN}), {"columns": [{"name": "a]b", "formula": "CAST([a]]b] AS VARCHAR)"}]})
     assert out.schema["a]b"] == pl.String
+
+
+def _full(act, this, other):
+    params = {"other": "R", "match": [{"column": "k", "other_column": "t"}], "how": "full"}
+    return act("table.merge", pl.DataFrame({"k": this}), params, StubContext(tables={"R": pl.DataFrame({"t": other})}))
+
+
+@pytest.mark.parametrize("other_zone", ["Europe/Berlin", "UTC", "Asia/Kolkata"])
+def test_a_full_join_of_keys_with_time_zones_keeps_the_zone_of_this_column(act, other_zone):
+    """The other table's keys need nanoseconds: the key column gets them, in its own zone, as the grid
+    showed it. Before, it became a column in UTC, and every local time it showed changed."""
+    utc = pl.Series([dt.datetime(2025, 12, 31, 23, 0)], dtype=pl.Datetime("us")).dt.replace_time_zone("UTC")
+    this = utc.dt.convert_time_zone("Europe/Berlin")
+    other = pl.Series(["2025-12-31 23:00:00", "2026-01-01 07:30:00.000000001"]).str.to_datetime(time_unit="ns")
+    out = _full(act, this, other.dt.replace_time_zone("UTC").dt.convert_time_zone(other_zone))
+    assert out.schema["k"] == pl.Datetime("ns", "Europe/Berlin")
+    shown = out["k"].dt.to_string("%Y-%m-%d %H:%M:%S%.9f").to_list()
+    assert shown == ["2026-01-01 00:00:00.000000000", "2026-01-01 08:30:00.000000001"]
+
+
+@pytest.mark.parametrize(("this_unit", "other_unit", "extra"), [("us", "ns", 1), ("ms", "us", 500), ("ms", "ns", 1)])
+def test_a_full_join_of_a_key_with_a_zone_and_finer_keys_without_one_keeps_the_zone(act, this_unit, other_unit, extra):
+    """Keys without a zone are compared as local times: those only in the other table get the local
+    time of this column's zone, in the finer unit they need, with all their digits. Before, the key
+    column became one without a zone."""
+    this = pl.Series([dt.datetime(2026, 1, 1)], dtype=pl.Datetime("us")).dt.replace_time_zone("Europe/Berlin").cast(pl.Datetime(this_unit, "Europe/Berlin"))
+    other = pl.Series([dt.datetime(2026, 1, 1), dt.datetime(2026, 2, 2, 8, 30)], dtype=pl.Datetime("us")).cast(pl.Datetime(other_unit))
+    other = other + pl.Series([0, extra], dtype=pl.Duration(other_unit))
+    out = _full(act, this, other)
+    assert out.schema["k"] == pl.Datetime(other_unit, "Europe/Berlin")
+    assert out["k"].dt.replace_time_zone(None).to_physical().to_list() == other.to_physical().to_list()
+
+
+def test_a_full_join_of_dates_beyond_nanoseconds_with_keys_of_nanoseconds_takes_microseconds(act):
+    """9999-12-31 is beyond nanoseconds, and no key has digits below a microsecond: the key column holds
+    microseconds, as before 0.7.1 (then the keys were compared in microseconds). With such digits
+    the step stops, as before."""
+    dates = pl.Series([dt.date(2026, 1, 1), dt.date(9999, 12, 31)])
+    other = pl.Series([dt.datetime(2026, 1, 1), dt.datetime(2026, 1, 2, 8, 30)], dtype=pl.Datetime("ns"))
+    out = _full(act, dates, other)
+    assert out.schema["k"] == pl.Datetime("us")
+    assert out["k"].to_list() == [dt.datetime(2026, 1, 1), dt.datetime(9999, 12, 31), dt.datetime(2026, 1, 2, 8, 30)]
+    finer = pl.Series(["2026-01-01 00:00:00", "2026-01-02 08:30:00.000000001"]).str.to_datetime(time_unit="ns")
+    with pytest.raises(ActionError, match="don't fit in one column: date-times in nanoseconds reach only from 1677 to 2262$"):
+        _full(act, dates, finer)
