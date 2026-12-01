@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 
 import polars as pl
 
-from tafl.api import ActionError, P, action, col, cols, dtypes, expressions, parameters
+from tafl.api import ActionError, P, action, col, cols, dtypes, expressions, parameters, ranges
 
 _OPERATORS = [
     ("=", "equals"),
@@ -98,6 +98,7 @@ def filter_rows(df, p, ctx):
     (31.12.2025, 2025-12-31 or "today"), times as times (08:30 or 08:30:15). Empty cells never
     equal a value, but they count as "does not equal" and "does not contain".
     """
+    ranges.check_count(len(p.conditions), ranges.CONDITIONS, "conditions", "Filter rows")  # before the work
     schema = df.schema  # once: Polars makes it anew for every call, with all columns (seconds for thousands)
     typed: dict[tuple[Any, ...], Any] = {}  # each typed value read once for each type of column (see _typed)
     _read_numbers(_typed_numbers(p.conditions, schema), typed)  # all numbers in one query, before the conditions
@@ -239,6 +240,8 @@ def fill(df, p, ctx):
             if (held := _held_values(dtype)) is not None:  # lists, records: Polars made them text, or stopped
                 raise ActionError(_no_typed_value(name, held))
             value = _typed(p.value, dtype, name, typed)  # a value that the column's type can't take stops the step
+            if dtype.is_integer() and isinstance(value, float):  # it makes the column decimal numbers: 1e400 is none
+                _number_in_range(p.value.strip(), value, dtype, name)
             if isinstance(dtype, pl.Enum) and value not in (held := dtype.categories.to_list()):  # Polars left the cells empty
                 raise ActionError(f"'{p.value}' doesn't fit column '{name}': it holds only these values: {_listed(held)}")
             if dtype != pl.String and not df[name].null_count():  # nothing to fill: the column stays as it is, its
@@ -594,13 +597,17 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
     Polars a millisecond or more, and a step can have thousands of columns (``_read_numbers``
     reads the numbers of a step before, all at once)."""
     if typed is None:
-        return _literal(text, dtype, column)
-    key = _key(text, dtype)
-    if key not in typed:
-        typed[key] = _literal(text, dtype, column, typed)
-    if typed[key] is _NOT_A_NUMBER:  # read with the others: it stops the step where it is used first
-        raise ActionError(_not_a_number(text, column))
-    return typed[key]
+        value = _literal(text, dtype, column)
+    else:
+        key = _key(text, dtype)
+        if key not in typed:
+            typed[key] = _literal(text, dtype, column, typed)
+        if typed[key] is _NOT_A_NUMBER:  # read with the others: it stops the step where it is used first
+            raise ActionError(_not_a_number(text, column))
+        value = typed[key]
+    if dtype.is_float():  # the decimal number is the value (a whole-number column compares the digits: see _condition)
+        _number_in_range(text.strip(), value, dtype, column)
+    return value
 
 
 def _key(text: str, dtype: pl.DataType) -> tuple[Any, ...]:
@@ -707,7 +714,17 @@ _WORDS = ("today", "heute", "now", "jetzt")  # moments of this PC's clock: read 
 
 
 def _dates(values: list[str]) -> list[Any]:
-    return dtypes.parse_dates(pl.Series(values, dtype=pl.String)).to_list()
+    """Typed dates as Python dates (as ``dtypes.parse_dates`` reads them), or None; ``_OUTSIDE`` for a
+    date beyond the years 1 to 9999 (the year 0), which Python has no date of: ``_literal`` stops at it."""
+    dates = dtypes.parse_dates(pl.Series(values, dtype=pl.String))
+    outside = ranges.dates_outside(dates)
+    if not outside.any():
+        return dates.to_list()
+    held = pl.select(pl.when(pl.lit(outside)).then(None).otherwise(pl.lit(dates))).to_series().to_list()
+    return [_OUTSIDE if out else date for out, date in zip(outside, held, strict=True)]
+
+
+_OUTSIDE = object()  # in ``typed``: a typed date beyond the years 1 to 9999 (see _dates)
 
 
 def _stamps(values: list[str]) -> list[int | None]:
@@ -820,6 +837,8 @@ def _literal(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, 
         shown, value = value, _spaced(value)  # 2025-12-31T08:30 as 2025-12-31 08:30, which the patterns read
         if dtype == pl.Date:
             parsed = _parsed("date", value, typed)
+            if parsed is _OUTSIDE:  # the year 0 (Python has no date of it)
+                raise ranges.OutsideRange(ranges.typed_date_problem(text, column))
             if parsed is None:
                 raise ActionError(f"'{text}' is not a date (column '{column}'); use e.g. 31.12.2025 or 2025-12-31")
             if ":" in value and _time_of_day(value, typed):  # 2025-01-01 08:30: no date of the column equals it
@@ -829,11 +848,13 @@ def _literal(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, 
                     "date-times first (Change type / format)"
                 )
             return parsed
-        parsed = _parsed("stamp", value, typed)  # microseconds reach from the year 1 to 9999
+        parsed = _parsed("stamp", value, typed)  # in microseconds since 1970, also beyond the years 1 to 9999
         if parsed is None:
             raise ActionError(
                 f"'{text}' is not a date-time (column '{column}'); use e.g. 31.12.2025 08:30 or 2025-12-31 08:30"
             )
+        if ranges.date_outside(parsed, pl.Datetime("us")):  # as the grid shows the local time of the column's zone
+            raise ranges.OutsideRange(ranges.typed_date_problem(text, column))
         # the moment of the local time, and the digits below its microseconds: the local time itself can be
         # beyond nanoseconds (2262-04-12 01:00 in Lord Howe is 2262-04-11 14:00 in UTC), where Polars would
         # make it a time of 1677
@@ -872,6 +893,17 @@ def _bytes(text: str, column: str) -> bytes:
             f"'{text.strip()}' is not a binary value (column '{column}'): write two hex digits for each byte, e.g. 0x00FF"
         )
     return bytes.fromhex(written.group(1))
+
+
+def _number_in_range(text: str, number: float, dtype: pl.DataType, column: str) -> None:
+    """A number typed for a column, read as the decimal number ``number``: beyond decimal numbers
+    it stops the step (1e400 would be infinite); for a column of decimal numbers also when they
+    don't keep its digits, which would compare with other rows or fill in another value."""
+    problem = ranges.typed_float_problem(text, number, column)
+    if problem is None and dtype == pl.Float64:
+        problem = ranges.typed_digits_problem(text, number, column, dtypes.decimal_separator(text))
+    if problem is not None:
+        raise ranges.OutsideRange(problem)
 
 
 def _now(dtype: pl.DataType) -> pl.Series:

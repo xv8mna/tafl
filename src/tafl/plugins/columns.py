@@ -6,7 +6,7 @@ import re
 
 import polars as pl
 
-from tafl.api import ActionError, P, action, cols, dtypes, selector
+from tafl.api import ActionError, P, action, cols, dtypes, ranges, selector
 
 _TYPES = [
     ("text", "Text"),
@@ -38,6 +38,9 @@ def rename(df, p, ctx):
     """Gives columns new names. A column in two rows with different new names stops the step."""
     if problems := _renamed_twice(p.columns):  # the engine reports them before the step runs
         raise ActionError("\n".join(problems))
+    for number, c in enumerate(p.columns, start=1):  # names that Tafl takes in
+        if (problem := ranges.name_problem(c.new_name.strip())) is not None:
+            raise ranges.OutsideRange(f"Row {number}: the new name “{ranges.shown_name(c.new_name.strip())}” can't be used: {problem}")
     mapping = {c.column: c.new_name.strip() for c in p.columns if c.new_name.strip() and c.new_name.strip() != c.column}
     names = [mapping.get(name, name) for name in df.columns]
     if duplicates := sorted({n for n in names if names.count(n) > 1}):
@@ -143,6 +146,7 @@ def change_type(df, p, ctx):
             converted, rounded = dtypes.parse_whole_numbers(source, p.decimal)
         else:
             converted = _convert(source, c.type, c.format.strip(), p.decimal)
+        converted = ranges.check_values(converted, c.column)  # dates of the years 1 to 9999
         # fixed names from here: Polars' Series methods would read a name like ^a.*$ as a pattern
         source, converted = source.alias("value"), converted.alias("value")
         failed = source.is_not_null() & converted.is_null()
@@ -277,9 +281,14 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
             if target == "integer":
                 return dtypes.parse_integers(s, decimal)  # exact, also beyond 15 digits
             numbers = dtypes.parse_numbers(s, decimal).alias("value")  # a fixed name, as in change_type
-            # beyond decimal numbers (1e400) a value can't be converted; the text inf stays ∞
-            beyond = (numbers.is_infinite() & s.alias("value").str.contains("[0-9]")).fill_null(False)
-            return (numbers.scatter(beyond.arg_true(), None) if beyond.any() else numbers).alias(s.name)
+            # beyond decimal numbers a number stops the step (1e400 is infinite, 1e-400 is 0); the text inf stays ∞
+            outside = ranges.floats_outside(s, numbers)
+            if outside.any():
+                rows = outside.arg_true()
+                count, first = rows.len(), rows[0]
+                problem = ranges.float_problem(str(s[first]).strip(), numbers[first], None, count)
+                raise ranges.OutsideRange(f"{s.name}: {problem}. Text keeps {'it' if count == 1 else 'them'}")
+            return numbers.alias(s.name)
         if not (source.is_numeric() or source == pl.Boolean):
             raise ActionError(f"{s.name}: {_kind(source)} can't become a number")
         if target == "number":

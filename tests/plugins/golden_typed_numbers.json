@@ -5507,7 +5507,20 @@
 },
 "1e-400": {
 "find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1e309": {
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"1e400": {
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"-1e400": {
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"5e-324": {
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 }
 },
 "UInt8": {
@@ -5626,10 +5639,23 @@
 },
 "1e-400": {
 "find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 },
 "01067": {
 "new": "UInt16 2=1067"
+},
+"1e309": {
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"1e400": {
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"-1e400": {
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"5e-324": {
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 }
 },
 "UInt64": {
@@ -5712,7 +5738,20 @@
 },
 "1e-400": {
 "find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1e309": {
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"1e400": {
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"-1e400": {
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"5e-324": {
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 }
 },
 "Int128": {
@@ -5774,7 +5813,174 @@
 },
 "1e-400": {
 "find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer"
+"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1e309": {
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"1e400": {
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"-1e400": {
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+},
+"5e-324": {
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+}
+},
+"Float64": {
+"9007199254740993": {
+"=": "stop: '9007199254740993' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9007199254740992",
+">": "stop: '9007199254740993' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9007199254740992",
+"in": "stop: '9007199254740993' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9007199254740992",
+"fill": "stop: '9007199254740993' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9007199254740992",
+"find": "stop: Column 'V': '9007199254740993' has more digits than a decimal number keeps (about 15), so it would be 9007199254740992",
+"new": "stop: Column 'V': '9007199254740993' has more digits than a decimal number keeps (about 15), so it would be 9007199254740992"
+},
+"9223372036854775807": {
+"=": "stop: '9223372036854775807' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+">": "stop: '9223372036854775807' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"in": "stop: '9223372036854775807' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"fill": "stop: '9223372036854775807' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"find": "stop: Column 'V': '9223372036854775807' has more digits than a decimal number keeps (about 15), so it would be 9223372036854776000",
+"new": "stop: Column 'V': '9223372036854775807' has more digits than a decimal number keeps (about 15), so it would be 9223372036854776000"
+},
+"9223372036854775808": {
+"=": "stop: '9223372036854775808' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+">": "stop: '9223372036854775808' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"in": "stop: '9223372036854775808' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"fill": "stop: '9223372036854775808' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"find": "stop: Column 'V': '9223372036854775808' has more digits than a decimal number keeps (about 15), so it would be 9223372036854776000",
+"new": "stop: Column 'V': '9223372036854775808' has more digits than a decimal number keeps (about 15), so it would be 9223372036854776000"
+},
+"-9223372036854775809": {
+"=": "stop: '-9223372036854775809' has more digits than a decimal number keeps (about 15), so in column 'V' it would be -9223372036854776000",
+">": "stop: '-9223372036854775809' has more digits than a decimal number keeps (about 15), so in column 'V' it would be -9223372036854776000",
+"in": "stop: '-9223372036854775809' has more digits than a decimal number keeps (about 15), so in column 'V' it would be -9223372036854776000",
+"fill": "stop: '-9223372036854775809' has more digits than a decimal number keeps (about 15), so in column 'V' it would be -9223372036854776000",
+"find": "stop: Column 'V': '-9223372036854775809' has more digits than a decimal number keeps (about 15), so it would be -9223372036854776000",
+"new": "stop: Column 'V': '-9223372036854775809' has more digits than a decimal number keeps (about 15), so it would be -9223372036854776000"
+},
+"18446744073709551615": {
+"=": "stop: '18446744073709551615' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+">": "stop: '18446744073709551615' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+"in": "stop: '18446744073709551615' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+"fill": "stop: '18446744073709551615' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+"find": "stop: Column 'V': '18446744073709551615' has more digits than a decimal number keeps (about 15), so it would be 18446744073709552000",
+"new": "stop: Column 'V': '18446744073709551615' has more digits than a decimal number keeps (about 15), so it would be 18446744073709552000"
+},
+"18446744073709551616": {
+"=": "stop: '18446744073709551616' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+">": "stop: '18446744073709551616' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+"in": "stop: '18446744073709551616' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+"fill": "stop: '18446744073709551616' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 18446744073709552000",
+"find": "stop: Column 'V': '18446744073709551616' has more digits than a decimal number keeps (about 15), so it would be 18446744073709552000",
+"new": "stop: Column 'V': '18446744073709551616' has more digits than a decimal number keeps (about 15), so it would be 18446744073709552000"
+},
+"170141183460469231731687303715884105727": {
+"=": "stop: '170141183460469231731687303715884105727' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 170141183460469230000000000000000000000",
+">": "stop: '170141183460469231731687303715884105727' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 170141183460469230000000000000000000000",
+"in": "stop: '170141183460469231731687303715884105727' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 170141183460469230000000000000000000000",
+"fill": "stop: '170141183460469231731687303715884105727' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 170141183460469230000000000000000000000",
+"find": "stop: Column 'V': '170141183460469231731687303715884105727' has more digits than a decimal number keeps (about 15), so it would be 170141183460469230000000000000000000000",
+"new": "stop: Column 'V': '170141183460469231731687303715884105727' has more digits than a decimal number keeps (about 15), so it would be 170141183460469230000000000000000000000"
+},
+"340282366920938463463374607431768211456": {
+"=": "stop: '340282366920938463463374607431768211456' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 340282366920938500000000000000000000000",
+">": "stop: '340282366920938463463374607431768211456' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 340282366920938500000000000000000000000",
+"in": "stop: '340282366920938463463374607431768211456' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 340282366920938500000000000000000000000",
+"fill": "stop: '340282366920938463463374607431768211456' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 340282366920938500000000000000000000000",
+"find": "stop: Column 'V': '340282366920938463463374607431768211456' has more digits than a decimal number keeps (about 15), so it would be 340282366920938500000000000000000000000",
+"new": "stop: Column 'V': '340282366920938463463374607431768211456' has more digits than a decimal number keeps (about 15), so it would be 340282366920938500000000000000000000000"
+},
+"1234567890123456,78": {
+"=": "stop: '1234567890123456,78' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1234567890123456.8",
+">": "stop: '1234567890123456,78' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1234567890123456.8",
+"in": "stop: '1234567890123456,78' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1234567890123456.8",
+"fill": "stop: '1234567890123456,78' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1234567890123456.8",
+"find": "stop: Column 'V': '1234567890123456,78' has more digits than a decimal number keeps (about 15), so it would be 1234567890123456.8",
+"new": "stop: Column 'V': '1234567890123456,78' has more digits than a decimal number keeps (about 15), so it would be 1234567890123456.8"
+},
+"0.1234567890123456789": {
+"=": "stop: '0.1234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 0.12345678901234568",
+">": "stop: '0.1234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 0.12345678901234568",
+"in": "stop: '0.1234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 0.12345678901234568",
+"fill": "stop: '0.1234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 0.12345678901234568",
+"find": "stop: Column 'V': '0.1234567890123456789' has more digits than a decimal number keeps (about 15), so it would be 0.12345678901234568",
+"new": "stop: Column 'V': '0.1234567890123456789' has more digits than a decimal number keeps (about 15), so it would be 0.12345678901234568"
+},
+"9223372036854775806,5": {
+"=": "stop: '9223372036854775806,5' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+">": "stop: '9223372036854775806,5' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"in": "stop: '9223372036854775806,5' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"fill": "stop: '9223372036854775806,5' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 9223372036854776000",
+"find": "stop: Column 'V': '9223372036854775806,5' has more digits than a decimal number keeps (about 15), so it would be 9223372036854776000",
+"new": "stop: Column 'V': '9223372036854775806,5' has more digits than a decimal number keeps (about 15), so it would be 9223372036854776000"
+},
+"1.00000000000000001": {
+"=": "stop: '1.00000000000000001' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1",
+">": "stop: '1.00000000000000001' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1",
+"in": "stop: '1.00000000000000001' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1",
+"fill": "stop: '1.00000000000000001' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 1",
+"find": "stop: Column 'V': '1.00000000000000001' has more digits than a decimal number keeps (about 15), so it would be 1",
+"new": "stop: Column 'V': '1.00000000000000001' has more digits than a decimal number keeps (about 15), so it would be 1"
+},
+"12345678901234567890123456789012345,67": {
+"=": "stop: '12345678901234567890123456789012345,67' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 12345678901234570000000000000000000",
+">": "stop: '12345678901234567890123456789012345,67' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 12345678901234570000000000000000000",
+"in": "stop: '12345678901234567890123456789012345,67' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 12345678901234570000000000000000000",
+"fill": "stop: '12345678901234567890123456789012345,67' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 12345678901234570000000000000000000",
+"find": "stop: Column 'V': '12345678901234567890123456789012345,67' has more digits than a decimal number keeps (about 15), so it would be 12345678901234570000000000000000000",
+"new": "stop: Column 'V': '12345678901234567890123456789012345,67' has more digits than a decimal number keeps (about 15), so it would be 12345678901234570000000000000000000"
+},
+"123456789012345678901234567890123456789": {
+"=": "stop: '123456789012345678901234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 123456789012345680000000000000000000000",
+">": "stop: '123456789012345678901234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 123456789012345680000000000000000000000",
+"in": "stop: '123456789012345678901234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 123456789012345680000000000000000000000",
+"fill": "stop: '123456789012345678901234567890123456789' has more digits than a decimal number keeps (about 15), so in column 'V' it would be 123456789012345680000000000000000000000",
+"find": "stop: Column 'V': '123456789012345678901234567890123456789' has more digits than a decimal number keeps (about 15), so it would be 123456789012345680000000000000000000000",
+"new": "stop: Column 'V': '123456789012345678901234567890123456789' has more digits than a decimal number keeps (about 15), so it would be 123456789012345680000000000000000000000"
+},
+"1e309": {
+"=": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+">": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"in": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "stop: Column 'V': '1e309' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308",
+"new": "stop: Column 'V': '1e309' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
+},
+"1e400": {
+"=": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+">": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"in": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "stop: Column 'V': '1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308",
+"new": "stop: Column 'V': '1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
+},
+"-1e400": {
+"=": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+">": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"in": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "stop: Column 'V': '-1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308",
+"new": "stop: Column 'V': '-1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
+},
+"1e-400": {
+"=": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+">": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"in": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"find": "stop: Column 'V': '1e-400' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
+"new": "stop: Column 'V': '1e-400' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"5e-324": {
+"=": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+">": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"in": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"find": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
+"new": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
 }
 }
 }

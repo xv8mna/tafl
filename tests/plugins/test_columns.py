@@ -416,18 +416,30 @@ def test_the_rounding_warning_names_whole_number_only_for_values_it_holds(act, v
 def test_numbers_with_an_exponent_keep_their_digits_or_say_so(act):
     """An exponent moves the digits: 4503599627370497e1 became 45035996273704968 and 1e-400 0
     without a warning (a text of up to 15 characters wasn't looked at), and 1e400 became ∞. Now the
-    rounded ones say so, and one beyond decimal numbers can't be converted. The text inf stays ∞."""
+    rounded ones say so, and one beyond decimal numbers stops the step (up to 0.7.0 1e400 became
+    empty with a warning, 1e-400 0). The text inf stays ∞."""
     tiny = "1e-" + "9" * 20  # an exponent beyond those of exact decimals too
-    df = pl.DataFrame({"T": ["4503599627370497e1", "1,5e3", "1e400", "-1e400", "1e-400", tiny, "inf", None]})
+    df = pl.DataFrame({"T": ["4503599627370497e1", "1,5e3", "inf", None]})
     ctx = StubContext()
-    assert change(act, df, "T", "number", ctx=ctx).to_list() == [45035996273704968.0, 1500.0, None, None, 0.0, 0.0, math.inf, None]
+    assert change(act, df, "T", "number", ctx=ctx).to_list() == [45035996273704968.0, 1500.0, math.inf, None]
     assert ctx.warnings == [
-        "T: 2 value(s) could not be converted to Decimal number, e.g. '1e400', '-1e400' (now empty)",
-        f"T: 3 value(s) were rounded, e.g. '4503599627370497e1', '1e-400', '{tiny}': a decimal number keeps about 15 "
-        "digits (Text keeps them all)",
+        "T: 1 value(s) were rounded, e.g. '4503599627370497e1': a decimal number keeps about 15 digits (Text keeps them all)",
     ]
-    with pytest.raises(ActionError, match=r"^T: 2 value\(s\) could not be converted to Decimal number, e\.g\. '1e400', '-1e400'$"):
-        change(act, df, "T", "number", on_error="fail")
+    for on_error in ("empty", "fail"):
+        with pytest.raises(ActionError) as stop:
+            change(act, pl.DataFrame({"T": ["1,5", "1e400", "-1e400"]}), "T", "number", on_error=on_error)
+        assert str(stop.value) == (
+            "T: 2 values, e.g. '1e400', are too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308. "
+            "Text keeps them"
+        )
+    with pytest.raises(ActionError) as stop:
+        change(act, pl.DataFrame({"T": ["1e-400", tiny, "0e-500", "2.2250738585072014e-308"]}), "T", "number")
+    assert str(stop.value) == (
+        "T: 2 values, e.g. '1e-400', are too close to 0 for a decimal number: a value other than 0 needs to be at least "
+        "2.2250738585072014e-308. Text keeps them"
+    )
+    edge = change(act, pl.DataFrame({"T": ["1.7976931348623157e308", "-2.2250738585072014e-308"]}), "T", "number", decimal=".")
+    assert edge.to_list() == [1.7976931348623157e308, -2.2250738585072014e-308]
     ctx = StubContext()  # Whole number reads a text with an exponent only up to 2^53: it can't keep this one
     change(act, pl.DataFrame({"T": ["4503599627370497e1", "1e15"]}), "T", "number", ctx=ctx)
     assert ctx.warnings == [
@@ -928,3 +940,30 @@ def test_texts_whose_digits_below_a_microsecond_no_unit_keeps_stop(act, texts, m
     nanoseconds in them as one of the other end (1500 as 2084), so that is looked at first."""
     with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
         change(act, pl.DataFrame({"T": texts}), "T", "datetime", on_error="empty")
+
+
+def test_change_type_to_dates_beyond_the_years_1_to_9999_stops(act):
+    """0000-12-31 became a date of the year 0, which the grid couldn't show and steps after it
+    stopped at with Python's words."""
+    df = pl.DataFrame({"d": ["0001-01-01", "9999-12-31", None]})
+    assert change(act, df, "d", "date").to_list() == [dt.date(1, 1, 1), dt.date(9999, 12, 31), None]
+    with pytest.raises(ActionError) as stop:
+        change(act, pl.DataFrame({"d": ["0000-12-31", "2025-01-01", "0000-01-01"]}), "d", "date")
+    assert str(stop.value) == "Column “d”: 2 values are outside the dates that Tafl takes in, the years 1 to 9999: e.g. 0000-12-31"
+    with pytest.raises(ActionError, match="1 value is outside the date-times that Tafl takes in"):
+        change(act, pl.DataFrame({"d": ["31.12.0000 08:30"]}), "d", "datetime")
+    with pytest.raises(ActionError, match="e.g. 0000-12-31 00:00:00"):
+        change(act, pl.DataFrame({"n": [31120000, 31122025]}), "n", "datetime", fmt="ddmmyyyy")
+
+
+def test_a_new_name_beyond_tafls_ranges_stops_rename(act):
+    df = pl.DataFrame({"a": [1], "b": [2]})
+    assert act("columns.rename", df, {"columns": [{"column": "a", "new_name": "x\ty\nz"}]}).columns == ["x\ty\nz", "b"]
+    with pytest.raises(ActionError) as stop:
+        act("columns.rename", df, {"columns": [{"column": "a", "new_name": "A"}, {"column": "b", "new_name": "B\x00"}]})
+    assert str(stop.value) == (
+        "Row 2: the new name “B␀” can't be used: it holds the control character U+0000, and a column's name can hold no "
+        "control characters other than tabs and line breaks"
+    )
+    with pytest.raises(ActionError, match="it has 1,001 characters, and a column's name can have at most 1,000"):
+        act("columns.rename", df, {"columns": [{"column": "a", "new_name": "n" * 1001}]})

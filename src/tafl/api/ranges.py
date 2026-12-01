@@ -380,6 +380,14 @@ def date_outside(value: Any, dtype: pl.DataType) -> bool:
     return physical is not None and not first <= physical <= last
 
 
+def dates_outside(values: pl.Series) -> pl.Series:
+    """For typed dates or date-times without a time zone (a Series, as read from text): True where
+    one is outside the years 1 to 9999, which Python's dates don't reach either."""
+    first, last = _limits(values.dtype)
+    physical = values.to_physical()
+    return ((physical < first) | (physical > last)).fill_null(False)
+
+
 def typed_date_problem(text: str, column: str) -> str:
     """The message for a typed date or date-time outside the years 1 to 9999."""
     return f"'{text.strip()}' is outside the years {FIRST_YEAR} to {LAST_YEAR} that Tafl takes in (column '{column}')"

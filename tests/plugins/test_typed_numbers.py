@@ -8,7 +8,10 @@ exponent: before, the column became text, "because ... isn't an integer"), and a
 the column's type can't hold makes the type wider as Fill empty values does, or stops the step with
 its message (before, Polars' words stopped it, or the column became text). A number with decimal
 places that its decimal number loses (1.00000000000000001, 9223372036854775806,5, 1e-400) is no
-whole number, as 1,5 isn't: the column becomes text (before, Replace rounded it).
+whole number, as 1,5 isn't: the column becomes text (before, Replace rounded it). A number beyond
+Tafl's ranges stops the step with a plain message: one beyond decimal numbers (1e400, 5e-324)
+where it would be a decimal number, and one whose digits a column of decimal numbers doesn't keep
+(9007199254740993), which would compare with other rows or be written as another number.
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""
@@ -231,15 +234,15 @@ def test_a_step_reads_its_typed_numbers_in_one_query(act, readings, monkeypatch)
     monkeypatch.setattr(rows_plugin, "_KINDS", {})  # none read before (see the next test)
     amounts = pl.Series([n / 4 for n in range(10)])
     df = pl.DataFrame({"Id": list(range(10)), "Amount": amounts, "Exact": amounts.cast(pl.Decimal(38, 2)), "Text": [str(n) for n in range(10)]})
-    conditions = [{"column": "Id", "operator": "=", "value": str(n)} for n in range(4000)]
-    conditions += [{"column": "Id", "operator": ">", "value": f"{n},5"} for n in range(4000)]  # not a whole number
-    conditions += [{"column": "Amount", "operator": ">", "value": f"{n},25"} for n in range(4000)]
+    conditions = [{"column": "Id", "operator": "=", "value": str(n)} for n in range(1333)]  # 4,000 conditions in all
+    conditions += [{"column": "Id", "operator": ">", "value": f"{n},5"} for n in range(1333)]  # not a whole number
+    conditions += [{"column": "Amount", "operator": ">", "value": f"{n},25"} for n in range(1333)]
     conditions += [{"column": "Exact", "operator": "in", "value": ";".join(str(n) for n in range(4000))}]
     queries = []
     select = pl.select
     monkeypatch.setattr(pl, "select", lambda *a, **k: queries.append(1) or select(*a, **k))
     assert act("rows.filter", df, {"conditions": conditions, "match": "any"}).height == 10
-    assert readings == [12000]  # the different texts
+    assert readings == [4000 + 1333 + 1333]  # the different texts (the list has those of the first conditions)
     assert len(queries) < 10  # nor any other query for each value (the range of a column's type, for example)
     monkeypatch.setattr(pl, "select", select)
     readings.clear()
@@ -272,7 +275,9 @@ def test_what_typed_values_would_be_is_read_once_for_categories_and_across_calcu
     for _ in range(3):
         assert act("rows.filter", df, {"conditions": [{"column": "T", "operator": ">", "value": "5"}]})["T"].to_list() == ["a", "b"]
     assert readings == [1]  # only in the first calculation
-    act("rows.filter", df, {"conditions": [{"column": "T", "operator": ">", "value": f"x{n}"} for n in range(5000)], "match": "any"})
+    for start in (0, 4000):  # two steps (4,000 conditions at most in one)
+        texts = [{"column": "T", "operator": ">", "value": f"x{n}"} for n in range(start, min(start + 4000, 5000))]
+        act("rows.filter", df, {"conditions": texts, "match": "any"})
     assert len(rows_plugin._KINDS) == rows_plugin._KINDS_KEPT and "x4999" in rows_plugin._KINDS
 
 

@@ -1619,20 +1619,21 @@ longer = pl.DataFrame({f"f{i}": [17.0, 2.5, 1e16, None] * 16 + [17.0, 2.5] for i
 exact = pl.DataFrame({f"e{i}": pl.Series([Decimal("1.50"), None, Decimal("2")], dtype=pl.Decimal(10, 2)) for i in range(4001)})
 steps = [
     # the text of decimal numbers: 17, 2.5, 10000000000000000 (Python wrote it in each thread of Polars)
+    # (at most 4,000 conditions in one step)
     ("filter decimal texts", keep, decimals, {"conditions": [{"column": c, "operator": "contains", "value": "17"}
-     for c in decimals.columns]}, [(17.0,)]),
+     for c in decimals.columns[:4000]]}, [(17.0,)]),
     # 264,066 values: each column written in a round of its own took 8 s
     ("filter decimal texts of 66 rows", keep, longer, {"conditions": [{"column": c, "operator": "contains", "value": "17"}
-     for c in longer.columns]}, [(17.0,)] * 17),
+     for c in longer.columns[:4000]]}, [(17.0,)] * 17),
     ("fill texts", fill, texts, {"columns": texts.columns, "method": "value", "value": "x"}, [("a",), ("x",), ("x",)]),
     ("fill numbers", fill, numbers, {"columns": numbers.columns, "method": "value", "value": "0"}, [(1.5,), (0.0,), (2.0,)]),
     ("fill down", fill, texts, {"columns": texts.columns, "method": "down"}, [("a",), ("a",), ("a",)]),
-    ("filter", keep, numbers, {"conditions": [{"column": c, "operator": ">", "value": "1,5"} for c in numbers.columns]}, [(2.0,)]),
+    ("filter", keep, numbers, {"conditions": [{"column": c, "operator": ">", "value": "1,5"} for c in numbers.columns[:4000]]}, [(2.0,)]),
     # milliseconds become microseconds for the typed value
     ("fill date-times", fill, stamps, {"columns": stamps.columns, "method": "value", "value": "2025-01-01 08:30:00.0005"},
      [(day,), (later,), (day + dt.timedelta(milliseconds=1),)]),
     ("filter date-times", keep, stamps, {"conditions": [{"column": c, "operator": ">", "value": "2025-01-01 08:30:00.0005"}
-     for c in stamps.columns]}, [(day + dt.timedelta(milliseconds=1),)]),
+     for c in stamps.columns[:4000]]}, [(day + dt.timedelta(milliseconds=1),)]),
     # exact decimals keep their type: decimal(10, 2), not decimal(38, 2)
     ("fill exact decimals", fill, exact, {"columns": exact.columns, "method": "value", "value": "0"},
      [(Decimal("1.50"),), (Decimal("0.00"),), (Decimal("2.00"),)]),
@@ -1799,3 +1800,50 @@ def test_two_date_time_parameters_of_one_local_time_are_two_moments_in_one_step(
     df = pl.DataFrame({"Name": [str(k) for k in range(12)], "At": at.dt.convert_time_zone(zone)})
     assert names(flt(act, df, ("At", ">=", first), ("At", "<", second))) == ["3", "4", "5", "6"]
     assert names(flt(act, df, ("At", "=", second), ("At", "=", first), match="any")) == ["3", "7"]
+
+
+def test_typed_values_beyond_tafls_ranges_stop_filter_rows_and_fill(act):
+    """A typed 1e400 became infinite and 1e-400 0, without a word; 17 digits on a column of decimal
+    numbers compared (or filled in) another number; a typed date of the year 0 stopped with Python's
+    words. Each one stops the step now, with a plain message; at the limits they work."""
+    df = pl.DataFrame({"x": [1.5, None, 1e308], "i": [1, None, 3], "d": [dt.date(1, 1, 1), None, dt.date(9999, 12, 31)]})
+
+    def kept(column, operator, value):
+        return act("rows.filter", df, {"conditions": [{"column": column, "operator": operator, "value": value}]})["x"].to_list()
+
+    assert kept("x", "<", "1.7976931348623157e308") == [1.5, 1e308]
+    assert kept("x", ">", "2.2250738585072014e-308") == [1.5, 1e308]
+    assert kept("x", "in", "123456789012345;1,5") == [1.5]  # 15 digits
+    assert kept("d", "=", "0001-01-01") == [1.5] and kept("d", ">=", "9999-12-31") == [1e308]
+    assert kept("i", ">", "1e400") == [] and kept("i", "<", "1e400") == [1.5, 1e308]  # whole numbers compare the digits
+    stops = {
+        ("x", "<", "1e400"): "'1e400' is too big for a decimal number (column 'x'): decimal numbers reach up to 1.7976931348623157e+308",
+        ("x", ">", "1e-400"): "'1e-400' is too close to 0 for a decimal number (column 'x'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+        ("x", "=", "12345678901234567"): "'12345678901234567' has more digits than a decimal number keeps (about 15), so in column 'x' it would be 12345678901234568",
+        ("x", "in", "1,5;1e400"): "'1e400' is too big for a decimal number (column 'x')",
+        ("d", "=", "0000-12-31"): "'0000-12-31' is outside the years 1 to 9999 that Tafl takes in (column 'd')",
+    }
+    for (column, operator, value), message in stops.items():
+        with pytest.raises(ActionError) as stop:
+            kept(column, operator, value)
+        assert str(stop.value).startswith(message), str(stop.value)
+    for column, value in (("i", "1e400"), ("x", "1e400"), ("x", "0,1234567890123456789")):  # inf was filled in
+        with pytest.raises(ActionError, match="too big for a decimal number|more digits than a decimal number keeps"):
+            act("rows.fill", df, {"columns": [column], "method": "value", "value": value})
+    filled = act("rows.fill", df, {"columns": ["x"], "method": "value", "value": "-1,7976931348623157e308"})
+    assert filled["x"].to_list() == [1.5, -1.7976931348623157e308, 1e308]
+    with pytest.raises(ActionError, match="'0000-01-01' is outside the years 1 to 9999 that Tafl takes in"):
+        act("rows.fill", df, {"columns": ["d"], "method": "value", "value": "0000-01-01"})
+    zoned = pl.DataFrame({"t": pl.Series([None, 0], dtype=pl.Int64).cast(pl.Datetime("us", "Asia/Tokyo"))})
+    with pytest.raises(ActionError, match="'0000-12-31 23:00' is outside the years 1 to 9999 that Tafl takes in"):
+        act("rows.filter", zoned, {"conditions": [{"column": "t", "operator": ">", "value": "0000-12-31 23:00"}]})
+
+
+def test_filter_rows_takes_up_to_4000_conditions(act):
+    """More stop before the work starts: split them into several steps."""
+    df = pl.DataFrame({"x": [1, 2]})
+    conditions = [{"column": "x", "operator": "!=", "value": str(n)} for n in range(3, 4004)]
+    assert act("rows.filter", df, {"conditions": conditions[:4000]})["x"].to_list() == [1, 2]
+    with pytest.raises(ActionError) as stop:
+        act("rows.filter", df, {"conditions": conditions[:4001]})
+    assert str(stop.value) == "Filter rows has 4,001 conditions, more than the 4,000 that one step takes: split it into several steps"

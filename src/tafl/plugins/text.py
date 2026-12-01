@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 import polars as pl
 
-from tafl.api import ActionError, P, action, col, dtypes, expressions, parameters, selector
+from tafl.api import ActionError, P, action, col, dtypes, expressions, parameters, ranges, selector
 
 
 @action(
@@ -67,7 +67,10 @@ def replace(df, p, ctx):
         for name in columns:
             if (dtype := schema[name]) != pl.String:
                 if dtype not in kinds:
-                    kinds[dtype] = _typed_pairs(_each(pairs, ctx), dtype, read)
+                    try:
+                        kinds[dtype] = _typed_pairs(_each(pairs, ctx), dtype, read)
+                    except ranges.OutsideRange as e:  # a value beyond Tafl's ranges
+                        raise ranges.OutsideRange(f"Column '{name}': {e}") from None
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
                         clocks[dtype] = _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
@@ -331,8 +334,8 @@ def _date_time(text: str, stamps: dict | None = None):
     zoned = _OFFSET.fullmatch(text)
     local_text = text if zoned is None else zoned[1].strip()
     local = _stamp(_spaced(local_text), stamps)
-    if local is None:
-        return None
+    if local is None or local is _OUTSIDE:
+        return local
     fraction = _FRACTION.search(local_text)
     below = fraction[1][6:] if fraction else ""  # the digits below a microsecond
     nanos, finer = int(below[:3].ljust(3, "0") or 0), below[3:].strip("0") != ""
@@ -347,7 +350,9 @@ def _time_of_day(text: str, stamps: dict | None = None) -> bool:
     below a microsecond: it is no date (as in Filter rows). ``stamps``: see ``_date_time``."""
     stamp = _stamp(text, stamps)
     fraction = _FRACTION.search(text)
-    return stamp is not None and (stamp.time() != dt.time() or (fraction is not None and fraction[1].strip("0") != ""))
+    if stamp is None or stamp is _OUTSIDE:  # not one, or beyond the years 1 to 9999: the date tells
+        return False
+    return stamp.time() != dt.time() or (fraction is not None and fraction[1].strip("0") != "")
 
 
 def _stamp(text: str, stamps: dict | None) -> dt.datetime | None:
@@ -355,7 +360,7 @@ def _stamp(text: str, stamps: dict | None) -> dt.datetime | None:
     it with its other texts."""
     if stamps is not None and text in stamps:
         return stamps[text]
-    return dtypes.parse_datetimes(pl.Series([text]))[0]
+    return _held(dtypes.parse_datetimes(pl.Series([text])))[0]
 
 
 def _readings(pairs, dtype: pl.DataType) -> tuple[dict, dict, dict]:
@@ -368,7 +373,7 @@ def _readings(pairs, dtype: pl.DataType) -> tuple[dict, dict, dict]:
     days, stamps, booleans = {}, {}, {}
     if dtype == pl.Date:
         read = list(dict.fromkeys(_spaced(text) for text in texts))
-        days = dict(zip(read, dtypes.parse_dates(pl.Series(read, dtype=pl.String)).to_list(), strict=True))
+        days = dict(zip(read, _held(dtypes.parse_dates(pl.Series(read, dtype=pl.String))), strict=True))
         read = [day for day in read if ":" in day]
     elif dtype == pl.Datetime:
         read = list(dict.fromkeys(_spaced(found[1].strip() if (found := _OFFSET.fullmatch(text)) else text) for text in texts))
@@ -376,8 +381,21 @@ def _readings(pairs, dtype: pl.DataType) -> tuple[dict, dict, dict]:
         read = list(dict.fromkeys(texts))
         booleans = dict(zip(read, dtypes.parse_booleans(pl.Series(read, dtype=pl.String)).to_list(), strict=True))
         read = []
-    stamps = dict(zip(read, dtypes.parse_datetimes(pl.Series(read, dtype=pl.String)).to_list(), strict=True))
+    stamps = dict(zip(read, _held(dtypes.parse_datetimes(pl.Series(read, dtype=pl.String))), strict=True))
     return days, stamps, booleans
+
+
+def _held(values: pl.Series) -> list:
+    """Typed dates or local times (as read from text) as Python's dates and date-times, and
+    ``_OUTSIDE`` for one beyond the years 1 to 9999, which Python has none of."""
+    outside = ranges.dates_outside(values)
+    if not outside.any():
+        return values.to_list()
+    held = pl.select(pl.when(pl.lit(outside)).then(None).otherwise(pl.lit(values))).to_series().to_list()
+    return [_OUTSIDE if out else value for out, value in zip(outside, held, strict=True)]
+
+
+_OUTSIDE = object()  # a typed date or date-time beyond the years 1 to 9999 (see _held): it stops the step
 
 
 def _between(value, dtype: pl.Datetime) -> bool:
@@ -755,7 +773,10 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
     """Find/replace values converted to the column type, or None if one doesn't fit. In a column
     with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``); in a
     column of whole numbers, a whole number that its type can't hold is a ``_Beyond``. ``read``:
-    see ``_numbers``; ``readings``: see ``_readings``, when the step read the texts already."""
+    see ``_numbers``; ``readings``: see ``_readings``, when the step read the texts already. A
+    value beyond Tafl's ranges stops the step (``tafl.api.ranges``): a number beyond decimal
+    numbers, one whose digits a column of decimal numbers doesn't keep, a date beyond the years
+    1 to 9999."""
     if not (dtype.is_numeric() or dtype in (pl.Date, pl.Datetime, pl.Boolean)):
         return None
     pairs = list(pairs)
@@ -770,6 +791,7 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
                 continue
             if dtype.is_numeric():  # read above, all at once
                 value = numbers[text]
+                _number_in_range(text, value, dtype)
             elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
                 day = _spaced(text.strip())
                 value = None if ":" in day and _time_of_day(day, stamps) else days[day]
@@ -781,6 +803,8 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
                     value = text.value  # a fixed value with an offset: this PC's local time, as in formulas
             else:
                 value = booleans[text.strip()]
+            if value is _OUTSIDE:  # Python has no date of it either
+                raise ranges.OutsideRange(f"'{text.strip()}' is outside the years 1 to 9999 that Tafl takes in")
             if value is None:
                 return None
             converted.append(value)
@@ -901,6 +925,21 @@ def _widened(values: pl.Series, name: str, pairs, typed, read: dict) -> pl.DataT
             continue
         raise ActionError(f"Replace with: '{pairs[index][1].strip()}' doesn't fit column '{name}': {reason}")
     return wider
+
+
+def _number_in_range(text: str, number: float | None, dtype: pl.DataType) -> None:
+    """A number typed for a column, read as the decimal number ``number``: beyond decimal numbers
+    it stops the step (1e400 would be infinite; a column of whole numbers takes only whole
+    numbers); for a column of decimal numbers also when they don't keep its digits: Find
+    would find other cells, Replace with write another value. (``_typed_pairs``' caller names the
+    column.)"""
+    if number is None or not dtype.is_float():  # a whole-number column takes only whole numbers (else it becomes text)
+        return
+    problem = ranges.typed_float_problem(text, number, None)
+    if problem is None and dtype == pl.Float64:
+        problem = ranges.typed_digits_problem(text, number, None, dtypes.decimal_separator(text))
+    if problem is not None:
+        raise ranges.OutsideRange(problem)
 
 
 def _fits(value, dtype: pl.Decimal) -> bool:

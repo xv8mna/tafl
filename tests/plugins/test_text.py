@@ -1192,3 +1192,39 @@ def test_replace_with_a_moment_beyond_nanoseconds_never_empties_a_cell(act, find
     replaced = 0 if find else 1  # the row that gets the new value
     assert out["D"].null_count() == (1 if find else 0)
     assert out["D"].dt.year()[replaced] == int(new[:4])
+
+
+def test_replace_values_beyond_tafls_ranges(act):
+    """A typed 1e400 or a number with more digits than a column of decimal numbers keeps stops
+    Replace, and so does a date of the year 0. A new date-time after 2262 in a column of
+    nanoseconds stopped with "conversion from datetime[us] to datetime[ns] failed": the column
+    becomes microseconds, as in Fill empty values, unless a value has nanoseconds."""
+    numbers = pl.DataFrame({"x": [1.5, 2.5]})
+
+    def replace(df, find, new, column="x"):
+        return act("text.replace", df, {"columns": [column], "match": "whole", "replacements": [{"find": find, "replace": new}]})
+
+    assert replace(numbers, "1,5", "1.7976931348623157e308")["x"].to_list() == [1.7976931348623157e308, 2.5]
+    for find, new, message in (
+        ("1,5", "1e400", "Column 'x': '1e400' is too big for a decimal number: decimal numbers reach up to"),
+        ("1e-400", "3", "Column 'x': '1e-400' is too close to 0 for a decimal number"),
+        ("1,5", "12345678901234567", "Column 'x': '12345678901234567' has more digits than a decimal number keeps (about 15), so it would be 12345678901234568"),
+    ):
+        with pytest.raises(ActionError) as stop:
+            replace(numbers, find, new)
+        assert str(stop.value).startswith(message), str(stop.value)
+    days = pl.DataFrame({"d": [dt.date(2025, 1, 1)]})
+    with pytest.raises(ActionError, match="^Column 'd': '0000-01-01' is outside the years 1 to 9999 that Tafl takes in$"):
+        replace(days, "2025-01-01", "0000-01-01", "d")
+    nanos = pl.DataFrame({"t": pl.Series([0, 1_000], dtype=pl.Int64).cast(pl.Datetime("ns"))})
+    out = replace(nanos, "1970-01-01 00:00:00", "2300-01-01 08:00", "t")
+    assert out.schema["t"] == pl.Datetime("us") and out["t"].to_list() == [dt.datetime(2300, 1, 1, 8), dt.datetime(1970, 1, 1, 0, 0, 0, 1)]
+    inside = replace(nanos, "1970-01-01 00:00:00", "2262-04-10 08:00", "t")
+    assert inside.schema["t"] == pl.Datetime("ns")
+    finer = pl.DataFrame({"t": pl.Series([0, 1], dtype=pl.Int64).cast(pl.Datetime("ns"))})
+    with pytest.raises(ActionError) as stop:
+        replace(finer, "1970-01-01 00:00:00", "2300-01-01", "t")
+    assert str(stop.value).startswith(
+        "Replace with: '2300-01-01' doesn't fit column 't': nanoseconds reach only from 1677 to 2262, so with it the column "
+        "holds microseconds, but it has values with nanoseconds (e.g. 1970-01-01 00:00:00.000000001"
+    )

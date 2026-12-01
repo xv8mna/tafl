@@ -83,8 +83,8 @@ def test_a_step_reads_its_typed_dates_in_one_query(act, parsed):
     days = [dt.date(2020, 1, 1) + dt.timedelta(days=k) for k in range(4000)]
     stamps = pl.Series([dt.datetime(2020, 1, 1, 8, 30) + dt.timedelta(hours=k) for k in range(10)]).dt.replace_time_zone("Europe/Berlin")
     df = pl.DataFrame({"D": days[:10], "T": stamps, "H": [dt.time(8, k) for k in range(10)], "B": [k % 2 == 0 for k in range(10)]})
-    conditions = [{"column": "D", "operator": "=", "value": day.strftime("%d.%m.%Y")} for day in days]
-    conditions += [{"column": "T", "operator": ">", "value": f"{day.isoformat()} 08:30"} for day in days]
+    conditions = [{"column": "D", "operator": "=", "value": day.strftime("%d.%m.%Y")} for day in days[:1996]]
+    conditions += [{"column": "T", "operator": ">", "value": f"{day.isoformat()} 08:30"} for day in days[:1996]]  # 3,999 in all
     conditions += [{"column": "H", "operator": "in", "value": ";".join(f"{8 + k // 3600:02d}:{k // 60 % 60:02d}:{k % 60:02d}" for k in range(4000))}]
     conditions += [{"column": "B", "operator": "=", "value": word} for word in ("yes", "no", "1", "0", "ja", "nein")]
     assert act("rows.filter", df, {"conditions": conditions, "match": "any"}).height == 10

@@ -526,7 +526,9 @@ def _text_digits_lost(texts: pl.Series, decimal: str) -> pl.Series:
         digits=_significant_digits(pl.col("mantissa")),
     )
     places = parts["places"] & _digits_lost(parts["digits"], parts["number"])
-    lost = (parts["whole"] | places) & parts["number"].is_not_null()
+    # near 0 a decimal number keeps fewer digits, and from about 1e-324 on none: 0,000...1 with 400 zeros is 0
+    tiny = parts["places"] & (parts["number"].abs() < _SMALLEST_FULL).fill_null(False)
+    lost = (parts["whole"] | places | tiny) & parts["number"].is_not_null()
     power = plain.str.contains_any(["e", "E"]).fill_null(False).arg_true()
     if power.len():  # an exponent moves the point: the same, with the parts it gives
         numbers = parts["number"].gather(power)
@@ -583,6 +585,7 @@ def _digits_lost(digits: pl.Series, numbers: pl.Series, tiny: pl.Series | None =
     return lost
 
 
+_SMALLEST_FULL = 2.2250738585072014e-308  # the smallest decimal number that keeps all its digits
 _PYTHON_DECIMALS = 500  # up to so many exact decimals, Python looks at them in less time than the calls of Polars take (2 ms)
 _FEW_DECIMALS = 100  # and up to so many in less time than the query of the decimal places they use (_places_used, 0.35 ms)
 
@@ -859,16 +862,33 @@ def infer_series(s: pl.Series, decimal: str = ",", warn: Callable[[str], None] |
         if values.str.contains(pattern).all():
             parsed = _apply(text, _date_expr(_VALUE, fmt))
             if parsed.null_count() == text.null_count():
-                return parsed
+                return _in_years(s, text, parsed, warn)
     for fmt, pattern in _DATETIME_PATTERNS:
         if values.str.contains(pattern).all():
             parsed = _apply(text, _datetime_expr(_VALUE, fmt))
             if parsed.null_count() == text.null_count():
+                if _in_years(s, text, parsed, warn) is s:
+                    return s
                 if "%.f" in fmt and values.str.contains(_BELOW_MICROSECONDS).any():
                     return _with_nanoseconds(s.name, text, values, parsed, fmt, warn)
                 return parsed
     if values.str.to_lowercase().is_in(["true", "false"]).all():
         return _apply(text, _VALUE.str.to_lowercase() == "true")
+    return s
+
+
+def _in_years(s: pl.Series, text: pl.Series, parsed: pl.Series, warn: Callable[[str], None] | None) -> pl.Series:
+    """Dates or date-times detected in the text column ``s`` (``parsed``; ``text``: its cleaned
+    texts): when one is outside the years 1 to 9999 that Tafl takes in (0000-12-31), the column
+    stays text and ``warn`` is told, as for numbers too long to be kept."""
+    years = parsed.alias("value").dt.year()  # a fixed name, as in _clean_text
+    beyond = ((years < 1) | (years > 9999)).fill_null(False)
+    if not beyond.any():
+        return parsed
+    if warn is not None:
+        kind = "dates" if parsed.dtype == pl.Date else "date-times"
+        example = text.alias("value").filter(beyond)[0]
+        warn(f"{s.name} stays text: its {kind} are outside the years 1 to 9999 that Tafl takes in, e.g. '{example}'")
     return s
 
 

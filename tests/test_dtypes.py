@@ -892,3 +892,25 @@ def test_zoned_datetimes_are_empty_beyond_nanoseconds_and_for_unclear_local_time
             None if unit == "ns" else "1677-09-21 00:30", "2262-04-11 23:00", "2026-03-29 02:30", "2026-10-25 02:30", None
         ]
         assert berlin.is_null().to_list() == [unit == "ns", False, True, True, True]  # 1677-09-20 23:36:32 in UTC
+
+
+def test_detection_keeps_dates_beyond_the_years_1_to_9999_as_text():
+    """0000-12-31 became a date of the year 0; such a column stays text now, with a warning."""
+    warnings = []
+    df = pl.DataFrame({"d": ["0000-12-31", "2025-01-01"], "t": ["0000-12-31 08:30", "2025-01-01 08:30"], "ok": ["0001-01-01", None]})
+    out = dtypes.infer_types(df, warn=warnings.append)
+    assert out.schema == {"d": pl.String, "t": pl.String, "ok": pl.Date}
+    assert warnings == [
+        "d stays text: its dates are outside the years 1 to 9999 that Tafl takes in, e.g. '0000-12-31'",
+        "t stays text: its date-times are outside the years 1 to 9999 that Tafl takes in, e.g. '0000-12-31 08:30'",
+    ]
+
+
+def test_numbers_so_close_to_0_that_a_decimal_number_is_0_lose_their_digits():
+    """0,000...1 with 400 zeros: its decimal number is 0. The detection of a database
+    import kept it as 0; it stays text now, as numbers too long to be kept."""
+    tiny = "0," + "0" * 400 + "1"
+    assert dtypes.float_loses_digits(pl.Series([tiny, "0,5", "0,0", "-0," + "0" * 320 + "5"]), ",").to_list() == [True, False, False, True]
+    warnings = []
+    assert dtypes.infer_types(pl.DataFrame({"n": [tiny, "1,5"]}), warn=warnings.append).schema == {"n": pl.String}
+    assert warnings == [f"n stays text: its numbers are too long to be kept exactly, e.g. '{tiny}'"]
