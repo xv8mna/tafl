@@ -286,8 +286,9 @@ class SqlServer(Connector):
                 catalog = f"{self.quote(database)}.sys" if database else catalog
             query = (
                 f"SELECT c.name, COALESCE(TYPE_NAME(c.system_type_id), t.name), t.is_assembly_type, c.max_length, "
-                f"c.precision, c.scale, c.collation_name FROM {catalog}.columns AS c JOIN {catalog}.types AS t "
-                "ON t.user_type_id = c.user_type_id WHERE c.object_id = OBJECT_ID(?) ORDER BY c.column_id"
+                f"c.precision, c.scale, c.collation_name, c.is_sparse, c.is_column_set FROM {catalog}.columns AS c "
+                f"JOIN {catalog}.types AS t ON t.user_type_id = c.user_type_id WHERE c.object_id = OBJECT_ID(?) "
+                "ORDER BY c.column_id"
             )
             try:
                 cursor.execute(query, target)
@@ -300,9 +301,22 @@ class SqlServer(Connector):
                         "find rows by key, the export needs their types."
                     ) from e
                 return []  # written as in 0.6.4: SQL Server says what is wrong
-            return [_Column(name, kind.lower(), bool(clr), *rest) for name, kind, clr, *rest in cursor.fetchall()]
+            return [
+                _Column(name, kind.lower(), bool(clr), size, precision, scale, collation, bool(sparse), bool(column_set))
+                for name, kind, clr, size, precision, scale, collation, sparse, column_set in cursor.fetchall()
+            ]
         finally:
             cursor.close()
+
+    def sparse_columns(self, conn, table) -> list[str]:
+        """The sparse columns of a table that has a column set: SELECT * gives that column set (an
+        xml of their values) instead of them, but each of them can be written on its own. None
+        (an empty list) without a column set, or when the catalog can't be read."""
+        try:
+            columns = self._columns(conn, table)
+        except Exception:  # e.g. no access to the catalog of another database: as before
+            return []
+        return [c.name for c in columns if c.sparse] if any(c.column_set for c in columns) else []
 
     def column_types(self, conn, table):
         """E.g. int, nvarchar(50), decimal(10,2), datetime2(0). A char or varchar column of a
@@ -791,6 +805,8 @@ class _Column(NamedTuple):
     precision: int
     scale: int
     collation: str | None
+    sparse: bool = False  # a sparse column
+    column_set: bool = False  # the column set of the table's sparse columns (xml)
 
 
 _LENGTH_TYPES = ("char", "varchar", "nchar", "nvarchar", "binary", "varbinary")
@@ -1876,6 +1892,9 @@ def export_database(df, p, ctx):
             raise ActionError(f"{p.table} would be a temporary table: it disappears when the export ends. Choose another name.")
         table = db.qualified(p.table)
         existing = db.columns(p.table)
+        if existing is not None and db.connector.id == "sqlserver":  # sparse columns beside their column set
+            listed = {name.lower() for name in existing}
+            existing += [name for name in db.connector.sparse_columns(db.raw, p.table) if name.lower() not in listed]
         if existing is None:
             if p.mode not in _ADDS or not p.create:
                 raise ActionError(f"Table {p.table} not found in {p.connection}")

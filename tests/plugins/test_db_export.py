@@ -662,6 +662,49 @@ def _sqlserver():
     return StubContext(mode="run", connections={"server": (connector, settings)}), f"dbo.tafl_test_{uuid.uuid4().hex[:8]}"
 
 
+_SPARSE = {
+    "insert": [(1, 10, "a"), (1, 11, "b"), (2, 20, None)],
+    "replace": [(1, 11, "b"), (2, 20, None)],
+    "replace_keys": [(1, 11, "b"), (2, 20, None)],
+    "update": [(1, 11, "b")],
+    "upsert": [(1, 11, "b"), (2, 20, None)],
+    "delete": [],
+}
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+@pytest.mark.parametrize("mode", list(_SPARSE))
+def test_sqlserver_writes_the_sparse_columns_of_a_column_set(registry, mode):
+    """SELECT * gives a table's column set (an xml of its sparse columns) instead of them: the export
+    stopped with "The table … has no column s0, s1", and with "Leave them out" it left them empty.
+    They are written as other columns are, in every mode; the column set itself too."""
+    ctx, name = _sqlserver()
+    data = pl.DataFrame({"Id": [1, 2], "s0": [11, 20], "s1": ["b", None]})
+    keys = {"key_columns": ["Id"]} if mode in _KEYED_MODES else {}
+    try:
+        for extra in ("error", "skip"):
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(
+                    f"CREATE TABLE {name} (Id int, s0 int SPARSE NULL, s1 nvarchar(20) SPARSE NULL, cs xml COLUMN_SET FOR "
+                    "ALL_SPARSE_COLUMNS)"
+                )
+                db.execute(f"INSERT INTO {name} (Id, s0, s1) VALUES (1, 10, N'a')")
+            registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode, "extra_columns": extra} | keys, ctx)
+            with ctx.database("server") as db:
+                assert db.read(f"SELECT Id, s0, s1 FROM {name} ORDER BY Id, s0").rows() == _SPARSE[mode], extra
+        if mode == "insert":  # the column set: the values of the sparse columns as xml
+            registry.actions["db.export"](pl.DataFrame({"Id": [3], "cs": ["<s0>5</s0>"]}), {"connection": "server", "table": name}, ctx)
+            with ctx.database("server") as db:
+                assert db.read(f"SELECT Id, s0, s1 FROM {name} WHERE Id = 3").rows() == [(3, 5, None)]
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+_KEYED_MODES = ("replace_keys", "update", "upsert", "delete")
+
+
 @pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
 @pytest.mark.parametrize("mode", ["update", "upsert", "replace_keys", "delete"])
 def test_sqlserver_a_key_column_named_twice_counts_once(registry, mode):
