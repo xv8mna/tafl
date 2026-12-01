@@ -488,10 +488,12 @@ always in one transaction: if anything fails, the database stays as it was.
   modes that find rows by key: they need the types of its columns.
 - Values that the database can't store stop the export with a message that names the column:
   time spans, lists, records and values of a plugin's own type; in SQLite, whole numbers beyond
-  9,223,372,036,854,775,807 and a table of more than 2,000 columns. In SQL Server also: a whole
-  number outside a column of whole numbers (the message gives the column's range), or beyond a
-  `bigint` for a `float`, `real`, `money` or narrower `decimal` column (a text column takes such
-  numbers as their digits); whole numbers of more than 38 digits (change them to text first); a
+  9,223,372,036,854,775,807, a value that a column of numbers would change (2^53 + 1 in a `REAL`
+  column; the column's declared type decides, by SQLite's rules) and a table of more than 2,000
+  columns. In SQL Server also: a whole number outside a column of whole numbers (the message gives
+  the column's range), beyond a `bigint` for a `money` or narrower `decimal` column (a text column
+  takes such numbers as their digits), or one that a `float` or `real` column would round (2^53 + 1
+  in a `float`); whole numbers of more than 38 digits (change them to text first); a
   text or binary value longer than its column (e.g. `nvarchar(50)`; in a UTF-8 `varchar`, longer
   in bytes), a decimal for a whole-number column (also exact decimals with decimal places), exact
   decimals beyond a `decimal`, `money` or `smallmoney` column, an infinite number (e.g. from a
@@ -547,9 +549,8 @@ stays text, exactly as it is, in the cells and in the column names, however the 
 `=1+1` is no formula, and
 a column of web addresses is not clickable in the file. A sheet holds 1,048,575 rows
 below its header: a bigger table stops the export (filter it, or export to CSV). A cell holds
-32,767 characters: longer texts, lists and records are cut, with a warning, and a longer column
-name is cut with no warning. Column names must differ in more than
-upper and lower case, as an Excel table can't tell `Name` from `NAME`: the export stops before it
+32,767 characters: longer texts, lists, records and column names are cut, with a warning. Column
+names must differ in more than upper and lower case, as an Excel table can't tell `Name` from `NAME`: the export stops before it
 changes a file. If the file exists:
 
 - **Replace the whole file**, or
