@@ -658,7 +658,6 @@ def _read_numbers(wanted: list[tuple[str, pl.DataType]], typed: dict[tuple[Any, 
     query (``dtypes.parse_typed_numbers``) and kept in ``typed``: 4,000 of them took 12 s one at a
     time. A text that is no number is kept as such; it stops the step where it is used first, as
     when it was read there. The text of each number is kept too (see ``_exact``)."""
-    wanted = [(text, dtype) for text, dtype in wanted if (type(text), text, dtype) not in typed]
     texts = list(dict.fromkeys(text.strip() for text, _ in wanted))
     if not texts:
         return
