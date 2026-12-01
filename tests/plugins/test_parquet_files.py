@@ -41,6 +41,30 @@ def test_decimals_and_small_types_become_the_usual_ones(act, tmp_path):
     }
 
 
+def test_decimal_numbers_of_32_bits_keep_the_digits_they_show(act, tmp_path):
+    """A Float32 column became Float64 with the digits of its binary values: 0.1 was
+    0.10000000149011612 (the grid showed 0.1000000015), and so it compared, calculated and was
+    exported. It becomes the decimal numbers of the digits that each value shows."""
+    single = [0.1, 1 / 3, 2.5, 16_777_217.0, 3.4028234663852886e38, 1e-45, -0.0, float("nan"), float("inf"), None, 1e16]
+    frame = pl.DataFrame({"Rate": pl.Series(single, dtype=pl.Float32), "^R.*$": pl.Series([0.7, None, *single[2:]], dtype=pl.Float32)})
+    frame.write_parquet(tmp_path / "f.parquet")
+    df = act("parquet.import", None, {"file": str(tmp_path / "f.parquet")})
+    assert df.schema == {"Rate": pl.Float64, "^R.*$": pl.Float64}
+    expected = [0.1, 0.33333334, 2.5, 16_777_216.0, 3.4028235e38, 1e-45, -0.0, "nan", float("inf"), None, 1e16]
+    assert [v if v == v else "nan" for v in df["Rate"].to_list()] == expected
+    assert str(df["Rate"][6]) == "-0.0"
+    assert df["^R.*$"].to_list()[:3] == [0.7, None, 2.5]
+    assert act("rows.filter", df, {"conditions": [{"column": "Rate", "operator": "=", "value": "0,1"}]}).height == 1
+    ctx = StubContext(project_dir=tmp_path, mode=Mode.RUN)
+    act("csv.export", df.head(2), {"file": "f.csv", "decimal": "."}, ctx)
+    assert (tmp_path / "f.csv").read_text(encoding="utf-8-sig").splitlines() == ["Rate;^R.*$", "0.1;0.7", "0.33333334;"]
+    (tmp_path / "folder").mkdir()
+    frame.write_parquet(tmp_path / "folder" / "a.parquet")
+    pl.DataFrame({"Rate": [0.25]}).write_parquet(tmp_path / "folder" / "b.parquet")
+    both = act("parquet.import", None, {"source": "folder", "folder": str(tmp_path / "folder")})
+    assert both["Rate"].to_list()[:2] == [0.1, 0.33333334] and both["Rate"].to_list()[-1] == 0.25
+
+
 def test_categories_of_a_name_of_their_own_become_text(act, tmp_path):
     """Polars 2.0 writes categories with a name of their own (pl.Categories) into a Parquet file, also
     with small numbers inside. They stayed categories, while other categories became text. They become

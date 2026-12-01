@@ -11,6 +11,7 @@ import pyarrow.parquet as pq
 from tafl.api import (
     ActionError,
     action,
+    col,
     combine,
     dtypes,
     files,
@@ -57,7 +58,7 @@ def import_parquet(df, p, ctx):
     parts = []
     for path in files:
         ctx.check_cancelled()
-        parts.append((path, None, _read(path, ctx.warn)))
+        parts.append((path, None, _shown_digits(_read(path, ctx.warn))))
     if len(files) > 1:
         ctx.log(f"{len(files)} files")
     return combine(parts, p, folder, prepare=lambda data: _standard_types(data, ctx.warn), warn=ctx.warn)
@@ -71,6 +72,15 @@ def _standard_types(data: pl.DataFrame, warn) -> pl.DataFrame:
             # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
             warn(_too_long(column.name, column[column.alias("text").str.len_chars().arg_max()]))
     return data.with_columns(columns)
+
+
+def _shown_digits(data: pl.DataFrame) -> pl.DataFrame:
+    """Decimal numbers of 32 bits (Float32) as the decimal numbers (Float64) of the digits they show,
+    through their shortest text: 0.1 stays 0.1. Changed to Float64 as they were, they had the digits of
+    their binary value, 0.10000000149011612 (the grid showed 0.1000000015). In each file, before the
+    files are put together: a Float64 column of another file made them Float64 as they were."""
+    floats = [name for name, dtype in data.schema.items() if dtype == pl.Float32]
+    return data.with_columns(col(name).cast(pl.String).cast(pl.Float64) for name in floats) if floats else data
 
 
 def _too_long(name: str, longest: str) -> str:
