@@ -797,6 +797,24 @@ def test_values_of_several_lines_in_quotes_are_read_as_before(act, tmp_path, dat
     assert ctx.warnings == []
 
 
+def test_the_check_of_values_of_several_lines_looks_at_them_in_parts(monkeypatch):
+    """The values of several lines are looked at in parts of at most _CHUNK_BYTES (all at once, their
+    copies took about three times their bytes of memory more), and the search goes on from part to
+    part: a value of a later part that the file doesn't have in quotes is found."""
+    from tafl.plugins import csv_files
+
+    monkeypatch.setattr(csv_files, "_CHUNK_BYTES", 1_000)
+    parts = []
+    unpivot = pl.DataFrame.unpivot
+    monkeypatch.setattr(pl.DataFrame, "unpivot", lambda self, *a, **k: parts.append(self.height) or unpivot(self, *a, **k))
+    good = b"Id;Note\n" + b"".join(b'%d;"line %d\nof a note"\n' % (i, i) for i in range(500))
+    assert not csv_files._mixed_lines(good, pl.read_csv(good, has_header=False, infer_schema=False, separator=";"))
+    assert len(parts) > 5 and max(parts) < 100
+    mixed = pl.DataFrame({"a": ["x"] * 400 + ['a";b\n"c'], "b": ["y\nz"] * 401})  # the last value: not in quotes in the file
+    data = b"".join(b'x;"y\nz"\n' for _ in range(400)) + b'a";b\n"c;"y\nz"\n'
+    assert csv_files._mixed_lines(data, mixed)
+
+
 def test_the_check_of_values_of_several_lines_takes_little_time(tmp_path):
     """Each value of several lines is looked for once, from where the one before it was found: a file
     of 200,000 of them (and a file without any, or without quotes) takes about as long as before."""

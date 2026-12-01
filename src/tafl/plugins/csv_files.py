@@ -283,16 +283,22 @@ def _mixed_lines(data: bytes, out: pl.DataFrame) -> bool:
     if not names:
         return False
     value, place = pl.col("value"), pl.col("place")
-    # The values of these columns in one column, column by column, then in the order of the file: by
-    # row, then by column (one query: one for each column took 3 s for 4,000 columns)
-    cells = out.select(selector(names)).unpivot(value_name="value").select(value).with_row_index("place")
-    cells = cells.filter(value.str.contains("\n", literal=True) & ~value.str.contains("�", literal=True))  # an invalid byte is � only in the value
-    cells = cells.sort(place % out.height, place // out.height)
-    quoted = cells.select((pl.lit('"') + value.str.replace_all('"', '""', literal=True) + pl.lit('"')).cast(pl.Binary)).to_series()
-    del cells
+    multi = out.select(selector(names))
+    # Rows at a time, so that the copies below take little memory for big files of long values: at most
+    # _CHUNK_BYTES of values, and _CHUNK_VALUES values
+    size = multi.select(pl.sum_horizontal(pl.all().str.len_bytes().sum())).item() or 1
+    rows = max(1, min(_CHUNK_VALUES // len(names), int(_CHUNK_BYTES * multi.height / size)))
     start = 0
-    for part in range(0, quoted.len(), _CHUNK_VALUES):  # as Python values a part at a time: they take more memory
-        for written in quoted.slice(part, _CHUNK_VALUES).to_list():
+    for first in range(0, multi.height, rows):
+        part = multi.slice(first, rows)
+        # The values of these columns in one column, column by column, then in the order of the file: by
+        # row, then by column (one query: one for each column took 3 s for 4,000 columns)
+        cells = part.unpivot(value_name="value").select(value).with_row_index("place")
+        cells = cells.filter(value.str.contains("\n", literal=True) & ~value.str.contains("�", literal=True))  # an invalid byte is � only in the value
+        cells = cells.sort(place % part.height, place // part.height)
+        quoted = cells.select((pl.lit('"') + value.str.replace_all('"', '""', literal=True) + pl.lit('"')).cast(pl.Binary)).to_series()
+        del cells
+        for written in quoted.to_list():
             where = data.find(written, start)
             if where < 0:
                 return True
@@ -301,6 +307,7 @@ def _mixed_lines(data: bytes, out: pl.DataFrame) -> bool:
 
 
 _CHUNK_VALUES = 100_000
+_CHUNK_BYTES = 32 << 20  # of the values of several lines looked at a time
 
 
 def _read_long_rows(data: bytes, options: dict) -> tuple[pl.DataFrame, int]:
