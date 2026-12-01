@@ -1189,13 +1189,15 @@ def _command_start(cursor, marker: str) -> tuple[int, int | None]:
 
 def _ended_before(cursor, transaction: int | None, marker: str, error: Exception, line: int, message) -> str | None:
     """A plain message for an error of a statement after a COMMIT that ended the transaction of the
-    step in the same batch (the batch's check, ``_TRANSACTION_CHECK``, didn't run, and what ran up to
-    the error is stored): the transaction has another id now (the driver begins a new one for the
-    next request), and the #temporary table ``marker`` made in it is still there. None while the
-    step's transaction is open (the step's rollback undoes it all), after a ROLLBACK or an error that
-    ended it (SET XACT_ABORT ON, a CATCH with ROLLBACK and THROW: the marker is gone, nothing of it
-    is stored), and when SQL Server can't tell (before 2016, a Stop). ``message`` gives SQL
-    Server's own words for the error."""
+    step in the same batch (the batch's check, ``_TRANSACTION_CHECK``, didn't run): the transaction
+    has another id now (the driver begins a new one for the next request), and the #temporary table
+    ``marker`` made in it is still there. What ran up to the COMMIT is stored, and so is each
+    statement after it, which runs without a transaction, unless the command began one (BEGIN TRAN)
+    that the error leaves open or ends (SET XACT_ABORT ON): the step's rollback, or the error,
+    undoes that, and the message says so. None while the step's transaction is open (the step's
+    rollback undoes it all), after a ROLLBACK or an error that ended it (SET XACT_ABORT ON, a CATCH
+    with ROLLBACK and THROW: the marker is gone, nothing of it is stored), and when SQL Server can't
+    tell (before 2016, a Stop). ``message`` gives SQL Server's own words for the error."""
     if transaction is None or any(arg == _CANCELLED for arg in error.args):
         return None
     try:
@@ -1208,8 +1210,9 @@ def _ended_before(cursor, transaction: int | None, marker: str, error: Exception
     return (
         f"A statement of the command failed after a COMMIT ended the transaction of the step (in the batch that ends in line "
         f"{line}): {_sentence(message(error))} What the command changed up to the COMMIT is stored, and so is what the "
-        f"statements after it in that batch changed before the error. {APP_NAME} runs the command in one transaction, so that "
-        "a failed command changes nothing: end only the transactions that the command begins itself."
+        "statements after it in that batch changed before the error, except in a transaction that they began (BEGIN TRAN) "
+        f"and didn't commit: that is undone. {APP_NAME} runs the command in one transaction, so that a failed command changes "
+        "nothing: end only the transactions that the command begins itself."
     )
 
 

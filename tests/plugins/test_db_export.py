@@ -2419,8 +2419,10 @@ def test_sqlserver_commands_run_in_one_transaction(registry):
 def test_sqlserver_an_error_after_a_commit_of_the_steps_transaction_says_what_is_stored(registry):
     """A statement that failed after a COMMIT without a BEGIN TRAN of its own, in the same batch, gave
     only SQL Server's message ("Divide by zero error encountered."), and what ran up to the COMMIT, and
-    after it, stayed stored. The message says so. A failed command whose transaction is still open, or
-    was ended by a ROLLBACK or by the error itself, stores nothing: SQL Server's message, as before."""
+    after it, stayed stored. The message says so, also that a transaction that the statements after
+    the COMMIT began and didn't commit is undone (it said that they were stored). A failed command
+    whose transaction is still open, or was ended by a ROLLBACK or by the error itself, stores
+    nothing: SQL Server's message, as before."""
     ctx, name = _sqlserver()
 
     def command(sql):
@@ -2429,9 +2431,10 @@ def test_sqlserver_an_error_after_a_commit_of_the_steps_transaction_says_what_is
     committed = (
         r"^A statement of the command failed after a COMMIT ended the transaction of the step \(in the batch that ends in line "
         r"{}\): {} What the command changed up to the COMMIT is stored, and so is what the statements after it in that batch "
-        r"changed before the error\. Tafl runs the command in one transaction"
+        r"changed before the error, except in a transaction that they began \(BEGIN TRAN\) and didn't commit: that is undone\. "
+        r"Tafl runs the command in one transaction"
     )
-    delete = f"DELETE FROM {name} WHERE N = 1"
+    delete, delete_2, by_zero = f"DELETE FROM {name} WHERE N = 1", f"DELETE FROM {name} WHERE N = 2", r"Divide by zero error encountered\."
     cases = [
         (f"{delete}; COMMIT; SELECT 1/0;", committed.format(1, r"Divide by zero error encountered\."), [2, 3]),
         (
@@ -2439,6 +2442,10 @@ def test_sqlserver_an_error_after_a_commit_of_the_steps_transaction_says_what_is
             committed.format(1, r"Conversion failed when converting the varchar value 'x' to data type int\."),
             [3],
         ),
+        (f"{delete}; COMMIT; BEGIN TRAN; {delete_2}; SELECT 1/0;", committed.format(1, by_zero), [2, 3]),  # left open: undone
+        (f"{delete}; COMMIT; BEGIN TRAN; {delete_2}; COMMIT; SELECT 1/0;", committed.format(1, by_zero), [3]),
+        (f"SET XACT_ABORT ON; {delete}; COMMIT; BEGIN TRAN; {delete_2}; SELECT 1/0;", committed.format(1, by_zero), [2, 3]),
+        (f"SET XACT_ABORT ON; {delete}; COMMIT; {delete_2}; SELECT 1/0;", committed.format(1, by_zero), [3]),
         (f"{delete}\nCOMMIT\nRAISERROR('check failed', 16, 1)", committed.format(3, r"check failed\."), [2, 3]),
         (
             f"BEGIN TRY {delete}; COMMIT; SELECT 1/0; END TRY BEGIN CATCH THROW; END CATCH",
