@@ -328,3 +328,29 @@ def test_a_time_zone_of_whole_hours_is_read_as_before(act, tmp_path, zone, read)
     pq.write_table(pa.table({"At": pa.array([0], type=pa.timestamp("us", tz=zone))}), tmp_path / "times.parquet")
     df = act("parquet.import", None, {"file": str(tmp_path / "times.parquet")})
     assert df.schema["At"] == pl.Datetime("us", read) and df["At"].dt.epoch("us").to_list() == [0]
+
+
+def test_a_cut_that_rounds_up_into_one_more_whole_digit_takes_one_decimal_place_fewer(act, tmp_path):
+    """9…9.95 (37 nines) rounded to the 1 decimal place that fits beside 37 digits is 10…0.0 of 39
+    digits: the import stopped with Arrow's "Decimal type with precision 39 does not fit"."""
+    nines = [decimal.Decimal("9" * 37 + ".95"), decimal.Decimal("-" + "9" * 37 + ".95")]  # (a minus sign of Python rounds)
+    table = pa.table({"x": pa.array(nines, type=pa.decimal256(40, 2))})
+    pq.write_table(table, tmp_path / "nines.parquet")
+    ctx = StubContext()
+    df = act("parquet.import", None, {"file": str(tmp_path / "nines.parquet"), "outside": "cut"}, ctx)
+    assert df.schema == {"x": pl.Decimal(38, 0)} and df["x"].to_list() == [decimal.Decimal(10**37), decimal.Decimal(-(10**37))]
+    assert ctx.warnings == ["2 values of [x] were rounded to 0 decimal places, to fit into the 38 digits of an exact decimal"]
+    with pytest.raises(ActionError, match="beside the column's longest whole part, 0 decimal places fit"):
+        act("parquet.import", None, {"file": str(tmp_path / "nines.parquet")})
+
+
+def test_decimals_beyond_38_digits_only_by_zeros_of_their_scale_come_in(act, tmp_path):
+    """decimal(40, 10) with 29 whole digits needs 39 digits only for the zeros at the end of 1.12:
+    the import stopped with the bare message "StopIteration". No value changes without them: they
+    come in as exact decimals, without a stop or a warning."""
+    values = [decimal.Decimal("1" * 29 + ".1200000000"), decimal.Decimal("1.5000000000")]
+    pq.write_table(pa.table({"x": pa.array(values, type=pa.decimal256(40, 10))}), tmp_path / "zeros.parquet")
+    ctx = StubContext()
+    df = act("parquet.import", None, {"file": str(tmp_path / "zeros.parquet")}, ctx)
+    assert df.schema == {"x": pl.Decimal(38, 9)} and df["x"].to_list() == [decimal.Decimal("1" * 29 + ".12"), decimal.Decimal("1.5")]
+    assert ctx.warnings == []

@@ -237,6 +237,48 @@ def test_wide_frames_are_checked_in_one_query():
     assert time.perf_counter() - start < 2
 
 
+class _Cut(dict):
+    """The settings of an import step that cuts values outside the ranges."""
+
+
+def _fitted(values: list[D | None], cut: bool = True) -> tuple[list[D | None], int, list[str]]:
+    warnings: list[str] = []
+    with ranges.importing(_Cut(outside="cut" if cut else "stop"), warnings.append):
+        fitted, places = ranges.fit_decimals("x", values)
+    return fitted, places, warnings
+
+
+def test_a_cut_that_rounds_up_into_one_more_whole_digit_takes_one_decimal_place_fewer():
+    """9…9.95 (37 nines) rounded to the 1 decimal place that fits beside 37 digits is 10…0.0, of 39
+    digits: Arrow or Polars stopped the import with their own words. It gets one place fewer; the
+    stop names that number of places, which the cut then keeps."""
+    fitted, places, warnings = _fitted([D("9" * 37 + ".95"), D("1.5"), None])
+    assert (fitted, places) == ([D(10**37), D(2), None], 0)
+    assert warnings == ["2 values of [x] were rounded to 0 decimal places, to fit into the 38 digits of an exact decimal"]
+    fitted, places, _ = _fitted([D("0." + "9" * 38 + "5")])  # 39 places: 38 of them round it up to 1
+    assert (fitted, places) == ([D(1)], 37)
+    with pytest.raises(OutsideRange, match="beside the column's longest whole part, 0 decimal places fit, and 1 value"):
+        _fitted([D("9" * 37 + ".95")], cut=False)
+    with pytest.raises(OutsideRange, match="No number of decimal places makes it fit"):  # 38 nines and a half
+        _fitted([D("9" * 38 + ".5")])
+
+
+def test_values_beyond_38_digits_only_by_zeros_at_the_end_of_their_scale_come_in():
+    """decimal(40, 10) with 29 whole digits: 1.1200000000 needs 39 digits only for its last zeros.
+    The stop ended with the bare message "StopIteration"; no value changes without them."""
+    values = [D("1" * 29 + ".1200000000"), D("1.5000000000"), None]
+    for cut in (False, True):
+        fitted, places, warnings = _fitted(values, cut)
+        assert (fitted, places, warnings) == ([D("1" * 29 + ".12"), D("1.5"), None], 9, [])
+
+
+def test_the_cut_rounds_half_away_from_zero():
+    """As a person rounds (and Excel): 5 at the first place that goes rounds up, also after an even
+    digit (half to even would make .12345678)."""
+    fitted, places, _ = _fitted([D("1" * 30 + ".123456785"), D("-" + "1" * 30 + ".123456785")])
+    assert places == 8 and fitted == [D("1" * 30 + ".12345679"), D("-" + "1" * 30 + ".12345679")]
+
+
 @pytest.mark.parametrize(
     ("zone", "first", "last"),
     [

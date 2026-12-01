@@ -3033,3 +3033,21 @@ def test_sqlserver_takes_the_local_time_of_nanoseconds_beyond_them(registry):
         "At: 1 value was cut to milliseconds (e.g. 2262-04-12 00:47:16.854775807 is 2262-04-12 00:47:16.854): the column "
         "At of T holds 3 digits of a second (datetime2(3))"
     ]
+
+
+def test_the_cut_of_make_series_that_rounds_up_takes_one_decimal_place_fewer():
+    """As in a Parquet import: 9…9.95 (37 nines) to 1 decimal place is 10…0.0 of 39 digits, which
+    ended with Polars' "Decimal is too large to fit in Decimal128"; values that lose only zeros of
+    their scale come in as they are."""
+    from tafl.api import make_series, ranges
+
+    class Cut(dict):
+        pass
+
+    warnings = []
+    with ranges.importing(Cut(outside="cut"), warnings.append):
+        series = make_series("x", [decimal.Decimal("9" * 37 + ".95"), decimal.Decimal("1.5")])
+    assert series.dtype == pl.Decimal(38, 0) and series.to_list() == [decimal.Decimal(10**37), decimal.Decimal(2)]
+    assert warnings == ["2 values of [x] were rounded to 0 decimal places, to fit into the 38 digits of an exact decimal"]
+    zeros = make_series("x", [decimal.Decimal("1" * 29 + ".1200000000"), decimal.Decimal("1.5000000000")])
+    assert zeros.dtype == pl.Decimal(38, 9) and zeros.to_list() == [decimal.Decimal("1" * 29 + ".12"), decimal.Decimal("1.5")]

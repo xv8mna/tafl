@@ -590,7 +590,10 @@ def fit_decimals(name: str, values: list[Decimal | None]) -> tuple[list[Decimal 
     get: as they are when they fit into 38 digits with the most decimal places among them; else
     rounded to as many decimal places as fit beside the longest whole part, in an import step that
     cuts them (``importing``, with a warning); else an OutsideRange, which tells to cut within an
-    import step that can. A whole part of more than 38 digits always stops."""
+    import step that can. A whole part of more than 38 digits always stops. A value that the
+    rounding makes one whole digit longer (9…9.95 to 10…0.0) gets one decimal place fewer; with
+    none left (38 nines and a half) it stops as a whole part beyond them. Values that would only
+    lose zeros at the end of their scale (1.1200000000) come in as they are, without a word."""
     whole = places = 0
     for value in values:
         if value is not None:
@@ -604,6 +607,14 @@ def fit_decimals(name: str, values: list[Decimal | None]) -> tuple[list[Decimal 
         raise OutsideRange(decimals_message(name, format(max(long, key=abs), "f"), len(long), cuttable=False))
     fitted = DECIMAL_DIGITS - max(whole, 0)
     rounded, changed = round_decimals(values, fitted)
+    if _whole_digits(rounded) > whole:  # rounded up into one more whole digit (9.95 to 10.0): one place fewer
+        fitted -= 1
+        if fitted < 0:  # 38 nines and a half: rounded, a whole part of 39 digits
+            carried = [v for v, r in zip(values, rounded, strict=True) if r is not None and _whole_digits([r]) > whole]
+            raise OutsideRange(decimals_message(name, format(carried[0], "f"), len(carried), cuttable=False))
+        rounded, changed = round_decimals(values, fitted)
+    if not changed:  # only zeros at the end of their scale went (decimal(40, 10), 29 whole digits): no value changed
+        return rounded, fitted
     if state is None or not state.cut:
         example = next(v for v, r in zip(values, rounded, strict=True) if v is not None and v != r)
         message = decimals_message(name, format(example, "f"), changed, cuttable=state is not None, places=fitted)
@@ -611,6 +622,16 @@ def fit_decimals(name: str, values: list[Decimal | None]) -> tuple[list[Decimal 
     if state.warn is not None and changed:
         state.warn(rounded_message(name, changed, fitted))
     return rounded, fitted
+
+
+def _whole_digits(values: Sequence[Decimal | None]) -> int:
+    """The most digits before the decimal point among ``values`` (0 for 0.5)."""
+    most = 0
+    for value in values:
+        if value is not None and value:
+            _, digits, exponent = value.as_tuple()
+            most = max(most, len(digits) + exponent)
+    return most
 
 
 def decimals_message(name: str, example: Any, count: int, *, cuttable: bool | None = None, places: int | None = None) -> str:
