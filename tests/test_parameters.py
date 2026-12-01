@@ -855,7 +855,61 @@ def test_the_two_moments_of_a_repeated_time_are_two_cache_keys(pc_zone):
 def test_a_date_time_formula_beyond_the_year_9999_in_this_pcs_zone_has_an_error(pc_zone):
     pc_zone("Asia/Tokyo")
     found = parameters.values(Project(parameters=[Parameter("Far", "=TIMESTAMPTZ '9999-12-31 20:00:00+00'")]))["Far"]
-    assert found == Failed("the date-time is outside the years 1 to 9999 in this PC's time zone")
+    assert found == Failed(
+        "the formula's date-time 9999-12-31 20:00:00 UTC is, in the local time of this PC, which a date-time parameter has, "
+        "outside the years 1 to 9999 that Tafl takes in"
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "shown"),
+    [
+        ("TIMESTAMPTZ '9999-12-31 23:30:00-05'", "date-time 10000-01-01 04:30:00 UTC"),  # its moment
+        ("TIMESTAMPTZ '0001-01-01 00:30:00+05'", "date-time 0001-12-31 (BC) 19:30:00 UTC"),
+        ("TIMESTAMP '9999-12-31 23:30:00' + INTERVAL 1 HOUR", "date-time 10000-01-01 00:30:00"),
+        ("TIMESTAMP '0001-01-01 00:00:00' - INTERVAL 1 SECOND", "date-time 0001-12-31 (BC) 23:59:59"),
+        ("TIMESTAMP_MS '10000-01-01 00:00:00'", "date-time 10000-01-01 00:00:00"),
+        ("TIMESTAMPTZ '294246-12-31 00:00:00+00'", "date-time 294246-12-31 00:00:00 UTC"),
+        ("CAST('infinity' AS TIMESTAMP)", "date-time"),  # no such date-time to name
+        ("DATE '9999-12-31' + 1", "date 10000-01-01"),
+        ("CAST('infinity' AS DATE)", "date"),
+    ],
+)
+def test_a_formula_beyond_the_years_1_to_9999_has_a_plain_error(pc_zone, formula, shown):
+    """Before, Python's dates raised an error of their own, which stopped all tables (a Rust panic for some)."""
+    pc_zone("Europe/Berlin")
+    found = parameters.values(Project(parameters=[Parameter("Far", f"={formula}"), Parameter("Next", "1")]))
+    assert found["Far"] == Failed(f"the formula's {shown} is outside the years 1 to 9999 that Tafl takes in")
+    assert plain(found["Next"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("formula", "value"),
+    [
+        ("TIMESTAMP '9999-12-31 23:59:59.999999'", dt.datetime(9999, 12, 31, 23, 59, 59, 999999)),
+        ("TIMESTAMP '0001-01-01 00:00:00'", dt.datetime(1, 1, 1)),
+        ("TIMESTAMP_MS '9999-12-31 23:59:59.999'", dt.datetime(9999, 12, 31, 23, 59, 59, 999000)),
+        ("TIMESTAMPTZ '9999-12-31 22:59:59.999999+00'", dt.datetime(9999, 12, 31, 23, 59, 59, 999999)),  # 23:59 in Berlin
+        ("DATE '9999-12-31'", dt.date(9999, 12, 31)),
+        ("DATE '0001-01-01'", dt.date(1, 1, 1)),
+    ],
+)
+def test_a_formula_at_the_ends_of_the_years_1_to_9999_is_its_value(pc_zone, formula, value):
+    pc_zone("Europe/Berlin")
+    assert parameters.values(Project(parameters=[Parameter("End", f"={formula}")]))["End"] == value
+
+
+def test_show_with_a_formula_beyond_the_year_9999_names_the_error(tmp_path, capsys):
+    from tafl.cli import main
+
+    (tmp_path / "one.csv").write_text("Id\n1\n", encoding="utf-8")
+    project = Project(name="Far", parameters=[Parameter("Day", "2026-10-01")])
+    project.add_step(project.add_table("One"), "csv.import", {"file": "one.csv"})
+    path = project.save(tmp_path / "far.tafl")
+    assert main(["show", str(path), "--table", "One", "--set", "Day==TIMESTAMP '9999-12-31 23:30:00' + INTERVAL 1 HOUR"]) == 0
+    output = capsys.readouterr().out
+    assert "{Day} = error: the formula's date-time 10000-01-01 00:30:00 is outside the years 1 to 9999 that Tafl takes in" in output
+    assert "Traceback" not in output
 
 
 def test_the_values_stay_the_same_until_a_reload(project, registry):

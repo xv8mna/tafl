@@ -361,6 +361,9 @@ def _calculated(formula: str, limit: float) -> Any:
         timer.cancel()
         with lock:
             running = False
+    problem = _outside_years(result)
+    if problem is not None:
+        return Failed(problem)
     value = result[0]
     if result.dtype == pl.Datetime and result.dtype.time_unit == "ns" and (result.dt.nanosecond() % 1000).fill_null(0)[0]:
         shown = pl.select(dtypes.text_expr(pl.lit(result), result.dtype)).item()
@@ -372,5 +375,43 @@ def _calculated(formula: str, limit: float) -> Any:
             if stopping():
                 raise Cancelled() from None
             return Failed(str(e))
-        return Failed("the date-time is outside the years 1 to 9999 in this PC's time zone") if local is None else local
+        if local is None:
+            return Failed(
+                f"the formula's date-time {value.replace(tzinfo=None).isoformat(sep=' ')} UTC is, in the local time of this PC, "
+                "which a date-time parameter has, outside the years 1 to 9999 that Tafl takes in"
+            )
+        return local
     return int(value) if isinstance(value, Decimal) else value  # a whole number beyond Int64: an int, as a typed one
+
+
+# The years 1 to 9999 that Tafl takes in: days and seconds since 1970 (UTC), the end not included
+_DAYS = (-719_162, 2_932_897)
+_SECONDS = (-62_135_596_800, 253_402_300_800)
+_PER_SECOND = {"ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
+
+
+def _outside_years(result: pl.Series) -> str | None:
+    """Why a formula's date or date-time can't be a parameter: it is beyond the years 1 to 9999
+    (one with a time zone by its moment, in UTC), which Python's dates don't reach either (they
+    raised an error of their own, which stopped all tables). None for other values."""
+    dtype = result.dtype
+    if dtype not in (pl.Date, pl.Datetime):
+        return None
+    raw = result.to_physical()[0]
+    if raw is None:
+        return None
+    if dtype == pl.Date:
+        if _DAYS[0] <= raw < _DAYS[1]:
+            return None
+        what, sql, zone = "date", "SELECT CAST(DATE '1970-01-01' + CAST(? AS INTEGER) AS VARCHAR)", ""
+    else:
+        per_second = _PER_SECOND[dtype.time_unit]
+        if _SECONDS[0] * per_second <= raw < _SECONDS[1] * per_second:
+            return None
+        raw = raw * 1_000_000 // per_second  # microseconds
+        what, sql, zone = "date-time", "SELECT CAST(make_timestamp(CAST(? AS BIGINT)) AS VARCHAR)", " UTC" if dtype.time_zone else ""
+    try:
+        shown = f" {expressions._connection().execute(sql, [raw]).fetchone()[0]}{zone}"
+    except Exception:  # e.g. infinity: the message without the value
+        shown = ""
+    return f"the formula's {what}{shown} is outside the years 1 to 9999 that Tafl takes in"
