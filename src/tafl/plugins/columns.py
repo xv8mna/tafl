@@ -291,7 +291,7 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
         return s.cast(pl.Int64, strict=False)
     if target in ("date", "datetime"):
         if source == pl.String:
-            parsed = dtypes.parse_dates(s, fmt) if target == "date" else dtypes.parse_datetimes(s, fmt)
+            parsed = dtypes.parse_dates(s, fmt) if target == "date" else _datetimes_of_texts(s, fmt)
         elif source == pl.Date:
             parsed = s.cast(pl.Datetime("us"))
         elif source == pl.Datetime:  # the local time of a time zone, as the grid shows it, with all its digits
@@ -312,6 +312,39 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
             return s
         raise ActionError(f"{s.name}: {_kind(source)} can't become true/false")
     raise ActionError(f"Unknown type '{target}'")
+
+
+# A fraction of a second (after a point or a comma) with digits below a microsecond, or below a nanosecond
+_BELOW_MICROSECONDS = r"[.,][0-9]{6}[0-9]*[1-9]"
+_BELOW_NANOSECONDS = r"[.,][0-9]{9}[0-9]*[1-9]"
+
+
+def _datetimes_of_texts(s: pl.Series, fmt: str) -> pl.Series:
+    """Texts as date-times, in microseconds; in nanoseconds when a text has digits below a
+    microsecond (2026-01-01 08:30:15.123456789), which would be cut, so that none is. Nanoseconds
+    reach only from 1677 to 2262: with a date-time beyond them the step stops, as with digits below
+    a nanosecond, which no date-time keeps."""
+    parsed = dtypes.parse_datetimes(s, fmt)
+    texts = s.alias("value")  # a fixed name, as in change_type
+    if not texts.str.contains(_BELOW_MICROSECONDS).any():  # mostly: one look at the texts (4,000 columns take 0.4 s)
+        return parsed
+    texts = texts.str.strip_chars()
+    finer = (texts.str.contains(_BELOW_MICROSECONDS) & parsed.is_not_null()).fill_null(False)
+    if not finer.any():
+        return parsed
+    tiny = (texts.str.contains(_BELOW_NANOSECONDS) & parsed.is_not_null()).fill_null(False)
+    if tiny.any():
+        raise ActionError(f"{s.name}: '{texts.filter(tiny)[0]}' has digits below a nanosecond, which no date-time keeps")
+    exact = dtypes.parse_datetimes(s, fmt, time_unit="ns")  # a date-time beyond nanoseconds comes out as another one:
+    fits = parsed.is_null() | (exact.to_physical() // 1000 == parsed.to_physical()).fill_null(False)  # see the microseconds
+    if fits.all():
+        return exact
+    text, far = texts.filter(finer)[0], texts.filter(~fits)[0]
+    beyond = "" if text == far else f", and '{far}' is beyond them"
+    raise ActionError(
+        f"{s.name}: '{text}' has digits below a microsecond, which only nanoseconds keep, but they reach only from 1677 to "
+        f"2262{beyond}: write at most 6 digits after the seconds"
+    )
 
 
 def _local_times(s: pl.Series, *, dates: bool = False) -> pl.Series:

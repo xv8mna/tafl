@@ -889,3 +889,42 @@ def test_times_with_other_digits_of_a_fraction_stop_with_a_message(act, fmt):
     assert str(raised.value) == f"T: times can't be written with the format '{fmt}': use .000, .000000 or .000000000 for fractions of a second"
     with pytest.raises(ActionError, match=r"^D: date-times can't be written with the format"):  # as before for date-times
         change(act, pl.DataFrame({"D": [dt.datetime(2025, 12, 31, 8, 30)]}), "D", "text", fmt)
+
+
+@pytest.mark.parametrize(
+    ("texts", "fmt"),
+    [
+        (["2026-01-01 08:30:15.123456789", "2026-01-01 08:30:15.1234567", None], ""),
+        (["2026-01-01 08:30:15.123456789", "2026-01-01 08:30:15.123456700", None], "yyyy-mm-dd hh:mm:ss.000000000"),
+        (["01.01.2026 08:30:15,123456789", "01.01.2026 08:30:15,123456700", None], "dd.mm.yyyy hh:mm:ss,000000000"),
+    ],
+)
+def test_texts_with_digits_below_a_microsecond_become_nanoseconds(act, texts, fmt):
+    """Before, Date and time cut them to microseconds without a message (also in 0.7.0)."""
+    out = change(act, pl.DataFrame({"T": texts}), "T", "datetime", fmt)
+    assert out.dtype == pl.Datetime("ns")
+    assert out.dt.to_string("%Y-%m-%d %H:%M:%S%.9f").to_list() == ["2026-01-01 08:30:15.123456789", "2026-01-01 08:30:15.123456700", None]
+    assert change(act, pl.DataFrame({"T": ["2026-01-01 08:30:15.123456", "2026-01-01 08:30:15.1234560"]}), "T", "datetime").dtype == pl.Datetime("us")
+
+
+@pytest.mark.parametrize(
+    ("texts", "message"),
+    [
+        (
+            ["2026-01-01 08:30:15.123456789", "2300-01-01 00:00"],
+            "T: '2026-01-01 08:30:15.123456789' has digits below a microsecond, which only nanoseconds keep, but they reach "
+            "only from 1677 to 2262, and '2300-01-01 00:00' is beyond them: write at most 6 digits after the seconds",
+        ),
+        (
+            ["1500-01-01 00:00:00.0000005"],
+            "T: '1500-01-01 00:00:00.0000005' has digits below a microsecond, which only nanoseconds keep, but they reach "
+            "only from 1677 to 2262: write at most 6 digits after the seconds",
+        ),
+        (["2026-01-01 08:30:15.1234567891"], "T: '2026-01-01 08:30:15.1234567891' has digits below a nanosecond, which no date-time keeps"),
+    ],
+)
+def test_texts_whose_digits_below_a_microsecond_no_unit_keeps_stop(act, texts, message):
+    """Before, they were cut to microseconds without a message; Polars reads a date-time beyond
+    nanoseconds in them as one of the other end (1500 as 2084), so that is looked at first."""
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        change(act, pl.DataFrame({"T": texts}), "T", "datetime", on_error="empty")
