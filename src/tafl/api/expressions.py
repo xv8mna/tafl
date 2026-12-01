@@ -135,7 +135,7 @@ _TOO_LONG = (
 _TIME_MIX = re.compile(  # not TIME WITH TIME ZONE (TIMETZ), for which a CAST AS TIME doesn't help
     r"Cannot (?:(?:compare|mix) values of type|combine types of) "
     r"(?:TIME_NS and (?:type )?TIME\b(?! WITH)|TIME and (?:type )?TIME_NS\b)"
-    r"|'[-+]\((?:TIME_NS, (?:INTERVAL|DATE)|(?:INTERVAL|DATE), TIME_NS)\)'"
+    r"|'\+\((?:TIME_NS, (?:INTERVAL|DATE)|(?:INTERVAL|DATE), TIME_NS)\)'|'-\(TIME_NS, INTERVAL\)'"  # no TIME - DATE
 )
 # DuckDB's message when a value doesn't fit into the exact decimal it brings two of them to
 _DECIMAL_CAST = re.compile(r"(?:Casting value .*? to type|Could not cast value .*? to) DECIMAL\((\d+),\s*\d+\)")
@@ -154,8 +154,8 @@ _NO_CAST = re.compile(r"Unimplemented type for cast \((.+?) -> (.+?)\)(?: when c
 # CAST([Name] AS INTEGER), [n] + 'x', IIF(..., [Date], 'x')
 _CONVERT = re.compile(r"Could not convert string (['\"])(.*?)\1 to ([A-Z]+)[0-9]*(?:\(\d+, ?\d+\))?(?: when casting from source column (.+))?$")
 _FIELD = re.compile(
-    r"(?:invalid (date|timestamp|time) field format|(date|timestamp|time) field value out of range): \"(.*?)\", "
-    r"expected format is \(.*\)(?: when casting from source column (.+))?$"
+    r"(?:invalid (date|timestamp|time) field format|(date|timestamp|time) field value out of range): \"(.*?)\""
+    r"(?:, expected format is \(.*\))?(?: when casting from source column (.+))?$"  # dates out of range have no format
 )
 # What such a text is not, for each target of these messages: in one and in several, and the type to TRY_CAST it to
 _NEEDED = {
@@ -1423,7 +1423,7 @@ def _clean_error(
         return f"Formula error: {_TOO_LONG}\nFormula: {formula}"
     hint = _nanosecond_hint(formula, nanos) if _TIME_MIX.search(text) else _text_hint(text, raw, formula, texts)
     if not hint and not _whole_for_fine_date_times(text, formula, schema or {}):
-        hint = _not_convertible(text) or _other_types(text, raw, formula, schema or {})
+        hint = _not_convertible(text, schema or {}) or _other_types(text, raw, formula, schema or {})
     if hint:
         return f"Formula error: {hint}\nFormula: {formula}"
     return f"Formula error: {text}\nFormula: {formula}"
@@ -1450,8 +1450,10 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str |
     compare = _COMPARE.search(text) or _MIX.search(text) or _COMBINE.search(text)
     if compare:  # [Date] > DATE '2025-01-01', [Date] BETWEEN DATE ... AND ..., COALESCE([Date], DATE ...)
         kinds = [compare.group(1), compare.group(2)]
-        if "VARCHAR" in kinds and any(_TEMPORAL.match(kind) for kind in kinds):
-            return _needs("a date", None, _compared_texts(formula, texts) or _only_text(formula, texts))
+        if "VARCHAR" in kinds and any(_TEMPORAL.match(kind) for kind in kinds):  # with the type of the other value
+            other = next(kind for kind in kinds if kind != "VARCHAR").strip().upper()
+            what, cast = _AS_TEMPORAL.get(other, ("a time" if other.startswith("TIME") else "a date-time", None))
+            return _needs(what, None, _compared_texts(formula, texts) or _only_text(formula, texts), cast=cast)
         if "VARCHAR" in kinds and any(_NUMERIC.match(kind.removesuffix("_LITERAL")) for kind in kinds):  # [Name] > 5
             return _needs("numbers", None, _compared_texts(formula, texts, numbers=True) or _only_text(formula, texts))
         if compare.re is _COMPARE:  # values of two other types: see _other_types
@@ -1468,16 +1470,109 @@ def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str |
     listed = raw.partition("Candidate functions:")[2]
     variants = [_types(found) for found in re.findall(r"^\s+\S+?\((.*)\) -> ", listed, re.M)]
     operator = name in _ARITHMETIC
-    columns = _text_columns(formula, texts, name)
+    function = None if operator else _written_name(formula, name)
+    if not operator and function is None:  # a function that the formula doesn't call by this name
+        return _in_a_list(formula, name, variants)
+    near = _nearest(kinds, variants)
+    places = sorted(near[0]) if near is not None and all(kinds[place] == "VARCHAR" for place in near[0]) else []
+    columns = _text_at(formula, name, places, len(kinds), operator, texts) or _text_columns(formula, texts, name)
     if any(_TEMPORAL.match(kind) for kind in kinds if kind != "VARCHAR") or (
         variants and all(any(_TEMPORAL.match(kind) for kind in variant) for variant in variants)
     ):
-        return _needs("a date", None if operator else _typed(formula, name), columns)
+        return _needs("a date", function, columns, cast="DATE")
     if name == "+":
         return _needs("numbers to add", None, columns)
     if operator or (variants and all(any(_NUMERIC.match(kind) for kind in variant) for variant in variants)) or _for_numbers(variants):
-        return _needs("numbers", None if operator else _typed(formula, name), columns)
+        wanted = [variant[place] for variant in (near[1] if places else []) for place in places]
+        whole = bool(wanted) and all(_WHOLE.match(kind) for kind in wanted)
+        if whole:  # LEFT([s], [Name]): CAST AS DOUBLE gives no variant of LEFT; one of the type it takes does
+            cast = wanted[0] if len(set(wanted)) == 1 else "BIGINT" if "BIGINT" in wanted else None
+        else:
+            cast = "DOUBLE" if not wanted or "DOUBLE" in wanted else wanted[0] if len(set(wanted)) == 1 else None
+        return _needs("whole numbers" if whole else "numbers", function, columns, cast=cast)
     return None
+
+
+_WHOLE = re.compile(r"U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)$")  # the types of whole numbers in DuckDB's lists
+# A text compared with a value of these types: what it must be, and the CAST that makes it one (a
+# date for a date-time would lose its time, and a date can't be compared with a time)
+_AS_TEMPORAL = {
+    "DATE": ("a date", "DATE"),
+    "TIMESTAMP": ("a date-time", "TIMESTAMP"),
+    "TIMESTAMP_S": ("a date-time", "TIMESTAMP"),
+    "TIMESTAMP_MS": ("a date-time", "TIMESTAMP"),
+    "TIMESTAMP_NS": ("a date-time", "TIMESTAMP"),
+    "TIMESTAMP WITH TIME ZONE": ("a date-time", "TIMESTAMPTZ"),
+    "TIME": ("a time", "TIME"),
+    "TIME_NS": ("a time", "TIME_NS"),
+    "INTERVAL": ("a time span", "INTERVAL"),
+}
+
+
+def _written_name(formula: str, function: str) -> str | None:
+    """A function of DuckDB's message as the formula writes it (EXTRACT for date_part), or None when
+    the formula doesn't call it by that name: a helper of Tafl or of DuckDB calls it (LIST_SUM
+    calls SUM), and its places are not those of the formula."""
+    names = {_fold(function), *_ALIASES.get(_fold(function), ())}
+    tokens = tokenize(formula)
+    for index, token in enumerate(tokens):
+        if token.kind == "word" and _fold(formula[token.start : token.end]) in names and _is_call(tokens, index):
+            return formula[token.start : token.end]
+    return None
+
+
+def _in_a_list(formula: str, function: str, variants: list[list[str]]) -> str | None:
+    """For SUM, AVG or another function that gets text where it needs numbers, which a formula
+    calls through a function of lists (LIST_SUM([Codes]) calls SUM): that function, as the formula
+    writes it, and that its list holds text. None when the formula doesn't write such a function."""
+    if not (variants and all(any(_NUMERIC.match(kind) for kind in variant) for variant in variants)) and not _for_numbers(variants):
+        return None
+    lists = {f"list_{_fold(function)}", f"array_{_fold(function)}"}
+    tokens = tokenize(formula)
+    written = {formula[t.start : t.end] for i, t in enumerate(tokens) if t.kind == "word" and _fold(formula[t.start : t.end]) in lists and _is_call(tokens, i)}
+    if len(written) != 1:
+        return None
+    return f"{written.pop()} needs numbers in its list, but the list holds text"
+
+
+def _nearest(given: list[str], variants: list[list[str]]) -> tuple[frozenset[int], list[list[str]]] | None:
+    """The places of the values ``given`` that the variants of a function nearest to them don't take
+    (by their kinds of values, see _takes), and those variants (their types for these values): the
+    variants with the fewest such places, when they all have the same ones. None otherwise."""
+    misses: list[tuple[frozenset[int], list[str]]] = []
+    for variant in variants:
+        wanted = _in_places(variant, len(given))
+        if wanted is not None:
+            misses.append((frozenset(p for p, (have, want) in enumerate(zip(given, wanted, strict=True)) if not _takes(want, have)), wanted))
+    if not misses:
+        return None
+    fewest = min(len(places) for places, _ in misses)
+    nearest = [(places, wanted) for places, wanted in misses if len(places) == fewest]
+    if not fewest or len({places for places, _ in nearest}) != 1:
+        return None
+    return nearest[0][0], [wanted for _, wanted in nearest]
+
+
+def _text_at(formula: str, name: str, places: list[int], count: int, operator: bool, texts: Sequence[str]) -> list[str]:
+    """The columns of text that are the whole values at these ``places`` of the function or operator
+    ``name`` (of ``count`` values) where the formula writes it: [Name] in LEFT([s], [Name])."""
+    by_name = {_fold(text): text for text in texts}
+    tokens = tokenize(formula)
+    found: list[str] = []
+    for place in places:
+        for indexes in _written_arguments(formula, name, place, count, operator) or []:
+            if len(indexes) != 1:
+                continue
+            token = tokens[indexes[0]]
+            if token.kind in ("column", "quoted") and token.closed:
+                column = by_name.get(_fold(_name(formula, token)))
+            elif token.kind == "word" and not _is_call(tokens, indexes[0]) and getattr(_next(tokens, indexes[0]), "kind", None) != "string":
+                column = by_name.get(_fold(formula[token.start : token.end]))
+            else:
+                continue
+            if column is not None and column not in found:
+                found.append(column)
+    return found
 
 
 def _for_numbers(variants: list[list[str]]) -> bool:
@@ -1489,25 +1584,37 @@ def _for_numbers(variants: list[list[str]]) -> bool:
     )
 
 
+# What DuckDB's messages name a clause that a formula can write in other words: COALESCE for ISNULL
+# and IFNULL, CASE for IIF and IF; GREATEST and LEAST, whose message names no clause, compare
+_WRITTEN_AS = {"COALESCE": ("coalesce", "isnull", "ifnull"), "CASE": ("case", "iif", "if"), "": ("greatest", "least")}
+
+
 def _mixed(kinds: list[str], where: str, formula: str) -> str | None:
-    """For values of two types that COALESCE, BETWEEN or CASE (IIF) get and DuckDB doesn't mix, as
-    in COALESCE([Date], 0), or that GREATEST and LEAST get (``where`` is empty): which types they
-    are, and what to do. None for types without words of their own, or with the same words (a time
-    with nanoseconds and one without, see _TIME_MIX)."""
+    """For values of two types that COALESCE or CASE get and DuckDB doesn't mix, as in
+    COALESCE([Date], 0): which types they are, and that CAST(... AS VARCHAR) makes any value text.
+    For BETWEEN, GREATEST and LEAST (``where`` is empty), which compare their values, only which
+    types they are: as text the values would be compared as texts, which keeps other rows. The
+    clause is named as the formula writes it (ISNULL, IFNULL, IIF, IF), when it writes one of its
+    names only. None for types without words of their own, or with the same words (a time with
+    nanoseconds and one without, see _TIME_MIX)."""
     words = [(_words(kind) or (None,))[0] for kind in kinds]
     if None in words or words[0] == words[1]:
         return None
     clause = where.split()[0].upper() if where.split() else ""
-    typed = {_fold(formula[t.start : t.end]) for t in tokenize(formula) if t.kind == "word"}
-    if clause == "CASE":  # IIF is a CASE for DuckDB
-        clause = "IIF" if "iif" in typed and "case" not in typed else clause
-    elif not where and len(chosen := typed & {"greatest", "least"}) == 1:  # DuckDB's message doesn't name it
-        clause = chosen.pop().upper()
-    subject = clause if clause in ("COALESCE", "BETWEEN", "CASE", "IIF", "GREATEST", "LEAST") else "the formula"
-    return (
-        f"{subject} gets {words[0]} and {words[1]}, which can't be mixed: write its values in one type "
-        "(CAST(... AS VARCHAR) makes any value text)"
-    )
+    tokens = tokenize(formula)
+    written: dict[str, str] = {}  # the clause's names that the formula writes, as it writes them
+    for index, token in enumerate(tokens):
+        text = formula[token.start : token.end]
+        if token.kind == "word" and _fold(text) in _WRITTEN_AS.get(clause, ()) and (_fold(text) == "case" or _is_call(tokens, index)):
+            written.setdefault(_fold(text), text)
+    subject = next(iter(written.values())) if len(written) == 1 else "BETWEEN" if clause == "BETWEEN" else "the formula"
+    if clause in ("COALESCE", "CASE"):  # the value of one of the values: as text, all are text
+        return (
+            f"{subject} gets {words[0]} and {words[1]}, which can't be mixed: write its values in one type "
+            "(CAST(... AS VARCHAR) makes any value text)"
+        )
+    compares = clause == "BETWEEN" or (clause == "" and written)  # GREATEST and LEAST compare their values
+    return f"{subject} gets {words[0]} and {words[1]}, which can't be {'compared' if compares else 'mixed'}"
 
 
 def _family(duckdb_type: str) -> str | None:
@@ -1558,10 +1665,11 @@ def _words(duckdb_type: str) -> tuple[str, str] | None:
     }.get(family or "")
 
 
-def _not_convertible(text: str) -> str | None:
+def _not_convertible(text: str, schema: Mapping[str, pl.DataType]) -> str | None:
     """For a text that can't become the type that a formula needs there (DuckDB: "Could not convert
     string 'x' to INT32 when casting from source column Name", "invalid date field format"): the
-    column that holds it and what to do, or the text. None for other messages."""
+    column that holds it and what to do, or the text. None for other messages. A source column
+    that is no column of the table (``schema``), but one of a query in the formula, is not named."""
     if converted := _CONVERT.search(text):
         _, value, target, column = converted.groups()
     elif field := _FIELD.search(text):
@@ -1572,12 +1680,13 @@ def _not_convertible(text: str) -> str | None:
         return None
     one, several, cast = _NEEDED[target]
     shown = value if len(value) <= 30 else value[:29] + "…"
-    if column is None:
+    if column is None or _fold(column) not in {_fold(name) for name in schema}:
         return f"'{shown}' is not {one}, but the formula needs {one} there"
     name = "[" + column.replace("]", "]]") + "]"
+    change = "" if target in ("time", "INTERVAL") else "change its type before this step, or "  # Change type makes no times
     return (
         f"{name} holds texts that are not {several}, such as '{shown}', but the formula uses its values as {several}: "
-        f"change its type before this step, or write TRY_CAST({name} AS {cast}), which makes such texts empty"
+        f"{change}write TRY_CAST({name} AS {cast}), which makes such texts empty"
     )
 
 
@@ -1591,7 +1700,7 @@ def _other_types(text: str, raw: str, formula: str, schema: Mapping[str, pl.Data
         have, become = _words(source), _words(target)
         if have is None or become is None:
             return None
-        if column is not None:
+        if column is not None and _fold(column) in {_fold(name) for name in schema}:  # not a column of a query in it
             return f"{_written(column)} holds {have[1]}, which can't become {become[1]}"
         hint = f"{have[0]} can't become {become[0]}"
         if (listed := _in_list(formula, schema, _family(target), _family(source))) is not None:  # the values of IN (...) become its type
@@ -1623,20 +1732,24 @@ def _wrong_argument(
     takes all the others wants that one in its place, and it is no text. None when a variant takes
     them all by their kinds of values (DuckDB refuses it for another reason), when two values could
     be wrong, or when the formula doesn't write the function or operator itself (a helper of Tafl
-    calls it for it, as CHARINDEX calls INSTR)."""
-    near: dict[int, set[str | None]] = {}  # the place of the one wrong value -> what the variants want there
+    calls it for it, as CHARINDEX calls INSTR). A whole number of a wider type, or a number with
+    decimal places, doesn't count for a variant that wants a narrower whole number (DuckDB doesn't
+    make a BIGINT an INTEGER by itself): [b] + [n] needs numbers, not dates (DATE + INTEGER)."""
+    near: dict[int, list[str]] = {}  # the place of the one wrong value -> the types the variants want there
     for variant in variants:
         wanted = _in_places(variant, len(given))
         if wanted is None:
             continue
-        wrong = [place for place, (have, want) in enumerate(zip(given, wanted, strict=True)) if not _takes(want, have)]
-        if not wrong:
+        pairs = list(zip(given, wanted, strict=True))
+        if all(_takes(want, have) for have, want in pairs):
             return None
+        wrong = [place for place, (have, want) in enumerate(pairs) if not _takes(want, have) or _narrows(want, have)]
         if len(wrong) == 1:
-            near.setdefault(wrong[0], set()).add(_family(wanted[wrong[0]]))
+            near.setdefault(wrong[0], []).append(wanted[wrong[0]])
     if len(near) != 1:
         return None
-    ((place, families),) = near.items()
+    ((place, types),) = near.items()
+    families = {_family(kind) for kind in types}
     have = _words(given[place])
     if have is None or _family(given[place]) == "text":
         return None
@@ -1645,10 +1758,16 @@ def _wrong_argument(
     if found is None:
         return None
     column = _column_of(found, formula, schema, _family(given[place]))
-    wanted = _wanted(families)
+    wanted = _wanted(families, types)
     if not wanted:
         return None
-    subject = name if operator else _typed(formula, name)
+    subject = name if operator else (_written_name(formula, name) or name.upper())
+    held = f"{column} holds {have[1]}" if column is not None else f"gets {have[0]}"
+    if _fold(name) in ("strptime", "try_strptime"):  # it reads a text in its own format: a date as text is in another
+        already = " already" if _family(given[place]) in ("date", "date-time", "time") and column is not None else ""
+        return f"{subject} reads dates and times from text, but {held}{already}"
+    if _fold(name) == "strftime" and "text" in families:  # its format must be a text written in the formula
+        return f"{subject} needs its format as a text in quotes there, such as '%d.%m.%Y', but {held}"
     if column is not None:
         hint = f"{subject} needs {wanted}, but {column} holds {have[1]}"
     else:
@@ -1659,6 +1778,23 @@ def _wrong_argument(
     if "text" in families and _family(given[place]) not in ("list", "record"):
         return f"{hint}: write CAST({value} AS VARCHAR)"
     return hint
+
+
+# How wide the whole numbers of a type are, for _narrows (an unsigned type between two signed ones)
+_WIDTH = {
+    "TINYINT": 1, "UTINYINT": 1.5, "SMALLINT": 2, "USMALLINT": 2.5, "INTEGER": 3, "UINTEGER": 3.5, "BIGINT": 4,
+    "UBIGINT": 4.5, "HUGEINT": 5, "UHUGEINT": 5.5,
+}  # fmt: skip
+
+
+def _narrows(wanted: str, given: str) -> bool:
+    """Whether a number of the type ``given`` doesn't become one of the whole-number type ``wanted``
+    by itself in DuckDB: a whole number of a wider type (BIGINT for INTEGER), or a number with
+    decimal places. A number written in the formula (INTEGER_LITERAL) becomes any of them."""
+    want, have = wanted.strip().upper(), given.strip().upper()
+    if want not in _WIDTH or have.endswith("_LITERAL") or _family(have) != "number":
+        return False
+    return have not in _WIDTH or _WIDTH[have] > _WIDTH[want]
 
 
 def _in_places(variant: list[str], count: int) -> list[str] | None:
@@ -1677,15 +1813,18 @@ def _takes(wanted: str, given: str) -> bool:
     return want == "any" or (have is not None and (have == want or (have, want) == ("date", "date-time")))
 
 
-def _wanted(families: set[str | None]) -> str:
-    """What a function takes in a place, in words: "numbers", "numbers or time spans". True or false
+def _wanted(families: set[str | None], types: Sequence[str] = ()) -> str:
+    """What a function takes in a place, in words: "numbers", "numbers or time spans", "whole
+    numbers" when all its ``types`` of numbers there are whole numbers (& takes no 1.5). True or false
     values don't count beside numbers (SUM takes them), nor lists and records beside other values."""
     kinds = {kind for kind in families if kind in _IN_WORDS}
     if "number" in kinds:
         kinds.discard("truth")
     if kinds - {"list", "record"}:
         kinds -= {"list", "record"}
-    words = list(dict.fromkeys(_IN_WORDS[kind] for kind in _IN_WORDS if kind in kinds))
+    numbers = [kind.strip().upper() for kind in types if _family(kind) == "number"]
+    whole = bool(numbers) and all(_WHOLE.match(kind) for kind in numbers)
+    words = list(dict.fromkeys(("whole numbers" if whole else "numbers") if kind == "number" else _IN_WORDS[kind] for kind in _IN_WORDS if kind in kinds))
     if len(words) <= 1:
         return "".join(words)
     return ", ".join(words[:-1]) + " or " + words[-1]
@@ -1952,25 +2091,37 @@ def _nanosecond_hint(formula: str, nanos: Sequence[str]) -> str:
     )
 
 
-def _needs(what: str, function: str | None, columns: Sequence[str]) -> str:
-    """The hint of _text_hint: ``function`` (as typed) needs ``what``, but ``columns`` hold text."""
-    target = "DATE" if what == "a date" else "DOUBLE"
+def _needs(what: str, function: str | None, columns: Sequence[str], cast: str | None = "DOUBLE") -> str:
+    """The hint of _text_hint: ``function`` (as typed) needs ``what``, but ``columns`` hold text.
+    ``cast``: the type that a CAST makes the text, which the function takes (dates: DATE); None
+    when no single CAST does it."""
+    target = cast
     if not columns:
         if what == "numbers to add":
             return "+ adds numbers, but gets text: to join text use || or CONCAT(); for numbers write CAST(... AS DOUBLE)"
         subject = f"{function} gets text" if function else "a text is used"
-        return f"{subject} where {what} {'is' if what == 'a date' else 'are'} needed: write CAST(... AS {target})"
+        needed = f"{subject} where {what} {'is' if what.startswith('a ') else 'are'} needed"
+        return f"{needed}: write CAST(... AS {target})" if target else needed
     names = ["[" + name.replace("]", "]]") + "]" for name in columns]  # as a formula writes them
     subject = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
     one = len(names) == 1
     holds, its = ("holds", "its") if one else ("hold", "their")
-    kind = ("a date" if one else "dates") if what == "a date" else ("a number" if one else "numbers")
-    change = f"change {its} type to {kind} before this step, or write CAST({names[0]} AS {target})"
+    kinds = {
+        "a date": ("a date", "dates"),
+        "a date-time": ("a date-time", "date-times"),
+        "a time": ("a time", "times"),
+        "a time span": ("a time span", "time spans"),
+        "whole numbers": ("a whole number", "whole numbers"),
+    }
+    kind = kinds.get(what, ("a number", "numbers"))[0 if one else 1]
+    ways = [] if what in ("a time", "a time span") else [f"change {its} type to {kind} before this step"]  # Change type makes no times
+    ways += [f"write CAST({names[0]} AS {target})"] if target else []
+    change = ", or ".join(ways)
     if what == "numbers to add":
         return f"{subject} {holds} text: to join text use || or CONCAT(); to add numbers, {change}"
     if function:
-        return f"{function} needs {what}, but {subject} {holds} text: {change}"
-    return f"{subject} {holds} text, not {what}: {change}"
+        return f"{function} needs {what}, but {subject} {holds} text" + (f": {change}" if change else "")
+    return f"{subject} {holds} text, not {what}" + (f": {change}" if change else "")
 
 
 def _compared_texts(formula: str, texts: Sequence[str], *, numbers: bool = False) -> list[str]:
@@ -2031,16 +2182,6 @@ def _matching_open(tokens: list[Token], index: int) -> int | None:
         if depth == 0:
             return before
     return None
-
-
-def _typed(formula: str, function: str) -> str:
-    """A function of DuckDB's message as the formula writes it (EXTRACT for date_part)."""
-    names = {function, *_ALIASES.get(function, ())}
-    tokens = tokenize(formula)
-    for index, token in enumerate(tokens):
-        if token.kind == "word" and _fold(formula[token.start : token.end]) in names and _is_call(tokens, index):
-            return formula[token.start : token.end]
-    return function.upper()
 
 
 def _text_columns(formula: str, texts: Sequence[str], function: str | None) -> list[str]:

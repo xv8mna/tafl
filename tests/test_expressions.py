@@ -1105,23 +1105,43 @@ MIXED = pl.DataFrame(
         ("COALESCE([n], [Day])", "COALESCE gets a whole number and a date, which can't be mixed"),
         ("COALESCE([Day], 1.5)", "COALESCE gets a date and a number, which can't be mixed"),
         ("COALESCE([Day], true)", "COALESCE gets a date and true or false, which can't be mixed"),
-        ("[n] BETWEEN [Day] AND [Day]", "BETWEEN gets a whole number and a date, which can't be mixed"),
+        ("ISNULL([Day], 1)", "ISNULL gets a date and a whole number, which can't be mixed"),  # as the formula writes it
+        ("ifnull([Day], 1)", "ifnull gets a date and a whole number, which can't be mixed"),
         ("CASE WHEN [n] > 1 THEN [Day] ELSE 1 END", "CASE gets a whole number and a date, which can't be mixed"),
         ("IIF([n] > 1, [Day], 1)", "IIF gets a whole number and a date, which can't be mixed"),
-        ("GREATEST([Day], 5)", "GREATEST gets a date and a whole number, which can't be mixed"),
-        ("least([n], [Day])", "LEAST gets a whole number and a date, which can't be mixed"),
-        ("GREATEST([n], 1) + LEAST([Day], 5)", "the formula gets a date and a whole number, which can't be mixed"),
+        ("IF([n] > 1, [Day], 1)", "IF gets a whole number and a date, which can't be mixed"),
+        ("COALESCE([Day], 1) + ISNULL([n], 1)", "the formula gets a date and a whole number, which can't be mixed"),
     ],
 )
 def test_values_of_two_types_that_cant_be_mixed_say_which_they_are(formula, message):
     """COALESCE([Day], 1) stopped with DuckDB's words: "Cannot mix values of type DATE and
-    INTEGER_LITERAL in COALESCE operator - an explicit cast is required"; GREATEST and LEAST with
-    "Cannot combine types of DATE and INTEGER_LITERAL", which doesn't name the function."""
+    INTEGER_LITERAL in COALESCE operator - an explicit cast is required". As text, any value can be
+    the value of COALESCE, CASE or IIF."""
     with pytest.raises(ActionError) as raised:
         expressions.evaluate(MIXED, formula)
     assert str(raised.value) == (
         f"Formula error: {message}: write its values in one type (CAST(... AS VARCHAR) makes any value text)\nFormula: {formula}"
     )
+
+
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("[n] BETWEEN [Day] AND [Day]", "BETWEEN gets a whole number and a date, which can't be compared"),
+        ("GREATEST([Day], 5)", "GREATEST gets a date and a whole number, which can't be compared"),
+        ("least([n], [Day])", "least gets a whole number and a date, which can't be compared"),
+        ("GREATEST([n], 1) + LEAST([Day], 5)", "the formula gets a date and a whole number, which can't be compared"),
+    ],
+)
+def test_values_of_two_types_that_cant_be_compared_say_which_they_are(formula, message):
+    """BETWEEN, GREATEST and LEAST compare their values: as text (the CAST that the message of
+    COALESCE names) they would be compared as texts, '10' < '9', and keep other rows without a
+    word. GREATEST and LEAST stopped with "Cannot combine types of DATE and INTEGER_LITERAL", which
+    doesn't name the function."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(MIXED, formula)
+    assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
+    assert expressions.evaluate(MIXED, "CAST([n] AS VARCHAR) BETWEEN '10' AND '9'").to_list() == [False, True]  # as texts
 
 
 @pytest.mark.parametrize(
@@ -1302,18 +1322,26 @@ def test_the_message_of_a_function_names_a_value_only_when_it_is_sure():
     """By the variants of the function that DuckDB lists: none when one of them takes all the
     values by their kinds (DuckDB refuses them for another reason, as DECIMAL for INTEGER), when two
     values could be the wrong one, or when the formula doesn't call the function itself."""
-    schema = {"Day": pl.Date, "n": pl.Int64}
+    schema = {"Day": pl.Date, "n": pl.Int64, "b": pl.Boolean}
     one = [["INTEGER", "INTEGER"]]
     assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], one, "f([Day], 1)", schema) == (
-        "f needs numbers, but [Day] holds dates"
+        "f needs whole numbers, but [Day] holds dates"
     )
     assert expressions._wrong_argument("f", ["DATE", "DECIMAL(2,1)"], [["DATE", "INTEGER"], *one], "f([Day], 1.5)", schema) is None
     assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], [*one, ["DATE", "INTERVAL"]], "f([Day], 1)", schema) is None
     assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], one, "g([Day], 1)", schema) is None
     assert expressions._wrong_argument("f", ["DATE", "DATE"], one, "f([Day], [Day])", schema) is None  # both wrong
-    assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], one, "f([Day] + 1, 1)", schema) == (
+    assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], [["DOUBLE", "INTEGER"]], "f([Day] + 1, 1)", schema) == (
         "f gets a date where it needs numbers"
     )
+    # a BIGINT doesn't become an INTEGER by itself: [b] + [n] has no variant (DATE, INTEGER) near it
+    wider = [["BIGINT", "BIGINT"], ["DATE", "INTEGER"]]
+    assert expressions._wrong_argument("+", ["BOOLEAN", "BIGINT"], wider, "[b] + [n]", schema) == (
+        "+ needs whole numbers, but [b] holds true or false values: write CAST([b] AS INTEGER), which makes true 1 and false 0"
+    )
+    assert expressions._narrows("INTEGER", "BIGINT") and expressions._narrows("BIGINT", "DOUBLE")
+    assert not expressions._narrows("BIGINT", "INTEGER") and not expressions._narrows("INTEGER", "INTEGER_LITERAL")
+    assert not expressions._narrows("DOUBLE", "BIGINT") and not expressions._narrows("DATE", "BIGINT")
 
 
 @pytest.mark.parametrize(
@@ -1418,6 +1446,117 @@ def test_a_typed_date_is_not_the_column_date():
 )
 def test_messages_that_take_the_types_of_columns_into_account(formula, expected):
     assert _message(formula) == expected
+
+
+ADVISED = pl.DataFrame(
+    {
+        "s": ["abc", "defg"],
+        "Name": ["2", "3"],
+        "f": [1.25, 2.5],
+        "n": [1, 2],
+        "b": [True, False],
+        "Day": [dt.date(2025, 1, 31), None],
+        "When": [dt.datetime(2025, 1, 1, 8), None],
+        "T": [dt.time(8), None],
+        "Ls": [["1", "2"], ["x"]],
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("formula", "message", "advised"),
+    [
+        ("LEFT([s], [Name])", "LEFT needs whole numbers, but [Name] holds text: change its type to a whole number before this "
+         "step, or write CAST([Name] AS BIGINT)", "LEFT([s], CAST([Name] AS BIGINT))"),
+        ("REPEAT('a', [Name])", "REPEAT needs whole numbers, but [Name] holds text: change its type to a whole number before "
+         "this step, or write CAST([Name] AS BIGINT)", "REPEAT('a', CAST([Name] AS BIGINT))"),
+        ("ROUND([f], [Name])", "ROUND needs whole numbers, but [Name] holds text: change its type to a whole number before this "
+         "step, or write CAST([Name] AS INTEGER)", "ROUND([f], CAST([Name] AS INTEGER))"),  # not BIGINT: no such ROUND
+        ("LPAD([s], [Name], '0')", "LPAD needs whole numbers, but [Name] holds text: change its type to a whole number before "
+         "this step, or write CAST([Name] AS INTEGER)", "LPAD([s], CAST([Name] AS INTEGER), '0')"),
+        ("SUBSTRING([s], [Name], [Name])", "SUBSTRING needs whole numbers, but [Name] holds text: change its type to a whole "
+         "number before this step, or write CAST([Name] AS BIGINT)", "SUBSTRING([s], CAST([Name] AS BIGINT), CAST([Name] AS BIGINT))"),
+        ("ROUND([Name], 2)", "ROUND needs numbers, but [Name] holds text: change its type to a number before this step, or write "
+         "CAST([Name] AS DOUBLE)", "ROUND(CAST([Name] AS DOUBLE), 2)"),
+        ("[b] + [n]", "+ needs numbers, but [b] holds true or false values: write CAST([b] AS INTEGER), which makes true 1 and "
+         "false 0", "CAST([b] AS INTEGER) + [n]"),  # not "or dates": DATE + INTEGER takes no BIGINT
+        ("[b] & 3", "& needs whole numbers, but [b] holds true or false values: write CAST([b] AS INTEGER), which makes true 1 "
+         "and false 0", "CAST([b] AS INTEGER) & 3"),
+    ],
+)
+def test_the_advice_of_a_message_works(formula, message, advised):
+    """LEFT([s], [Name]) named [s] too and said "write CAST([s] AS DOUBLE)"; REPEAT and ROUND said
+    CAST AS DOUBLE, which gives no variant of them. The message names the value that is wrong, and
+    the CAST it names gives a type that the function takes."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(ADVISED, formula)
+    assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
+    expressions.evaluate(ADVISED, advised)  # works
+
+
+@pytest.mark.parametrize(
+    ("text", "formula", "message", "advised"),
+    [
+        ("09:00", "[s] > TIME '08:00:00'", "[s] holds text, not a time: write CAST([s] AS TIME)", "CAST([s] AS TIME) > TIME '08:00:00'"),
+        ("2025-01-01 09:00", "[s] > TIMESTAMP '2025-01-01 08:00:00'", "[s] holds text, not a date-time: change its type to a "
+         "date-time before this step, or write CAST([s] AS TIMESTAMP)", "CAST([s] AS TIMESTAMP) > TIMESTAMP '2025-01-01 08:00:00'"),
+        ("2 hours", "[s] > INTERVAL 1 HOUR", "[s] holds text, not a time span: write CAST([s] AS INTERVAL)",
+         "CAST([s] AS INTERVAL) > INTERVAL 1 HOUR"),
+        ("2025-01-02", "[s] > DATE '2025-01-01'", "[s] holds text, not a date: change its type to a date before this step, or "
+         "write CAST([s] AS DATE)", "CAST([s] AS DATE) > DATE '2025-01-01'"),
+    ],
+)
+def test_a_text_compared_with_a_time_or_a_date_time_says_how_to_make_it_one(text, formula, message, advised):
+    """It always said "not a date ... CAST AS DATE": a date can't be compared with a time or a time
+    span, and a date for a date-time drops its time ('2025-01-01 09:00' was not later than 08:00).
+    Change type makes no times or time spans: only the CAST is named for them."""
+    df = pl.DataFrame({"s": [text]})
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(df, formula)
+    assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
+    assert expressions.evaluate(df, advised).to_list() == [True]
+    with pytest.raises(ActionError, match=r"^Formula error: \[s\] holds texts that are not times, such as 'x', but the formula "
+                       r"uses its values as times: write TRY_CAST\(\[s\] AS TIME\), which makes such texts empty"):
+        expressions.evaluate(pl.DataFrame({"s": ["x"]}), "CAST([s] AS TIME)")
+
+
+def test_a_time_with_nanoseconds_minus_a_date_gets_no_hint_that_fails():
+    """The hint for times with nanoseconds said "write CAST([N] AS TIME)" also for [N] - DATE ...,
+    which no time can do."""
+    df = pl.DataFrame({"N": pl.Series([8 * 3600 * 10**9 + 1], dtype=pl.Int64).cast(pl.Time)})
+    with pytest.raises(ActionError, match=r"^Formula error: No function matches the given name and argument types '-\(TIME_NS, DATE\)'"):
+        expressions.evaluate(df, "[N] - DATE '2025-01-01'")
+    with pytest.raises(ActionError, match=r"^Formula error: \[N\] holds times with nanoseconds, .* write CAST\(\[N\] AS TIME\)"):
+        expressions.evaluate(df, "[N] - INTERVAL 1 HOUR")
+    assert expressions.evaluate(df, "CAST([N] AS TIME) - INTERVAL 1 HOUR").to_list() == [dt.time(7, 0)]
+
+
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("STRPTIME([Day], '%d.%m.%Y')", "STRPTIME reads dates and times from text, but [Day] holds dates already"),
+        ("STRPTIME([When], '%d.%m.%Y')", "STRPTIME reads dates and times from text, but [When] holds date-times already"),
+        ("STRPTIME([T], '%H')", "STRPTIME reads dates and times from text, but [T] holds times already"),
+        ("STRPTIME([n], '%Y')", "STRPTIME reads dates and times from text, but [n] holds whole numbers"),
+        ("STRFTIME([Day], [n])", "STRFTIME needs its format as a text in quotes there, such as '%d.%m.%Y', but [n] holds whole "
+         "numbers"),
+        ("LIST_SUM([Ls])", "LIST_SUM needs numbers in its list, but the list holds text"),  # DuckDB names SUM
+        ("list_avg([Ls])", "list_avg needs numbers in its list, but the list holds text"),
+        ("[Day] = '2025-02-30'", "'2025-02-30' is not a date, but the formula needs a date there"),
+        ("[When] = '2025-13-01'", "'2025-13-01' is not a date-time, but the formula needs a date-time there"),
+        ("(SELECT CAST(x AS DATE) FROM (SELECT 5 AS x))", "a whole number can't become a date"),  # x: no column of the table
+        ("(SELECT CAST(y AS INTEGER) FROM (SELECT 'a' AS y))", "'a' is not a whole number, but the formula needs a whole number "
+         "there"),
+    ],
+)
+def test_messages_without_advice_that_fails(formula, message):
+    """STRPTIME([Day], '%d.%m.%Y') said "write CAST([Day] AS VARCHAR)", which gives 2025-01-31, a text
+    in another format; STRFTIME's format must be written in the formula; LIST_SUM([Ls]) said "SUM gets
+    text ... write CAST(... AS DOUBLE)"; a date out of range kept DuckDB's words; a column of a query
+    in the formula was named as one of the table."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(ADVISED, formula)
+    assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
 
 
 def test_a_formula_is_split_into_tokens_once(monkeypatch):
