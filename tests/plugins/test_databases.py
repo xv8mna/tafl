@@ -1623,8 +1623,8 @@ def test_sqlserver_explains_the_drivers_own_syntax_errors(registry):
 
 class _Recorder:
     """A connection that keeps the batches it is given (``sent``: all it was given; ``batches``:
-    the command's batches, without the check of the transaction at their end), with one open
-    transaction (its id 7)."""
+    the command's batches, without a check of the transaction at their end), with one open
+    transaction (its id 7) that the batches don't end."""
 
     description = (("n",),)
 
@@ -1637,10 +1637,10 @@ class _Recorder:
 
     def execute(self, sql):
         self.sent.append(sql)
-        if _counts(sql):  # the open transactions at the start and after the last batch (with the id and the marker)
+        if _counts(sql):  # the open transactions at the start and after the last batch, the check after a batch
             self.rowcount, self.row = -1, (1, 7) if sql.endswith("CURRENT_TRANSACTION_ID()") else (1,)
-            if sql.startswith("SELECT @@TRANCOUNT, "):
-                self.row = (1, None if sql.startswith("SELECT @@TRANCOUNT, NULL,") else 7, None)
+            if _checks(sql):
+                self.row = (7, 1)  # the same transaction, the marker still there
             return
         self.batches.append(sql.split(databases._TRANSACTION_CHECK.format(count=1))[0])
         self.rowcount = 1
@@ -1657,8 +1657,13 @@ class _Recorder:
 
 def _counts(sql: str) -> bool:
     """Whether ``sql`` is what a command sends for the open transactions, at its start or after its
-    last batch (no batch of the command)."""
-    return sql.endswith(("SELECT @@TRANCOUNT", "SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()")) or sql.startswith("SELECT @@TRANCOUNT, ")
+    last batch, or the check of the step's transaction after a batch (no batch of the command)."""
+    return sql.endswith(("SELECT @@TRANCOUNT", "SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()")) or _checks(sql)
+
+
+def _checks(sql: str) -> bool:
+    """Whether ``sql`` is the check of the step's transaction that follows each batch of a command."""
+    return sql.startswith("SELECT CURRENT_TRANSACTION_ID(), OBJECT_ID(N'tempdb..#tafl_step_")
 
 
 def test_sqlserver_batches_end_only_at_go_lines_outside_texts_and_comments(registry):
@@ -2676,28 +2681,29 @@ def test_sqlserver_go_with_a_repeat_count_and_a_comment(registry):
 
 
 @pytest.mark.parametrize(
-    ("sql", "checked"),
+    ("sql", "batches"),
     [
-        ("BEGIN TRAN; INSERT INTO t VALUES (1); COMMIT", [True]),
-        ("INSERT INTO t VALUES (1)\nGO 2\n-- a comment\nSELECT 1 -- no newline at the end", [True, True, True]),
-        ("CREATE PROCEDURE p AS BEGIN INSERT INTO t VALUES (1); COMMIT END\nGO\nEXEC p", [False, True]),
-        ("/* first */ CREATE OR ALTER VIEW v AS SELECT 1 AS a\nGO\nALTER TRIGGER tr ON t AFTER INSERT AS ROLLBACK", [False, False]),
-        ("create function f() returns int as begin return 1 end\nGO\nCREATE TABLE t (n int); COMMIT", [False, True]),
-        ("BEGIN TRY\n  INSERT INTO t VALUES (1)\nEND TRY\nBEGIN CATCH\n  IF @@TRANCOUNT > 0 ROLLBACK;\n  THROW;\nEND CATCH", [True]),
+        ("BEGIN TRAN; INSERT INTO t VALUES (1); COMMIT", 1),
+        ("INSERT INTO t VALUES (1)\nGO 2\n-- a comment\nSELECT 1 -- no newline at the end", 3),
+        ("CREATE PROCEDURE p AS BEGIN INSERT INTO t VALUES (1); COMMIT END\nGO\nEXEC p", 2),
+        ("/* first */ CREATE OR ALTER VIEW v AS SELECT 1 AS a\nGO\nALTER TRIGGER tr ON t AFTER INSERT AS ROLLBACK", 2),
+        ("create function f() returns int as begin return 1 end\nGO\nCREATE TABLE t (n int); COMMIT", 2),
+        ("BEGIN TRY\n  INSERT INTO t VALUES (1)\nEND TRY\nBEGIN CATCH\n  IF @@TRANCOUNT > 0 ROLLBACK;\n  THROW;\nEND CATCH", 1),
+        ("INSERT INTO t VALUES (1); COMMIT; RETURN\nGO\nSELECT 2", 2),
     ],
 )
-def test_sqlserver_commands_check_their_transaction_in_the_same_request(registry, sql, checked):
+def test_sqlserver_commands_check_their_transaction_after_each_batch(registry, sql, batches):
     """BEGIN TRAN, COMMIT and ROLLBACK are no longer refused: a script with its own BEGIN TRAN …
-    COMMIT, or a CATCH with ROLLBACK and THROW, worked in 0.6.4 and works. Each batch ends with a
-    check of the open transactions in the same request (a later one would find the new transaction
-    that the driver begins); a batch that must be alone (CREATE PROCEDURE, VIEW, …) gets none. The
-    count at the start, and after the last batch, comes from the server."""
+    COMMIT, or a CATCH with ROLLBACK and THROW, worked in 0.6.4 and works. Each batch is sent as it
+    is, also one that must be alone (CREATE PROCEDURE, VIEW, …), and a request of its own after it
+    checks the step's transaction (a check appended to the batch was skipped by a RETURN). The count
+    at the start, and after the last batch, comes from the server."""
     conn = _Recorder()
     registry.connectors["sqlserver"].run_script(conn, sql)
-    commands = [sent for sent in conn.sent if not _counts(sent)]
-    assert [command.endswith(databases._transaction_check(1, 7)) for command in commands] == checked
-    assert conn.sent[0].endswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()")
-    assert conn.sent[-1].startswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID(), OBJECT_ID(N'tempdb..#tafl_step_")
+    sent = conn.sent[1:-1]
+    assert len(sent) == 2 * batches and all(_checks(check) for check in sent[1::2]), sent
+    assert not any(_counts(batch) or databases._TRANSACTION_ENDED in batch for batch in sent[0::2])
+    assert conn.sent[0].endswith("SELECT @@TRANCOUNT, CURRENT_TRANSACTION_ID()") and conn.sent[-1].endswith("SELECT @@TRANCOUNT")
 
 
 def test_sqlserver_commands_on_a_server_without_transaction_ids_run_as_before(registry):
@@ -2714,8 +2720,9 @@ def test_sqlserver_commands_on_a_server_without_transaction_ids_run_as_before(re
 
     conn = Older()
     assert registry.connectors["sqlserver"].run_script(conn, "INSERT INTO t VALUES (1)\nGO\nINSERT INTO t VALUES (2)") == 2
-    assert conn.sent[0] == "SELECT @@TRANCOUNT" and conn.sent[-1].startswith("SELECT @@TRANCOUNT, NULL, OBJECT_ID(")
+    assert conn.sent[0] == "SELECT @@TRANCOUNT" and conn.sent[-1].endswith("SELECT @@TRANCOUNT")
     assert [batch.strip() for batch in conn.batches] == ["INSERT INTO t VALUES (1)", "INSERT INTO t VALUES (2)"]
+    assert all(sent.endswith(databases._TRANSACTION_CHECK.format(count=1)) for sent in conn.sent[1:-1])  # checked in the batch
     with pytest.raises(RuntimeError, match="Divide by zero"):  # the connector's own error: the step turns it into a message
         registry.connectors["sqlserver"].run_script(Older(), "DELETE FROM t; COMMIT; SELECT 1/0")
 

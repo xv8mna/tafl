@@ -2504,7 +2504,7 @@ def test_sqlserver_commands_run_in_one_transaction(registry):
         assert rows() == [1, 2]
         ended = r"^The command ended the transaction of the step with "
         with pytest.raises(ActionError, match=ended + r"a COMMIT that has no BEGIN TRAN of its own \(in the batch that ends in line 3\), "
-                           r"so the step stopped\. What the command changed before the COMMIT is stored, and the statements after it"):
+                           r"so the step stopped\. What the command changed before the COMMIT is stored, and so is what the statements"):
             command(f"INSERT INTO {name} VALUES (7)\nCOMMIT\nINSERT INTO {name} VALUES (8)\nGO\nINSERT INTO {name} VALUES (9)")
         assert rows() == [1, 2, 7, 8]  # as the message says; the next batch didn't run
         rollback = ended + r"a ROLLBACK \(in the batch that ends in line 1\), so the step stopped\. A ROLLBACK ends every open transaction, also"
@@ -2513,10 +2513,9 @@ def test_sqlserver_commands_run_in_one_transaction(registry):
         assert rows() == [1, 2, 7, 8, 11]  # 10 was rolled back, 11 ran without a transaction
         with pytest.raises(ActionError, match=rollback):  # its own BEGIN TRAN: the ROLLBACK ends the step's transaction too
             command(f"BEGIN TRAN; INSERT INTO {name} VALUES (14); ROLLBACK;")
-        either = ended + r"a COMMIT or ROLLBACK \(in the batch that ends in line 1\), so the step stopped\. A COMMIT without a BEGIN TRAN"
-        with pytest.raises(ActionError, match=either):  # which one ran can't be read from the command
+        with pytest.raises(ActionError, match=rollback):  # the step's transaction tells which one ran
             command(f"BEGIN TRAN; INSERT INTO {name} VALUES (15); IF (SELECT COUNT(*) FROM {name}) > 0 ROLLBACK ELSE COMMIT;")
-        with pytest.raises(ActionError, match=either):  # a CATCH with ROLLBACK and no THROW
+        with pytest.raises(ActionError, match=rollback):  # a CATCH with ROLLBACK and no THROW
             command(f"BEGIN TRY BEGIN TRAN; INSERT INTO {name} VALUES (16); SELECT 1/0; COMMIT; END TRY "
                     "BEGIN CATCH IF @@TRANCOUNT > 0 ROLLBACK; END CATCH")  # fmt: skip
         assert rows() == [1, 2, 7, 8, 11]  # none of them is stored
@@ -2646,42 +2645,60 @@ def test_sqlserver_a_command_stopped_after_a_commit_leaves_no_table_of_its_own(r
 
 
 @_SQLSERVER
-def test_sqlserver_a_command_that_begins_a_transaction_after_ending_the_steps_says_what_is_stored(registry):
-    """A COMMIT followed by a BEGIN TRAN in one batch passed the check of the open transactions: the
-    command ended "ok", and the step committed the transaction that the command began; with a second
-    BEGIN TRAN the message said that all changes were undone, but what came before the COMMIT was
-    stored. The check at the end of each batch also compares the id of the transaction, and the
-    message says what is stored (a ROLLBACK undid what came before it). A command that keeps to its
-    own transactions runs as before."""
+def test_sqlserver_a_command_that_ends_the_steps_transaction_stops_after_that_batch(registry):
+    """The check of the step's transaction was appended to each batch, so a RETURN skipped it: COMMIT;
+    RETURN ended "ok" (the same command without RETURN stopped), a later batch then stopped with a
+    message about a BEGIN TRAN that the command doesn't have, and what it changed was undone; COMMIT;
+    BEGIN TRAN; INSERT; RETURN ended "ok", and the step committed the command's own transaction. The
+    check runs after each batch in a request of its own: a COMMIT or ROLLBACK that ends the step's
+    transaction stops the step after that batch, with or without RETURN, and the message says what is
+    stored (a transaction of its own that the batch began after it is undone). Commands that keep to
+    their own transactions run as before."""
     ctx, name = _sqlserver()
     ins = f"INSERT INTO {name} VALUES"
-    began = (
-        r"^The command ended the transaction of the step with a {} and then began a transaction of its own \(BEGIN TRAN\)"
-        r"{}, so the step stopped\. {}"
+    committed = (
+        r"^The command ended the transaction of the step with a COMMIT that has no BEGIN TRAN of its own \(in the batch that "
+        r"ends in line 1\), so the step stopped\. What the command changed before the COMMIT is stored, and so is what the "
+        r"statements after it in that batch changed, except in a transaction that they began \(BEGIN TRAN\) and didn't commit: "
+        r"that is undone\. Tafl runs the command in one transaction"
     )
-    after = r"[^.]*except in a transaction that they began \(BEGIN TRAN\) and didn't commit: that is undone\. Tafl runs"
-    committed = r"What the command changed up to the COMMIT is stored, and so is what the statements after it changed, " + after
-    rolled_back = r"The ROLLBACK undid what the command changed before it\. What the statements after it changed is stored, " + after
-    batch_1 = r" \(in the batch that ends in line 1\)"
-    stops = [  # the command, its message, what is stored
-        (f"{ins} (1); COMMIT; BEGIN TRAN; {ins} (2)", began.format("COMMIT", batch_1, committed), [1]),
-        (f"{ins} (1); COMMIT; {ins} (2); BEGIN TRAN; {ins} (3);", began.format("COMMIT", batch_1, committed), [1, 2]),
-        (f"{ins} (1); ROLLBACK; {ins} (2); BEGIN TRAN; {ins} (3);", began.format("ROLLBACK", batch_1, rolled_back), [2]),
-        (f"{ins} (1); COMMIT; BEGIN TRAN; BEGIN TRAN;", began.format("COMMIT", batch_1, committed), [1]),
-        (f"{ins} (1); COMMIT; BEGIN TRAN\nGO\n{ins} (2)", began.format("COMMIT", r" \(in the batch that ends in line 1\)", committed), [1]),
-        (f"{ins} (1); COMMIT; BEGIN TRAN; BEGIN TRAN; {ins} (2); RETURN", began.format("COMMIT", "", committed), [1]),  # RETURN: no check
+    rolled_back = (
+        r"^The command ended the transaction of the step with a ROLLBACK \(in the batch that ends in line 1\), so the step "
+        r"stopped\. A ROLLBACK ends every open transaction, also the step's, and undoes what the command changed in it up to "
+        r"there\. What the statements after it in that batch changed is stored, except in a transaction that they began"
+    )
+    stops = [  # the command, its message, what is stored (0 was there before)
+        (f"{ins} (1); COMMIT; RETURN", committed, [0, 1]),  # as without RETURN
+        (f"{ins} (1); COMMIT", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; RETURN\nGO\n{ins} (2)", committed, [0, 1]),  # the next batch doesn't run
+        (f"{ins} (1); COMMIT; RETURN\nGO\n{ins} (2); SELECT 1/0", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; RETURN\nGO\nSELECT 1/0", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; RETURN\nGO\n{ins} (2); COMMIT", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; RETURN\nGO\nBEGIN TRAN; {ins} (2)", committed, [0, 1]),
+        (f"{ins} (1); ROLLBACK; RETURN", rolled_back, [0]),
+        (f"{ins} (1); ROLLBACK; RETURN\nGO\n{ins} (2)", rolled_back, [0]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN; {ins} (2); RETURN", committed, [0, 1]),  # its own transaction is undone
+        (f"IF 1 = 1 BEGIN {ins} (1); COMMIT; RETURN END; {ins} (9)", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN; {ins} (2)", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; {ins} (2); BEGIN TRAN; {ins} (3);", committed, [0, 1, 2]),  # 2 ran without a transaction
+        (f"{ins} (1); ROLLBACK; {ins} (2); BEGIN TRAN; {ins} (3);", rolled_back, [0, 2]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN; BEGIN TRAN;", committed, [0, 1]),
+        (f"{ins} (1); COMMIT; BEGIN TRAN\nGO\n{ins} (2)", committed, [0, 1]),
+        (f"{ins} (1); RETURN\nGO\n{ins} (2); SELECT 1/0", r"^Divide by zero error encountered\.$", [0]),  # as before
     ]
     runs = [  # commands that keep to their own transactions: stored as before
-        (f"BEGIN TRAN; {ins} (1); COMMIT", [1]),
-        (f"SAVE TRAN part; {ins} (1); ROLLBACK TRAN part; {ins} (2)", [2]),
-        (f"BEGIN TRY BEGIN TRAN; {ins} (1); COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT > 1 ROLLBACK; THROW; END CATCH\nGO\n{ins} (2)", [1, 2]),
-        (f"{ins} (1)\nGO 2", [1, 1]),
+        (f"{ins} (1); RETURN", [0, 1]),
+        (f"BEGIN TRAN; {ins} (1); COMMIT", [0, 1]),
+        (f"SAVE TRAN part; {ins} (1); ROLLBACK TRAN part; {ins} (2)", [0, 2]),
+        (f"BEGIN TRY BEGIN TRAN; {ins} (1); COMMIT; END TRY BEGIN CATCH IF @@TRANCOUNT > 1 ROLLBACK; THROW; END CATCH\nGO\n{ins} (2)", [0, 1, 2]),
+        (f"{ins} (1)\nGO 2", [0, 1, 1]),
     ]
 
     def run(sql):
         with ctx.database("server") as db:
             db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
             db.execute(f"CREATE TABLE {name} (N int)")
+            db.execute(f"INSERT INTO {name} VALUES (0)")
         registry.actions["db.command"](DATA, {"connection": "server", "sql": sql}, ctx)
 
     def stored():
