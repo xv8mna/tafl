@@ -18,12 +18,12 @@ from tafl.api.parameters import (
     PLACE,
     DateTimeText,
     Failed,
+    _fixed_all,
     as_text,
     fill_formula,
     fill_setting,
     fill_sql,
     fill_text,
-    fixed,
     formula_places,
     plain,
     unknown,
@@ -61,11 +61,13 @@ def values(project: Project, overrides: Mapping[str, str] | None = None, *, limi
     formula runs (see ``cancel.stopping_queries``) raises Cancelled."""
     given = {name.strip().lower(): value for name, value in (overrides or {}).items()}
     names = [parameter.name.strip().lower() for parameter in project.parameters]
+    texts = [given.get(names[index], parameter.value) for index, parameter in enumerate(project.parameters)]
+    fixed_values = _fixed_values([text for text in texts if not text.lstrip().startswith("=")])  # all at once
     found: dict[str, Any] = {}
     own: dict[str, Any] | None = None  # the values without the overrides, worked out when needed
     for index, parameter in enumerate(project.parameters):
-        text = given.get(names[index], parameter.value)
-        value = _value(text, found, names[index:], limit)
+        text = texts[index]
+        value = fixed_values[text] if text in fixed_values else _value(text, found, names[index:], limit)
         if isinstance(value, Failed) and given and text.lstrip().startswith("="):
             if own is None:
                 own = values(project, limit=limit)
@@ -77,10 +79,24 @@ def values(project: Project, overrides: Mapping[str, str] | None = None, *, limi
 def written(project: Project) -> dict[str, Any]:
     """``values`` with nothing worked out, for protected view: the fixed values as typed, and a
     Failed for each formula."""
+    fixed_values = _fixed_values([parameter.value for parameter in project.parameters if not parameter.value.lstrip().startswith("=")])
     return {
-        parameter.name: Failed(NOT_WORKED_OUT) if parameter.value.lstrip().startswith("=") else fixed(parameter.value)
+        parameter.name: Failed(NOT_WORKED_OUT) if parameter.value.lstrip().startswith("=") else fixed_values[parameter.value]
         for parameter in project.parameters
     }
+
+
+def _fixed_values(texts: Sequence[str]) -> dict[str, Any]:
+    """Fixed values (text -> its ``Fixed``), with one query for all the date-times with a time zone
+    among them: one each took about 1.3 ms. A date-time with digits below a microsecond is a
+    Failed: a date-time parameter keeps microseconds."""
+    found: dict[str, Any] = {}
+    for text, value in zip(texts, _fixed_all(texts), strict=True):
+        if isinstance(value.value, dt.datetime) and _below_microseconds(value.text):
+            found[text] = Failed(f"'{value.text}' has {_KEEPS}: write at most 6 digits after the seconds")
+        else:
+            found[text] = value
+    return found
 
 
 def problems(project: Project, overrides: Mapping[str, str] | None = None, *, ignore_unused: bool = False) -> list[str]:
@@ -289,10 +305,7 @@ def _texts(params: Sequence[Param], raw: Mapping[str, Any]) -> Iterator[tuple[Pa
 def _value(text: str, earlier: Mapping[str, Any], names: Sequence[str], limit: float) -> Any:
     """The value of a parameter; ``names`` are its own (folded) name and those below it."""
     if not text.lstrip().startswith("="):
-        value = fixed(text)
-        if isinstance(value.value, dt.datetime) and _below_microseconds(value.text):
-            return Failed(f"'{value.text}' has {_KEEPS}: write at most 6 digits after the seconds")
-        return value
+        return _fixed_values([text])[text]
     formula = text.lstrip()[1:]
     above = {name.strip().lower() for name in earlier}
     for _start, _end, name, _place in formula_places(formula):

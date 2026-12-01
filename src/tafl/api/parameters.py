@@ -114,6 +114,24 @@ def typed(text: str) -> Any:
     a clock change repeats apart (see ``expressions.moment``): one with a time zone keeps its
     moment (0 for the first of the two), one without is the second, as formulas read it (1). A
     date-time whose local time is before the year 1 or after 9999 stays text."""
+    return _typed_all([text])[0]
+
+
+def _typed_all(texts: Sequence[str]) -> list[Any]:
+    """``typed`` of several texts, with one query for the local times of all the date-times with a
+    time zone among them (see ``expressions._local_times``)."""
+    found = [_read(text) for text in texts]
+    stamps = [value for value in found if isinstance(value, dt.datetime)]
+    if not stamps:
+        return found
+    from .expressions import _local_times  # this PC's local time, as formulas read it
+
+    local = iter(_local_times(stamps))
+    return [_local_or_text(next(local), text) if isinstance(value, dt.datetime) else value for value, text in zip(found, texts, strict=True)]
+
+
+def _read(text: str) -> Any:
+    """``typed`` without the local time: a date-time as written, with its time zone if it has one."""
     value = text.strip()
     if _INTEGER.fullmatch(value):
         return int(value)
@@ -125,22 +143,25 @@ def typed(text: str) -> Any:
         pass
     if "T" in value or " " in value:
         try:
-            stamp = dt.datetime.fromisoformat(value)
+            return dt.datetime.fromisoformat(value)
         except ValueError:
             pass
-        else:
-            from .expressions import _local_time  # this PC's local time, as formulas read it
-
-            local = _local_time(stamp)
-            return text if local is None else local
     return text
+
+
+def _local_or_text(local: dt.datetime | None, text: str) -> Any:
+    return text if local is None else local
 
 
 def fixed(text: str) -> Fixed:
     """A fixed parameter: its typed value, and its text (without the spaces around a number or
     a date; a text value as it is)."""
-    value = typed(text)
-    return Fixed(value, text if isinstance(value, str) else text.strip())
+    return _fixed_all([text])[0]
+
+
+def _fixed_all(texts: Sequence[str]) -> list[Fixed]:
+    """``fixed`` of several texts, with one query for all their date-times with a time zone."""
+    return [Fixed(value, text if isinstance(value, str) else text.strip()) for value, text in zip(_typed_all(texts), texts, strict=True)]
 
 
 def plain(value: Any) -> Any:

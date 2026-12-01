@@ -907,27 +907,48 @@ def _local_time(value: dt.datetime) -> dt.datetime | None:
     without a zone is read as formulas read it, as the second: its fold is 1 (Python's rule: for a
     time that happens once it changes nothing). None when the local time is before the year 1 or
     after 9999, which Python's date-times don't reach."""
-    if value.tzinfo is None:
-        return value.replace(fold=1)
-    try:
-        local, at, read = _connection().execute(_LOCAL, [value]).fetchone()
-    except duckdb.Error as e:  # e.g. stopped
-        raise ActionError(_first_line(e)) from None
-    try:
-        shown = _EPOCH + dt.timedelta(microseconds=local)
-    except OverflowError:
-        return None
-    return shown.replace(fold=int(at == read))  # its local time read back is a later moment: the first of two
+    return _local_times([value])[0]
 
 
-# A moment's local time, the moment, and the moment that formulas read from that local time
-_LOCAL = (
-    "SELECT epoch_us(CAST(m AS TIMESTAMP)), epoch_us(m), epoch_us(CAST(CAST(m AS TIMESTAMP) AS TIMESTAMPTZ)) "
-    "FROM (SELECT CAST(? AS TIMESTAMPTZ) AS m)"
-)
+def _local_times(values: Sequence[dt.datetime]) -> list[dt.datetime | None]:
+    """``_local_time`` of several date-times, with one query for all those with a time zone: one
+    query each took about 1.3 ms, 5 seconds for 4,000 parameters with an offset."""
+    moments = sorted({_micros(value) for value in values if value.tzinfo is not None})
+    read: dict[int, tuple[int, int]] = {}
+    if moments:
+        try:
+            read = {at: (local, back) for at, local, back in _connection().execute(_LOCAL, [moments]).fetchall()}
+        except duckdb.Error as e:  # e.g. stopped
+            raise ActionError(_first_line(e)) from None
+    found: list[dt.datetime | None] = []
+    for value in values:
+        if value.tzinfo is None:
+            found.append(value.replace(fold=1))
+            continue
+        at = _micros(value)
+        local, back = read[at]
+        try:
+            shown = _EPOCH + dt.timedelta(microseconds=local)
+        except OverflowError:
+            found.append(None)
+            continue
+        found.append(shown.replace(fold=int(at == back)))  # its local time read back is a later moment: the first of two
+    return found
 
 
+def _micros(value: dt.datetime) -> int:
+    """A date-time with a time zone as microseconds since 1970 in UTC, exactly."""
+    return (value - _EPOCH_UTC) // dt.timedelta(microseconds=1)
+
+
+# Of moments in microseconds since 1970 (UTC): each one, its local time, and the moment that formulas read
+# from that local time ("at" is a word of DuckDB's)
+_LOCAL = """
+SELECT u, epoch_us(CAST(m AS TIMESTAMP)), epoch_us(CAST(CAST(m AS TIMESTAMP) AS TIMESTAMPTZ))
+FROM (SELECT u, make_timestamptz(u) AS m FROM (SELECT unnest(?::BIGINT[]) AS u))
+"""
 _EPOCH = dt.datetime(1970, 1, 1)
+_EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 # The two moments of a local time (see _passes): DuckDB's reading, and the one before it whose local
 # time is the same, a clock change earlier (the offset 6 hours before minus the one at that moment)
 _PASSES = """

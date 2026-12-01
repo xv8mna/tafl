@@ -1029,3 +1029,27 @@ def test_a_formula_date_time_with_digits_below_a_microsecond_has_an_error():
     )
     assert value("=CAST(TIMESTAMP_NS '2026-10-25 08:30:00.123456789' AS TIMESTAMP)") == dt.datetime(2026, 10, 25, 8, 30, 0, 123456)
     assert value("=TIMESTAMP_NS '2026-10-25 08:30:00.123456'") == dt.datetime(2026, 10, 25, 8, 30, 0, 123456)
+
+
+def test_the_local_times_of_fixed_values_with_an_offset_are_worked_out_together(monkeypatch, pc_zone):
+    """In one query: one each took about 1.3 ms, 5 seconds for 4,000. The values are the same."""
+    pc_zone("Europe/Berlin")
+    calls = []
+    each = expressions._local_times
+    monkeypatch.setattr(expressions, "_local_times", lambda stamps: calls.append(len(stamps)) or each(stamps))
+    project = Project(
+        parameters=[
+            *(Parameter(f"P{i}", f"2026-07-{1 + i % 28:02d} 10:00+00:00") for i in range(100)),
+            Parameter("Day", "2026-10-25 02:30"),
+            Parameter("Same", "2026-07-01 10:00+00:00"),
+            Parameter("Formula", "={P0} + INTERVAL 1 HOUR"),
+        ]
+    )
+    found = parameters.values(project)
+    assert calls == [102, 1]  # the 100 with an offset, the one without and one twice together; then the formula
+    assert found["P0"] == found["Same"] == Fixed(dt.datetime(2026, 7, 1, 12, 0), "2026-07-01 10:00+00:00")
+    assert found["P27"].value == dt.datetime(2026, 7, 28, 12, 0) and found["Day"].value.fold == 1
+    assert found["Formula"] == dt.datetime(2026, 7, 1, 13, 0)
+    calls.clear()
+    assert parameters.written(project)["P5"] == found["P5"] and calls == [102]
+    assert typed("2026-10-25 00:30+00:00").fold == 0 and typed("2026-10-25 01:30+00:00").fold == 1  # one at a time, as before
