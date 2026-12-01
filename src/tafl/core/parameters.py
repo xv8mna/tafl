@@ -27,6 +27,7 @@ from tafl.api.parameters import (
     fill_text,
     formula_places,
     plain,
+    too_long_number,
     unknown,
 )
 from tafl.api.params import Param, is_visible, resolve
@@ -212,7 +213,7 @@ def value_label(value: Any) -> str:
         return "true/false"
     if isinstance(value, int):
         return "whole number"
-    if isinstance(value, float):
+    if isinstance(value, float | Decimal):
         return "number"
     if isinstance(value, dt.datetime):
         return "date-time"
@@ -368,13 +369,16 @@ def _local_years(text: str) -> str | None:
 
 def _in_range(value: Fixed) -> Any:
     """A fixed value, or a Failed when it is a decimal number beyond decimal numbers (1.0e400
-    is infinite) or one that doesn't keep its digits (12345678901234567.25 would be
-    12345678901234568): in a formula and in SQL the value counts, and decides which rows match."""
+    is infinite), or a number of more digits than Tafl takes in (``too_long_number``): in a formula
+    and in SQL the value counts, and decides which rows match. (A number of more than 15
+    significant digits is an exact decimal, see ``typed``: only a use as a decimal number that
+    would lose some of them stops.)"""
+    if isinstance(value.value, str) and too_long_number(value.text):
+        return Failed(f"{ranges.typed_too_long(value.text)}. As text, write it with a formula: ='{value.text}'")
     if isinstance(value.value, float):
         problem = ranges.typed_float_problem(value.text, value.value, None)
-        problem = problem or ranges.typed_digits_problem(value.text, value.value, None, ".")
         if problem is not None:
-            return Failed(f"{problem}. Write it with at most 15 digits, or as text with a formula: ='{value.text}'")
+            return Failed(f"{problem}. As text, write it with a formula: ='{value.text}'")
     return value
 
 

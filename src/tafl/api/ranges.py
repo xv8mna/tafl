@@ -20,9 +20,9 @@ Replace, Aggregate, Pivot), not on every result.
 - A value that becomes a decimal number keeps its digits (a decimal number keeps every
   number of up to 15 significant digits): checked where the digits decide which rows match.
 - Exact decimals: at most 38 digits, decimal places included.
-- Numbers typed in a step's settings: at most 1,000 digits before the decimal separator and
-  1,000 after it, written out (1e400 has 401). Up to them, a number beyond every column is
-  compared exactly (1e400 is above every value).
+- Typed numbers (in a step's settings, and fixed parameters kept exactly): at most 1,000 digits
+  before the decimal separator and 1,000 after it, written out (1e400 has 401). Up to them, a
+  number beyond every column is compared exactly (1e400 is above every value).
 - Column names: no control characters other than tabs and line breaks, at most 1,000
   characters.
 - Sizes: a formula of at most 1,000,000 characters (and ``FORMULA_DEPTH`` levels), Calculate

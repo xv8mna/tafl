@@ -3,11 +3,12 @@
 
 A parameter's value is either fixed (``2026-10-01``, ``D:\\Data``, ``500``) or a formula
 (``=TODAY() - 1``) that can use the parameters above it. Fixed values get a type as on import: a
-whole number, a decimal number, a date (``2026-10-01``), a date-time (``2026-10-01 08:30``; one
-with a time zone in UTC), otherwise text; whole numbers with leading zeros (``01067``) stay
-text. A fixed value keeps the text it was written as (``Fixed``): ``2.50`` is the number 2.5 in
-a formula, but ``2.50`` in a file name. Actions get their settings with ``{Name}`` filled in
-(in the settings that are shown); they don't see the values themselves.
+whole number, a decimal number (an exact decimal with more than 15 significant digits), a date
+(``2026-10-01``), a date-time (``2026-10-01 08:30``; one with a time zone in UTC), otherwise
+text; whole numbers with leading zeros (``01067``) stay text. A fixed value keeps the text it was
+written as (``Fixed``): ``2.50`` is the number 2.5 in a formula, but ``2.50`` in a file name.
+Actions get their settings with ``{Name}`` filled in (in the settings that are shown); they
+don't see the values themselves.
 
 Where ``{Name}`` is filled in decides how:
 
@@ -41,6 +42,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import decimal
 import functools
 import math
 import re
@@ -48,6 +50,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from . import ranges
 from .errors import ActionError
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_ ]*")
@@ -55,6 +58,7 @@ PLACE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_ ]*)\}")
 _INTEGER = re.compile(r"[+-]?(0|[1-9]\d*)")
 _DECIMAL = re.compile(r"[+-]?(\d+\.\d*|\.\d+)([eE][+-]?\d+)?")
 _DOLLAR = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+_FLOAT_DIGITS = 15  # significant digits that a decimal number (float) keeps of every number
 # Besides letters, digits and the characters from U+0080 on (which SQLite and DuckDB read as
 # part of a name): a typed value next to one would join it (? starts a numbered parameter)
 _JOINING = "_.$@#:?'\"`[]{}"
@@ -108,12 +112,16 @@ class DateTimeText(str):
 
 def typed(text: str) -> Any:
     """The value of a fixed parameter: a number, a date, a date-time or the text itself. A
-    date-time with a time zone (``2026-10-01 08:30+02:00``) is in local time, without the zone,
-    as NOW() and date-times with a time zone are in formulas, by the same zone rules (they know
-    the clock changes of past years). A date-time's ``fold`` tells the two moments of a time that
-    a clock change repeats apart (see ``expressions.moment``): one with a time zone keeps its
-    moment (0 for the first of the two), one without is the second, as formulas read it (1). A
-    date-time whose local time is before the year 1 or after 9999 stays text."""
+    number with decimal places is a decimal number (float), or an exact decimal (Decimal) when
+    it has more than 15 significant digits, which a decimal number doesn't always keep
+    (12345678901234567.25). A whole number or an exact decimal of more digits than Tafl takes in
+    (``too_long_number``) stays text. A date-time with a time zone (``2026-10-01 08:30+02:00``) is
+    in local time, without the zone, as NOW() and date-times with a time zone are in formulas, by
+    the same zone rules (they know the clock changes of past years). A date-time's ``fold`` tells
+    the two moments of a time that a clock change repeats apart (see ``expressions.moment``): one
+    with a time zone keeps its moment (0 for the first of the two), one without is the second, as
+    formulas read it (1). A date-time whose local time is before the year 1 or after 9999 stays
+    text."""
     return _typed_all([text])[0]
 
 
@@ -133,10 +141,12 @@ def _typed_all(texts: Sequence[str]) -> list[Any]:
 def _read(text: str) -> Any:
     """``typed`` without the local time: a date-time as written, with its time zone if it has one."""
     value = text.strip()
+    if too_long_number(value):
+        return text
     if _INTEGER.fullmatch(value):
         return int(value)
     if _DECIMAL.fullmatch(value):
-        return float(value)
+        return decimal.Decimal(value) if len(_significant(value)) > _FLOAT_DIGITS else float(value)
     try:
         return dt.date.fromisoformat(value)
     except ValueError:
@@ -151,6 +161,24 @@ def _read(text: str) -> Any:
 
 def _local_or_text(local: dt.datetime | None, text: str) -> Any:
     return text if local is None else local
+
+
+def too_long_number(text: str) -> bool:
+    """Whether a fixed value is a whole number or an exact decimal (see ``typed``) of more digits
+    than Tafl takes in for a typed number (``ranges.TYPED_DIGITS`` before the decimal point or after
+    it, written out): it stays text, and its value is an error. 1e999999999 has a billion digits,
+    and Python reads no whole number of more than 4,300."""
+    value = text.strip()
+    if _INTEGER.fullmatch(value):
+        return len(value.lstrip("+-")) > ranges.TYPED_DIGITS
+    if _DECIMAL.fullmatch(value) and len(_significant(value)) > _FLOAT_DIGITS:
+        return ranges.too_many_digits(decimal.Decimal(value))
+    return False
+
+
+def _significant(number: str) -> str:
+    """The significant digits of a number written with a decimal point (``-0.0120e5``: 12)."""
+    return number.lstrip("+-").split("e")[0].split("E")[0].replace(".", "").strip("0")
 
 
 def fixed(text: str) -> Fixed:
@@ -179,6 +207,8 @@ def as_text(value: Any) -> str:
         return "true" if value else "false"
     if isinstance(value, float) and value.is_integer():
         return str(int(value)) if abs(value) < 1e15 else repr(value)
+    if isinstance(value, decimal.Decimal):
+        return format(value, "f")
     return "" if value is None else str(value)
 
 
@@ -193,8 +223,8 @@ def formula_literal(value: Any) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, float) and not math.isfinite(value):
         return f"'{value}'::DOUBLE"
-    if isinstance(value, int | float):
-        number = repr(value)
+    if isinstance(value, int | float | decimal.Decimal):  # an exact decimal with all its digits: DuckDB keeps them
+        number = format(value, "f") if isinstance(value, decimal.Decimal) else repr(value)
         return f"({number})" if number.startswith("-") else number
     if isinstance(value, dt.datetime):
         return f"TIMESTAMP '{value.isoformat(sep=' ')}'"
@@ -218,6 +248,8 @@ def sql_literal(value: Any) -> str:
         raise ActionError(f"SQL has no way to write {kind} ({value})")
     if isinstance(value, int | float):
         return repr(value)
+    if isinstance(value, decimal.Decimal):  # with all its digits
+        return format(value, "f")
     if isinstance(value, dt.datetime | dt.date):
         return "'" + as_text(value) + "'"
     return "'" + str(value).replace("'", "''") + "'"

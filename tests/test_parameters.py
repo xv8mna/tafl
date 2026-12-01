@@ -8,6 +8,7 @@ import re
 import sqlite3
 import threading
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
@@ -459,13 +460,12 @@ def test_problems_with_names_and_overrides():
 
 def test_a_value_that_a_decimal_number_doesnt_keep_is_an_error():
     """A parameter decides which rows match, in a formula or in SQL: a decimal number keeps about 15
-    digits, and 12345678901234567.25 became 1.2345678901234568e+16 without a word, and a formula
+    digits, and =12345678901234567.25 became 1.2345678901234568e+16 without a word, and a formula
     of 39 digits became text that the formulas using it stopped at. Both are errors now, also a
-    value beyond decimal numbers (1.0e400 was infinite)."""
+    fixed value beyond decimal numbers (1.0e400 was infinite)."""
     project = _project(
         ("Exact", "=12345678901234567.25"),
         ("Short", "=1234567890123.25"),
-        ("Fixed", "12345678901234567.25"),
         ("Plain", "0.1"),
         ("Huge", "1.0e400"),
         ("Tiny", "1.0e-400"),
@@ -480,18 +480,106 @@ def test_a_value_that_a_decimal_number_doesnt_keep_is_an_error():
         "12345678901234568. ROUND(..., 2) or fewer digits keeps it a decimal number, CAST(... AS VARCHAR) makes it text"
     )
     assert found["Short"] == 1234567890123.25 and found["Plain"] == Fixed(0.1, "0.1")
-    assert found["Fixed"] == Failed(
-        "'12345678901234567.25' has more digits than a decimal number keeps (about 15), so it would be 12345678901234568. "
-        "Write it with at most 15 digits, or as text with a formula: ='12345678901234567.25'"
-    )
     assert found["Huge"] == Failed(
-        "'1.0e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308. Write it with at most "
-        "15 digits, or as text with a formula: ='1.0e400'"
+        "'1.0e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308. As text, write it "
+        "with a formula: ='1.0e400'"
     )
     assert found["Tiny"].message.startswith("'1.0e-400' is too close to 0 for a decimal number")
     assert found["Long"].message.startswith("the result needs more than 38 digits, decimal places included")
     assert found["Wide"].message.startswith("the number 170141183460469231731687303715884105727 has 39 digits")
     assert found["Whole"] == Fixed(12345678901234567890, "12345678901234567890") and found["Text"] == "12345678901234567.25"
+
+
+def test_a_fixed_number_of_more_than_15_digits_keeps_all_of_them():
+    """A long number with decimal places, such as an id, became a decimal number and lost its last
+    digits (12345678901234567.25 was 12345678901234568 in a formula and in SQL). With more than 15
+    significant digits it is an exact decimal now: as written in texts and paths, exact in
+    formulas, SQL and typed values; only a use as a decimal number that would lose digits stops.
+    Up to 15 digits it is a decimal number, as before."""
+    assert typed("1234567890123.45") == 1234567890123.45 and isinstance(typed("1234567890123.45"), float)  # 15 digits
+    assert typed("-0.000123456789012345") == -0.000123456789012345  # 15 digits after the zeros
+    assert typed("1234567890123.450000") == 1234567890123.45  # zeros at the end don't count
+    long = typed("12345678901234.56")  # 16 digits
+    assert isinstance(long, Decimal) and long == Decimal("12345678901234.56")
+    assert typed("-1.2345678901234567e3") == Decimal("-1234.5678901234567")
+    value = fixed("12345678901234567.25")
+    assert value == Fixed(Decimal("12345678901234567.25"), "12345678901234567.25")
+    values = {"Id": value, "Neg": fixed("-12345678901234567.25")}
+    assert fill_text("out_{Id}.csv", values) == "out_12345678901234567.25.csv"
+    assert fill_formula("[x] = {Id} AND [y] = -{Neg}", values) == "[x] = 12345678901234567.25 AND [y] = -(-12345678901234567.25)"
+    assert fill_sql("SELECT * FROM t WHERE x = {Id} AND y = {Neg}", values) == (
+        "SELECT * FROM t WHERE x = 12345678901234567.25 AND y = -12345678901234567.25"
+    )
+    assert formula_literal(Decimal("1E+3")) == "1000" and sql_literal(Decimal("1E-3")) == "0.001"
+    assert parameters.value_label(value) == "number" and as_text(Decimal("1E+3")) == "1000"
+    found = parameters.values(_project(("Id", "12345678901234567.25"), ("Twice", "={Id} * 2"), ("Same", "={Id} = 12345678901234567.25")))
+    assert found["Id"] == value and found["Same"] is True
+    assert found["Twice"].message.startswith("the result 24691357802469134.5 has more digits than a decimal number keeps")
+    exact = pl.DataFrame({"x": pl.Series([Decimal("12345678901234567.25"), Decimal("12345678901234567.24")], dtype=pl.Decimal(38, 2))})
+    assert expressions.evaluate(exact, fill_formula("[x] = {Id}", values)).to_list() == [True, False]
+
+
+def test_a_long_fixed_number_in_steps(tmp_path, registry):
+    """In a step: exact against exact decimals, and a stop where a column of decimal numbers would
+    compare it with other digits."""
+    pl.DataFrame(
+        {
+            "Id": pl.Series([Decimal("12345678901234567.25"), Decimal("12345678901234567.24")], dtype=pl.Decimal(38, 2)),
+            "Net": [12345678901234568.0, 1.5],
+        }
+    ).write_parquet(tmp_path / "ids.parquet")
+    project = Project(name="Ids", parameters=[Parameter("Id", "12345678901234567.25")])
+    project.path = tmp_path / "ids.tafl"
+    exact = project.add_table("Exact")
+    project.add_step(exact, "parquet.import", {"file": "ids.parquet"}, version=3)
+    project.add_step(exact, "rows.filter", {"conditions": [{"column": "Id", "operator": "=", "value": "{Id}"}]})
+    project.add_step(exact, "rows.filter_formula", {"condition": "[Id] = {Id}"})
+    floats = project.add_table("Floats")
+    project.add_step(floats, "parquet.import", {"file": "ids.parquet"}, version=3)
+    project.add_step(floats, "rows.filter", {"conditions": [{"column": "Net", "operator": "=", "value": "{Id}"}]})
+    engine = Engine(project, registry)
+    result = engine.evaluate(exact.id)
+    assert result.ok and result.df["Id"].to_list() == [Decimal("12345678901234567.25")]
+    stopped = engine.evaluate(floats.id)
+    assert stopped.steps[1].error == (
+        "'12345678901234567.25' has more digits than a decimal number keeps (about 15), so in column 'Net' it would be "
+        "12345678901234568"
+    )
+
+
+def test_a_fixed_number_of_more_digits_than_tafl_takes_in_is_an_error():
+    """A whole number of more than 4,300 digits stopped the parameters (and their window) with
+    Python's ValueError, and an exact decimal such as 1.2345678901234567e999999999 would be written
+    with a billion digits. A typed number has at most 1,000 digits before the decimal point and
+    1,000 after it: beyond, the value stays text and is an error, with a plain message. A decimal
+    number of up to 15 digits is a float, and beyond decimal numbers an error, as before."""
+    whole, exact, small = "9" * 1000, "1.234567890123456e999", "0." + "0" * 984 + "1234567890123456"
+    found = parameters.values(
+        _project(
+            ("Whole", whole),
+            ("Exact", exact),
+            ("Small", small),
+            ("Negative", "-" + whole),
+            ("Long", whole + "9"),
+            ("Huge", "1.2345678901234567e999999999"),
+            ("Tiny", "-1.2345678901234567e-999999999"),
+            ("Places", small + "7"),
+            ("Float", "1.5e999999999"),
+        )
+    )
+    assert found["Whole"] == Fixed(int(whole), whole) and found["Negative"].value == -int(whole)
+    assert found["Exact"].value == Decimal(exact) and len(as_text(found["Exact"].value)) == 1000
+    assert found["Small"].value == Decimal(small) and len(as_text(found["Small"].value)) == 1002  # 1,000 decimal places
+    for name, text in (("Long", whole + "9"), ("Huge", "1.2345678901234567e999999999"), ("Places", small + "7")):
+        shown = text if len(text) <= 60 else text[:59] + "…"
+        assert found[name] == Failed(
+            f"'{shown}' has more digits than Tafl takes in: a typed number has at most 1,000 before the decimal separator and "
+            f"1,000 after it. As text, write it with a formula: ='{text}'"
+        )
+    assert found["Tiny"].message.startswith("'-1.2345678901234567e-999999999' has more digits than Tafl takes in")
+    assert found["Float"].message.startswith("'1.5e999999999' is too big for a decimal number")
+    assert typed("9" * 4301) == "9" * 4301 and fixed(" 1.0e999999999 ").value == float("inf")  # no ValueError, nothing written out
+    assert parameters.written(_project(("Long", "9" * 4301)))["Long"].message.startswith(f"'{'9' * 59}…' has more digits than")
 
 
 def test_a_fixed_date_time_whose_local_time_is_beyond_the_years_1_to_9999_is_an_error():
