@@ -1422,9 +1422,25 @@ def _clean_error(
     if cast and cast.group(1) == "38":  # two exact decimals whose values need more than 38 digits together
         return f"Formula error: {_TOO_LONG}\nFormula: {formula}"
     hint = _nanosecond_hint(formula, nanos) if _TIME_MIX.search(text) else _text_hint(text, raw, formula, texts)
-    if hint := hint or _not_convertible(text) or _other_types(text, raw, formula, schema or {}):
+    if not hint and not _whole_for_fine_date_times(text, formula, schema or {}):
+        hint = _not_convertible(text) or _other_types(text, raw, formula, schema or {})
+    if hint:
         return f"Formula error: {hint}\nFormula: {formula}"
     return f"Formula error: {text}\nFormula: {formula}"
+
+
+def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.DataType]) -> bool:
+    """Whether DuckDB's message is about a text that can't become a whole number (INT64), and the
+    formula names a date-time column in milliseconds or nanoseconds: DuckDB writes INT64 for a text
+    that doesn't become such a date-time too ([Ordered] > '31.12.2025'), so the message can't say
+    which it is, and DuckDB's text stays."""
+    found = _CONVERT.search(text)
+    if found is None or found.group(3) not in ("INT", "UINT"):
+        return False
+    named = {_fold(name) for name in column_names(formula)}
+    tokens = tokenize(formula)
+    named |= {_fold(formula[t.start : t.end]) for i, t in enumerate(tokens) if t.kind == "word" and not _is_call(tokens, i)}
+    return any(dtype == pl.Datetime and dtype.time_unit in ("ms", "ns") and _fold(name) in named for name, dtype in schema.items())
 
 
 def _text_hint(text: str, raw: str, formula: str, texts: Sequence[str]) -> str | None:
@@ -1578,7 +1594,7 @@ def _other_types(text: str, raw: str, formula: str, schema: Mapping[str, pl.Data
         if column is not None:
             return f"{_written(column)} holds {have[1]}, which can't become {become[1]}"
         hint = f"{have[0]} can't become {become[0]}"
-        if (listed := _in_list(formula, schema, _family(target))) is not None:  # the values of IN (...) become its type
+        if (listed := _in_list(formula, schema, _family(target), _family(source))) is not None:  # the values of IN (...) become its type
             example = _EXAMPLES.get(target.strip().upper())
             return f"{listed} holds {become[1]}, and {hint}" + (f": compare it with {example}" if example else "")
         return hint
@@ -1727,7 +1743,7 @@ def _column_of(found: list[list[int]], formula: str, schema: Mapping[str, pl.Dat
         token = tokens[places[0]]
         if token.kind in ("column", "quoted") and token.closed:
             name = by_name.get(_fold(_name(formula, token)))
-        elif token.kind == "word" and not _is_call(tokens, places[0]):
+        elif token.kind == "word" and not _is_call(tokens, places[0]) and getattr(_next(tokens, places[0]), "kind", None) != "string":
             name = by_name.get(_fold(formula[token.start : token.end]))
         else:
             continue
@@ -1740,7 +1756,10 @@ def _not_comparable(kinds: list[str], formula: str, schema: Mapping[str, pl.Data
     """For a comparison of values of two types that DuckDB doesn't compare, none of them text (see
     _text_hint): which column holds which, and with what to compare it where there is one way. None
     for times with nanoseconds or with a time zone, whose rules a short message can't give (see
-    _nanosecond_hint), and for types without words."""
+    _nanosecond_hint), and for types without words. A column is named only when exactly one
+    comparison of the formula can be the one: its sides have these two types, or one of them and a
+    value whose type isn't known here (YEAR([Day]) > [When] names [When]); a column that is only part
+    of a value ([Start] in [End] - [Start] > 30) is no side of its own."""
     if any("TIME_NS" in kind or "WITH TIME ZONE" in kind for kind in kinds):
         return None
     words = [_words(kind) for kind in kinds]
@@ -1749,37 +1768,83 @@ def _not_comparable(kinds: list[str], formula: str, schema: Mapping[str, pl.Data
         return None
     tokens = tokenize(formula)
     by_name = {_fold(name): name for name in schema}
-
-    def column(index: int | None) -> str | None:
-        token = None if index is None else tokens[index]
-        if token is not None and token.kind in ("column", "quoted") and token.closed:
-            return by_name.get(_fold(_name(formula, token)))
-        if token is not None and token.kind == "word" and not _is_call(tokens, index):
-            return by_name.get(_fold(formula[token.start : token.end]))
-        return None
-
-    pairs = set()  # (a column of one of the types, the other side: a column of the other type, or None)
+    pairs: set[tuple[str, str | None] | None] = set()  # None: a comparison that can be the one, without a column
     for index, token in enumerate(tokens):
-        if token.kind == "operator" and formula[token.start : token.end] in ("=", "==", "<>", "!=", "<", ">", "<=", ">="):
-            left, right = column(_previous(tokens, index)), column(_next_index(tokens, index))
-            kinds_of = [None if side is None else _polars_family(schema[side]) for side in (left, right)]
-            if left is not None and right is not None:
-                if sorted(kinds_of, key=str) == sorted(families, key=str):
-                    pairs.add((left, right))
-            elif left is not None or right is not None:
-                one = left if left is not None else right
-                if _polars_family(schema[one]) in families:
-                    pairs.add((one, None))
-    if len(pairs) != 1:
+        if token.kind != "operator" or formula[token.start : token.end] not in _COMPARISONS:
+            continue
+        sides = [_side(formula, tokens, index, -1, by_name), _side(formula, tokens, index, 1, by_name)]
+        held = [None if side is None else (_polars_family(schema[side[1]]) if side[0] == "column" else side[1]) for side in sides]
+        known = [family for family in held if family is not None]
+        if len(known) == 2 and sorted(known) != sorted(families):
+            continue  # a comparison of other types: not this one
+        if len(known) == 1 and known[0] not in families:
+            continue
+        columns = [side[1] for side, family in zip(sides, held, strict=True) if side is not None and side[0] == "column" and family in families]
+        if len(known) == 2 and len(columns) == 2:
+            pairs.add((columns[0], columns[1]))
+        elif columns:
+            pairs.add((columns[0], None))
+        else:
+            pairs.add(None)
+    if len(pairs) != 1 or None in pairs:
         return f"{words[0][0]} and {words[1][0]} can't be compared"
     ((one, other),) = pairs
     mine = families.index(_polars_family(schema[one]))
-    held, others = words[mine][1], words[1 - mine]
+    held_words, others = words[mine][1], words[1 - mine]
     if other is not None:
-        return f"{_written(one)} holds {held} and {_written(other)} holds {others[1]}, which can't be compared"
-    hint = f"{_written(one)} holds {held}, which can't be compared with {others[0]}"
+        return f"{_written(one)} holds {held_words} and {_written(other)} holds {others[1]}, which can't be compared"
+    hint = f"{_written(one)} holds {held_words}, which can't be compared with {others[0]}"
     example = _EXAMPLES.get(kinds[mine].strip().upper())
     return f"{hint}: compare it with {example}" if example else hint
+
+
+_COMPARISONS = ("=", "==", "<>", "!=", "<", ">", "<=", ">=")
+_BESIDE = {"and", "or", "not", "when", "then", "else", "end", "case"}  # words beside a whole value of a comparison
+_TYPED_FAMILIES = {"date": "date", "timestamp": "date-time", "timestamptz": "date-time", "time": "time"}
+
+
+def _side(formula: str, tokens: list[Token], operator: int, step: int, by_name: dict[str, str]) -> tuple[str, str] | None:
+    """The whole value before (``step`` -1) or after (+1) the comparison at ``operator``: ("column",
+    its name), or ("value", its family) for a number, a text, TRUE or FALSE and a typed value such as
+    DATE '2025-01-01'; None for an expression or anything else."""
+    near = _previous(tokens, operator) if step < 0 else _next_index(tokens, operator)
+    if near is None:
+        return None
+    first = last = near
+    token = tokens[near]
+    if token.kind == "string":  # DATE '2025-01-01' before the comparison: its word is part of the value
+        word = _previous(tokens, near)
+        if step < 0 and word is not None and tokens[word].kind == "word" and _fold(formula[tokens[word].start : tokens[word].end]) in _TYPED_FAMILIES:
+            first = word
+    elif token.kind == "word" and step > 0:
+        following = _next_index(tokens, near)
+        if following is not None and tokens[following].kind == "string":  # DATE '2025-01-01' after it
+            last = following
+    outside = _previous(tokens, first) if step < 0 else _next_index(tokens, last)
+    if outside is not None:
+        kind = tokens[outside].kind
+        text = _fold(formula[tokens[outside].start : tokens[outside].end])
+        if not (kind in ("open", "close", "comma") and (kind != "close" or step > 0) and (kind != "open" or step < 0)) and not (
+            kind == "word" and text in _BESIDE
+        ):
+            return None  # the value is an expression: [End] - [Start] > 30, [Day] > [n] + 1
+    first_token = tokens[first]
+    text = _fold(formula[first_token.start : first_token.end])
+    if first != last:  # a typed value
+        return ("value", _TYPED_FAMILIES[text]) if text in _TYPED_FAMILIES else None
+    if first_token.kind in ("column", "quoted") and first_token.closed:
+        name = by_name.get(_fold(_name(formula, first_token)))
+        return None if name is None else ("column", name)
+    if first_token.kind == "number":
+        return ("value", "number")
+    if first_token.kind == "string":
+        return ("value", "text")
+    if first_token.kind == "word" and not _is_call(tokens, first):
+        if text in ("true", "false"):
+            return ("value", "truth")
+        name = by_name.get(text)
+        return None if name is None else ("column", name)
+    return None
 
 
 # A value of a type as a formula writes it, for the types whose values a message can show so
@@ -1791,10 +1856,11 @@ _EXAMPLES = {
 }
 
 
-def _in_list(formula: str, schema: Mapping[str, pl.DataType], family: str | None) -> str | None:
+def _in_list(formula: str, schema: Mapping[str, pl.DataType], family: str | None, source: str | None = None) -> str | None:
     """The column, as a formula writes it, before IN (...) or NOT IN (...) that holds values of
-    ``family``, if the formula has one such column: DuckDB makes the values of the list values of
-    its type ([Day] IN (1, 2) makes 1 and 2 dates)."""
+    ``family``, if the formula has one such column whose list has a value of the type ``source``
+    (DuckDB's family of the values that can't become ``family``): DuckDB makes the values of the list
+    values of its type ([Day] IN (1, 2) makes 1 and 2 dates). [Ship] IN (DATE '2025-01-01') is not it."""
     tokens = tokenize(formula)
     by_name = {_fold(name): name for name in schema}
     found = set()
@@ -1812,9 +1878,33 @@ def _in_list(formula: str, schema: Mapping[str, pl.DataType], family: str | None
             name = by_name.get(_fold(formula[side.start : side.end]))
         else:
             continue
-        if name is not None and _polars_family(schema[name]) == family:
+        if name is None or _polars_family(schema[name]) != family:
+            continue
+        listed = _call_values(tokens, index)  # the values of IN (...), as those of a call
+        if any(_value_family(formula, tokens, places, schema, by_name) == source for places in listed):
             found.add(name)
     return _written(found.pop()) if len(found) == 1 else None
+
+
+def _value_family(formula: str, tokens: list[Token], places: list[int], schema: Mapping[str, pl.DataType], by_name: dict[str, str]) -> str | None:
+    """The family of a value of IN (...) written as these tokens: a number, a text, TRUE or FALSE, a typed
+    value (DATE '2025-01-01') or a column; None for anything else."""
+    if len(places) == 2 and tokens[places[0]].kind == "word" and tokens[places[1]].kind == "string":
+        return _TYPED_FAMILIES.get(_fold(formula[tokens[places[0]].start : tokens[places[0]].end]))
+    if len(places) != 1:
+        return None
+    token = tokens[places[0]]
+    text = _fold(formula[token.start : token.end])
+    if token.kind == "number":
+        return "number"
+    if token.kind == "string":
+        return "text"
+    if token.kind == "word" and text in ("true", "false"):
+        return "truth"
+    if token.kind in ("column", "quoted") and token.closed:
+        name = by_name.get(_fold(_name(formula, token)))
+        return None if name is None else _polars_family(schema[name])
+    return None
 
 
 def _polars_family(dtype: pl.DataType) -> str | None:

@@ -1339,6 +1339,87 @@ def test_messages_of_duckdb_that_stay_as_they_are(formula, start):
         expressions.evaluate(ns, "[N] > TIMETZ '12:00:00+01'")
 
 
+_MORNING = dt.datetime(2025, 1, 1, 8, 30)
+PARTS = pl.DataFrame(
+    {
+        "Amount": [150.0, 50.0],
+        "Qty": [3, 0],
+        "Start": [_MORNING, _MORNING],
+        "End": [_MORNING + dt.timedelta(days=40), _MORNING],
+        "Day": [dt.date(2025, 1, 1), dt.date(2025, 2, 1)],
+        "Ship": [dt.date(2025, 1, 1), None],
+        "Due": [dt.date(2025, 3, 1), None],
+        "Fine": pl.Series([_MORNING, None], dtype=pl.Datetime("ns")),
+        "Milli": pl.Series([_MORNING, None], dtype=pl.Datetime("ms")),
+        "n": [1, 2],
+        "Store": [1, 2],
+        "Name": ["x", "y"],
+    }
+)
+
+
+def _message(formula: str, table: pl.DataFrame = PARTS) -> str:
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(table, formula)
+    return str(raised.value).split("\nFormula:")[0].removeprefix("Formula error: ")
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        # another comparison of a column that is fine doesn't make it the one that fails
+        ("[Amount] > 100 AND [End] - [Start] > 30", "a time span and a whole number can't be compared"),
+        ("[Qty] > 0 AND [End] - [Start] > 30", "a time span and a whole number can't be compared"),
+        ("[n] > 0 AND YEAR([Day]) > DATE '2024-01-01'", "a whole number and a date can't be compared"),
+        ("[Day] > DATE '2025-01-01' AND YEAR([Day]) > DATE '2024-01-01'", "a whole number and a date can't be compared"),
+        ("[Qty] > 0 AND [Day] > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, "
+         "such as DATE '2025-12-31'"),
+        # a list of IN (...) that holds dates is not the one with a whole number
+        ("[Ship] IN (DATE '2025-01-01') OR [Due] = 0", "a whole number can't become a date"),
+        ("[Store] IN (1, 2) AND CAST(TODAY() AS INTEGER) > 0", "a date can't become a whole number"),
+        ("[Day] IN (1, 2)", "[Day] holds dates, and a whole number can't become a date: compare it with a date, such as DATE "
+         "'2025-12-31'"),
+        # a text that doesn't become a date-time in milliseconds or nanoseconds: DuckDB says INT64 for it
+        ("[Fine] = 'x'", "Could not convert string 'x' to INT64"),
+        ("[Fine] > '31.12.2025'", "Could not convert string '31.12.2025' to INT64"),
+        ("[Milli] IN ('x')", "Could not convert string 'x' to INT64"),
+        ("[Fine] = [Name]", "Could not convert string 'x' to INT64 when casting from source column Name"),
+    ],
+)
+def test_messages_name_only_the_part_that_fails(formula, expected):
+    """A message named a column of a comparison or an IN list that is right ([Amount] > 100 AND
+    [End] - [Start] > 30 said "[Amount] holds whole numbers, which can't be compared with a time
+    span"), and a date-time column in ms or ns compared with a bad text gave "'31.12.2025' is not a
+    whole number, but the formula needs a whole number there"."""
+    assert _message(formula) == expected
+    assert _message("[n] = 'x'") == "'x' is not a whole number, but the formula needs a whole number there"  # no such column
+
+
+def test_a_typed_date_is_not_the_column_date():
+    """DATE '2025-01-01' is a date written in the formula, also beside a column named Date."""
+    numbers = PARTS.with_columns(pl.Series("Date", [20250101, 20250201]))
+    assert _message("[Day] >= DATE '2025-01-01' AND [Day] + 1 > 5", numbers) == "a date and a whole number can't be compared"
+    dates = PARTS.with_columns(pl.Series("Date", [dt.date(2025, 1, 1), None]))
+    assert _message("[n] * DATE '2025-01-01'", dates) == "* gets a date where it needs numbers or time spans"
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("AGE([Day], [n])", "AGE needs dates, but [n] holds whole numbers"),  # a date where a date-time is wanted
+        ("Day > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, such as DATE "
+         "'2025-12-31'"),  # a column without brackets
+        ("[n] IN (1, 2) AND CAST(5 AS DATE) > [Day]", "a whole number can't become a date"),  # an IN list of numbers
+        ("[Name] = 'x' AND [Day] > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, "
+         "such as DATE '2025-12-31'"),  # a comparison of a column of a third type
+        ("[Store] = 1 AND [Day] > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, "
+         "such as DATE '2025-12-31'"),  # a right comparison of a column of one of the two types
+    ],
+)
+def test_messages_that_take_the_types_of_columns_into_account(formula, expected):
+    assert _message(formula) == expected
+
+
 def test_a_formula_is_split_into_tokens_once(monkeypatch):
     """The checks of a formula look at its tokens about ten times: the step of a filter of 20,000
     texts took a second more on a million rows. Each evaluate splits a formula once."""
