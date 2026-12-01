@@ -435,6 +435,59 @@ def _beyond_fifteen_digits(df: pl.DataFrame) -> dict[str, tuple[int, object]]:
     return found
 
 
+# The days that an Excel file holds the same for every program: in the 1900 date system, Excel counts
+# a day 1900-02-29 that other programs don't (they read its January and February 1900 one day
+# earlier), and xlsxwriter writes a date-time of 1900-01-01 as Excel's day 0 and one of 1900-02-28
+# after midnight as that 29th; the 1904 date system (of some workbooks made on a Mac) starts at
+# 1904-01-01. Excel shows a date before the first day as #####. The last moment is Excel's, in its
+# milliseconds: from 9999-12-31 23:59:59.999981 on, xlsxwriter's number is the day after 9999.
+_FIRST_DAY = {False: dt.date(1900, 3, 1), True: dt.date(1904, 1, 1)}
+_LAST_DAY, _LAST_TIME = dt.date(9999, 12, 31), dt.time(23, 59, 59, 999000)
+
+
+def _dates_beyond_excel(df: pl.DataFrame, date_1904: bool) -> None:
+    """Stops the export at dates and date-times that an Excel file can't hold (see ``_FIRST_DAY``),
+    in a workbook of the 1904 date system (``date_1904``) or of the 1900 one: before, they were
+    written as other days or as #####, and a date after 9999 stopped with a technical message.
+    Each column is looked at once, all at the same time (as in ``_beyond_fifteen_digits``)."""
+    first = _FIRST_DAY[date_1904]
+    columns = [(name, dtype) for name, dtype in df.schema.items() if dtype == pl.Date or isinstance(dtype, pl.Datetime)]
+    if not columns:
+        return
+
+    def outside(name: str, dtype: pl.DataType) -> pl.Expr:
+        if dtype == pl.Date:
+            return (col(name) < first) | (col(name) > _LAST_DAY)
+        day = col(name).dt.date()  # by day and time: a literal of 9999 would be beyond a column of nanoseconds
+        return (day < first) | (day > _LAST_DAY) | ((day == _LAST_DAY) & (col(name).dt.time() > _LAST_TIME))
+
+    # Working names: the column's own name could be read as a pattern
+    counts = df.select(outside(name, dtype).sum().alias(f"c{i}") for i, (name, dtype) in enumerate(columns)).row(0)
+    found = [(name, dtype, count) for (name, dtype), count in zip(columns, counts) if count]
+    if not found:
+        return
+    parts = []
+    for name, dtype, count in found[:5]:
+        example = df.select(dtypes.text_expr(col(name), dtype).filter(outside(name, dtype)).first().alias("value")).item()
+        parts.append(f"{name} has {count:,} (e.g. {example})")
+    if len(found) > 5:
+        more = len(found) - 5
+        parts.append(f"{more:,} more column{'s have' if more > 1 else ' has'} some")
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    these = "this column" if len(found) == 1 else "these columns"
+    last = f"{_LAST_DAY} {_LAST_TIME.isoformat(timespec='milliseconds')}"
+    if date_1904:
+        holds = (
+            f"This workbook holds dates from {first} to {last}, as it uses the 1904 date system "
+            "(Excel shows earlier ones as #####)"
+        )
+    else:
+        holds = f"Excel files hold dates from {first} to {last} (earlier ones are shown as ##### or as another day)"
+    raise ActionError(
+        f"{holds}. Dates outside: {listed}. To export them, change {these} to text before this step (Change type / format)"
+    )
+
+
 def _rounded_message(rounded: dict[str, tuple[int, object]]) -> str:
     """The warning about numbers that Excel rounds to 15 significant digits."""
     parts = [f"{name} has {count:,} (e.g. {example})" for name, (count, example) in rounded.items()]
@@ -480,6 +533,7 @@ def _write(df: pl.DataFrame, workbook, sheet: str, p) -> None:
     table without columns, e.g. of a folder import without files, gives an empty sheet, as the CSV
     export writes an empty file."""
     own = not isinstance(workbook, xlsxwriter.Workbook)
+    _dates_beyond_excel(df, not own and workbook.date_1904)  # a new workbook has the 1900 date system
     book = xlsxwriter.Workbook(str(workbook), xlsx.BOOK_OPTIONS) if own else workbook
     dtype_formats: dict = {pl.Date: p.date_format, pl.Datetime: p.datetime_format, pl.Duration: "[h]:mm:ss"}
     dtype_formats |= {t: p.integer_format for t in _INTEGER_TYPES}

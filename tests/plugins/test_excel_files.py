@@ -204,6 +204,98 @@ def test_a_column_name_cut_for_excel_gets_a_warning(act, tmp_path):
     assert ctx.warnings == []
 
 
+_HOLDS_1900 = "Excel files hold dates from 1900-03-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another day)"
+_TO_TEXT = "To export them, change this column to text before this step (Change type / format)"
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (dt.datetime(1850, 1, 1, 12), "1850-01-01 12:00:00"),  # Excel: #####, other programs: 1849-12-31 12:00
+        (dt.datetime(1899, 12, 31, 12), "1899-12-31 12:00:00"),  # Excel's day 0: 1900-01-00 12:00
+        (dt.datetime(1900, 1, 1, 8), "1900-01-01 08:00:00"),  # written as Excel's day 0 too
+        (dt.datetime(1900, 2, 28, 6), "1900-02-28 06:00:00"),  # Excel: 1900-02-29 06:00, a day it counts
+        (dt.datetime(1900, 2, 28, 23, 59, 59, 999999), "1900-02-28 23:59:59.999999"),
+        (dt.date(1900, 1, 1), "1900-01-01"),  # other programs: 1899-12-31
+        (dt.date(1900, 2, 28), "1900-02-28"),
+    ],
+)
+def test_dates_before_the_first_day_of_excel_files_stop_the_export(act, tmp_path, value, shown):
+    """In Excel's 1900 date system, the days before 1900-03-01 were written as other days or as
+    ##### (the ones of January and February 1900 one day apart between Excel and other programs,
+    as Excel counts a 1900-02-29), without a word. The old file stays as it was; from 1900-03-01 on,
+    each program reads the dates written."""
+    path = tmp_path / "out.xlsx"
+    act("excel.export", pl.DataFrame({"x": [1]}), {"file": str(path)})
+    before = path.read_bytes()
+    with pytest.raises(ActionError) as raised:
+        act("excel.export", pl.DataFrame({"When": [value, None]}), {"file": str(path)}, StubContext(mode="run"))
+    assert str(raised.value) == f"{_HOLDS_1900}. Dates outside: When has 1 (e.g. {shown}). {_TO_TEXT}"
+    assert path.read_bytes() == before
+    first = dt.datetime(1900, 3, 1) if isinstance(value, dt.datetime) else dt.date(1900, 3, 1)
+    act("excel.export", pl.DataFrame({"When": [first, None]}), {"file": str(path)}, StubContext(mode="run"))
+    assert openpyxl.load_workbook(path).active["A2"].value == dt.datetime(1900, 3, 1)
+
+
+def test_dates_outside_excel_files_are_counted_by_column(act, tmp_path):
+    """A date-time with a time zone counts by its local time, as it is written; a date after 9999
+    stopped with a technical message ("year must be in 1..9999")."""
+    after = pl.Series([dt.date(9999, 12, 31)]).dt.offset_by("1d")  # beyond Python's dates
+    moments = pl.Series([dt.datetime(1900, 3, 1, 3), dt.datetime(1900, 2, 28, 16), None]).dt.replace_time_zone("UTC")
+    df = pl.DataFrame(
+        {
+            "^D.*$": pl.Series([dt.date(1899, 12, 30), dt.date(2025, 1, 1)]).append(after),
+            "Late": [dt.datetime(9999, 12, 31, 23, 59, 59, 999999), None, None],
+            "New York": moments.dt.convert_time_zone("America/New_York"),  # 1900-02-28 22:00 and 11:00
+            "Tokyo": moments.dt.convert_time_zone("Asia/Tokyo"),  # 1900-03-01 12:00 and 01:00
+        }
+    )
+    with pytest.raises(ActionError) as raised:
+        act("excel.export", df, {"file": str(tmp_path / "out.xlsx")}, StubContext(mode="run"))
+    assert str(raised.value) == (
+        f"{_HOLDS_1900}. Dates outside: ^D.*$ has 2 (e.g. 1899-12-30), Late has 1 (e.g. 9999-12-31 23:59:59.999999) and "
+        "New York has 2 (e.g. 1900-02-28 22:00:00). To export them, change these columns to text before this step "
+        "(Change type / format)"
+    )
+    path = tmp_path / "tokyo.xlsx"
+    act("excel.export", df.select("Tokyo"), {"file": str(path)}, StubContext(mode="run"))
+    assert openpyxl.load_workbook(path).active["A3"].value == dt.datetime(1900, 3, 1, 1)
+    beyond = pl.DataFrame({"Day": after, "At": after.cast(pl.Datetime("us"))})
+    with pytest.raises(ActionError, match=r"Dates outside: Day has 1 \(e\.g\. \+10000-01-01\) and At has 1 \(e\.g\. \+10000-01-01 00:00:00\)\."):
+        act("excel.export", beyond, {"file": str(path)}, StubContext(mode="run"))
+    path = tmp_path / "last.xlsx"
+    act("excel.export", df.select("Late").with_columns(pl.col("Late").dt.truncate("1ms")), {"file": str(path)}, StubContext(mode="run"))
+    assert openpyxl.load_workbook(path).active["A2"].value == dt.datetime(9999, 12, 31, 23, 59, 59, 999000)
+    with pytest.raises(ActionError, match=r"Dates outside: Late has 1 \(e\.g\. 9999-12-31 23:59:59\.999999\)\. To export"):
+        act("excel.export", df.select("Late"), {"file": str(path)}, StubContext(mode="run"))  # it was the day after 9999
+    many = pl.DataFrame({f"C{i}": [dt.date(1, 1, 1)] for i in range(7)})
+    with pytest.raises(ActionError, match=r"C4 has 1 \(e\.g\. 0001-01-01\) and 2 more columns have some\. To export them"):
+        act("excel.export", many, {"file": str(tmp_path / "many.xlsx")}, StubContext(mode="run"))
+
+
+def test_a_workbook_of_the_1904_date_system_holds_dates_from_1904(act, tmp_path):
+    """A sheet written into a workbook of the 1904 date system (some made on a Mac): there,
+    Excel shows a date before 1904-01-01 as #####."""
+    path = tmp_path / "mac.xlsx"
+    book = xlsxwriter.Workbook(str(path), {"date_1904": True})
+    book.add_worksheet("Data").write("A1", "old")
+    book.close()
+    before = path.read_bytes()
+    params = {"file": str(path), "sheet": "Data", "existing": "sheet"}
+    with pytest.raises(ActionError) as raised:
+        act("excel.export", pl.DataFrame({"When": [dt.datetime(1903, 12, 31, 23, 59, 59)]}), params, StubContext(mode="run"))
+    assert str(raised.value) == (
+        "This workbook holds dates from 1904-01-01 to 9999-12-31 23:59:59.999, as it uses the 1904 date system (Excel shows "
+        f"earlier ones as #####). Dates outside: When has 1 (e.g. 1903-12-31 23:59:59). {_TO_TEXT}"
+    )
+    assert path.read_bytes() == before
+    days = pl.DataFrame({"When": [dt.datetime(1904, 1, 1), dt.datetime(1904, 1, 2, 6)], "Day": [dt.date(1904, 1, 1), dt.date(1904, 1, 2)]})
+    act("excel.export", days, params, StubContext(mode="run"))
+    book = openpyxl.load_workbook(path)
+    assert book.epoch == dt.datetime(1904, 1, 1)
+    assert [book["Data"]["A3"].value, book["Data"]["B3"].value] == [dt.datetime(1904, 1, 2, 6), dt.datetime(1904, 1, 2)]
+
+
 @pytest.mark.parametrize("existing", ["file", "sheet"])
 def test_exact_decimals_without_decimal_places_get_the_whole_number_format(act, tmp_path, existing):
     """Every exact decimal got the decimal number format, so an ID of a decimal(30, 0) from a
@@ -311,6 +403,37 @@ cells = openpyxl.load_workbook(sys.argv[1], read_only=True).active
 row = next(cells.iter_rows(min_row=2, max_row=2))
 assert [cell.value for cell in row] == list(range(4_001)) and {cell.number_format for cell in row} == {"0"}, row[:3]
 """
+
+
+_WIDE_DATES = """
+import datetime as dt
+import sys
+
+import polars as pl
+from tafl.api import ActionError
+from tafl.api.testing import StubContext
+from tafl.core import Registry
+
+registry = Registry()
+registry.load_builtin()
+df = pl.DataFrame({f"c{i}": [dt.date(2025, 1, 1), dt.date(1899, 12, 30) if i % 2 else None] for i in range(4_001)})
+try:
+    registry.actions["excel.export"](df, {"file": sys.argv[1]}, StubContext(mode="run"))
+    raise AssertionError("written")
+except ActionError as error:
+    message = str(error)
+listed = ", ".join(f"c{i} has 1 (e.g. 1899-12-30)" for i in (1, 3, 5, 7, 9))
+assert f"Dates outside: {listed} and 1,995 more columns have some. To export them" in message, message
+inside = pl.DataFrame({f"c{i}": [dt.date(2025, 1, 1), dt.date(1900, 3, 1)] for i in range(4_001)})
+registry.actions["excel.export"](inside, {"file": sys.argv[1]}, StubContext(mode="run"))
+"""
+
+
+def test_dates_outside_excel_files_are_counted_in_a_wide_table(tmp_path):
+    """4,001 columns of dates: the count looks at all of them at once (in a process of its own, so
+    that an end of the process shows as a failed test)."""
+    done = subprocess.run([sys.executable, "-c", _WIDE_DATES, str(tmp_path / "dates.xlsx")], capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-800:]}"
 
 
 def test_exact_decimals_without_decimal_places_of_a_wide_table_get_the_whole_number_format(tmp_path):
