@@ -509,3 +509,12 @@ def test_aggregate_takes_only_names_that_tafl_takes_in(act, name, problem):
     calculations = [{"function": "sum", "column": "v", "name": "Total"}, {"function": "max", "column": "v", "name": name}]
     with pytest.raises(ActionError, match=f"^Row 2: the name .* can't be used: {problem}"):
         act("calc.aggregate", df, {"group_by": ["g"], "calculations": calculations})
+
+
+def test_a_time_with_a_zone_of_24_00_stops_the_formula(act):
+    """DuckDB's TIMETZ '24:00:00+00' became an empty cell without a word, as TIME '24:00:00' did."""
+    df = pl.DataFrame({"x": [1]})
+    with pytest.raises(ActionError, match="the formula's time 24:00:00 is beyond the times of a day"):
+        act("calc.columns", df, {"columns": [{"name": "F", "formula": "CAST('24:00:00+00' AS TIMETZ)"}]})
+    out = act("calc.columns", df, {"columns": [{"name": "F", "formula": "TIMETZ '23:59:59.999999+05'"}]})
+    assert out["F"].to_list() == [dt.time(23, 59, 59, 999999)]

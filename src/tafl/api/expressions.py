@@ -744,6 +744,9 @@ def _calculate(
         elif result_type in ("TIME", "TIME_NS"):  # as numbers: DuckDB's 24:00:00 is no time of Polars' (empty, without a word)
             relation = _query(con, f"SELECT epoch_ns((\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
             day_times = True
+        elif result_type == "TIME WITH TIME ZONE":  # the same: its time of day, as Polars made it (without the offset)
+            relation = _query(con, f"SELECT epoch_ns(CAST((\n{body}\n) AS TIME)) AS value FROM {_VIEW} ORDER BY {order}", formula)
+            day_times = True
         elif result_type.startswith("TIMESTAMP WITH TIME ZONE"):  # local time: the grid shows no zones
             relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
             result_type = "TIMESTAMP"
