@@ -532,9 +532,9 @@ _SQLITE_CHANGES = [  # the column's type, values that it would change, the messa
     ("NUMERIC", pl.Series([decimal.Decimal("0.12345678901234567890")], dtype=pl.Decimal(38, 20)), _NUMERIC_CHANGES.format("NUMERIC", r"0\.12345678901234567890") + _TO_SQLITE_TEXT, "TEXT"),
     ("INTEGER", pl.Series([decimal.Decimal("1234567890123456789.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("INTEGER", r"1234567890123456789\.00") + _TO_SQLITE_TEXT, "TEXT"),
     ("BIGINT", pl.Series([decimal.Decimal("12345678901234567.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("BIGINT", r"12345678901234567\.00") + _TO_SQLITE_TEXT, "TEXT"),  # with places: through a decimal number
-    ("DECIMAL(20,0)", pl.Series([decimal.Decimal(2**63)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format(r"DECIMAL\(20,0\)", 2**63) + _TO_SQLITE_TEXT, "TEXT"),  # beyond 64 bits
-    ("FLOATING POINT", pl.Series([decimal.Decimal(10**20)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format("FLOATING POINT", 10**20) + _TO_SQLITE_TEXT, "TEXT"),  # has INT
-    ("NUMERIC", pl.Series([decimal.Decimal("100000000000000000000.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("NUMERIC", r"100000000000000000000\.00") + _TO_SQLITE_TEXT, "TEXT"),
+    ("DECIMAL(20,0)", pl.Series([decimal.Decimal(2**63), decimal.Decimal(2**63 + 1)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format(r"DECIMAL\(20,0\)", 2**63 + 1) + _TO_SQLITE_TEXT, "TEXT"),  # beyond 64 bits: a decimal number
+    ("FLOATING POINT", pl.Series([decimal.Decimal(10**20 + 1)], dtype=pl.Decimal(38, 0)), _NUMERIC_CHANGES.format("FLOATING POINT", 10**20 + 1) + _TO_SQLITE_TEXT, "TEXT"),  # has INT
+    ("NUMERIC", pl.Series([decimal.Decimal("100000000000000000001.00")], dtype=pl.Decimal(38, 2)), _NUMERIC_CHANGES.format("NUMERIC", r"100000000000000000001\.00") + _TO_SQLITE_TEXT, "TEXT"),
 ]  # fmt: skip
 _SQLITE_KEEPS = [  # the column's type, values that it keeps
     ("REAL", pl.Series([2**53, -(2**63), 10**18, 2**62, None])),  # whole numbers of a decimal number
@@ -543,6 +543,8 @@ _SQLITE_KEEPS = [  # the column's type, values that it keeps
     ("REAL", pl.Series([decimal.Decimal("0.000001234567890123456")], dtype=pl.Decimal(38, 21))),  # its decimal number written with an exponent
     ("NUMERIC", pl.Series([2**63 - 1, -(2**63), 2**53 + 1])),  # INTEGER, as they are
     ("INTEGER", pl.Series([decimal.Decimal(2**63 - 1), decimal.Decimal(-(2**63)), decimal.Decimal(10**18 + 1)], dtype=pl.Decimal(38, 0))),
+    ("NUMERIC", pl.Series([decimal.Decimal(10**20), decimal.Decimal(2**63), decimal.Decimal(-(2**64))], dtype=pl.Decimal(38, 0))),  # beyond 64 bits, a decimal number's
+    ("FLOATING POINT", pl.Series([decimal.Decimal("100000000000000000000.00"), decimal.Decimal(2**64)], dtype=pl.Decimal(38, 2))),
     ("BIGINT", pl.Series([decimal.Decimal("123456789012345.00"), decimal.Decimal("1.50")], dtype=pl.Decimal(38, 2))),  # 15 digits
     ("TEXT", pl.Series([decimal.Decimal("0.12345678901234567"), decimal.Decimal(10**20)], dtype=pl.Decimal(38, 17))),
     ("", pl.Series([decimal.Decimal("12345678901234567890.5")], dtype=pl.Decimal(38, 1))),  # no type: as text
@@ -555,10 +557,11 @@ def test_sqlite_values_that_a_column_of_numbers_would_change_stop(tmp_path, regi
     """SQLite changed values without a word: whole numbers beyond 2^53 in a REAL, FLOAT or DOUBLE column
     (2^53 + 1 became 9007199254740992), exact decimals with more digits than a decimal number gives
     back in a column of numbers (0.12345678901234567890 became 0.123456789012346), and whole numbers
-    beyond 64 bits in a NUMERIC or INTEGER column (they became decimal numbers). The column's type
-    tells how SQLite stores them (its own rules: FLOATING POINT holds INT, so it is a column of whole
-    numbers); such values stop with a message that names the column, and the column of the type it
-    advises takes them as they are. Values the column keeps are written as before, also into a
+    beyond 64 bits in a NUMERIC or INTEGER column that a decimal number doesn't hold (2^63 + 1 became
+    2^63). The column's type tells how SQLite stores them (its own rules: FLOATING POINT holds INT, so
+    it is a column of whole numbers); such values stop with a message that names the column, and the
+    column of the type it advises takes them as they are. Values the column keeps are written as
+    before (also 10^20 and 2^63 in a NUMERIC column: decimal numbers of the same value), also into a
     TEXT or BLOB column or one without a type; keys that only find rows (Update) aren't looked at."""
     path = tmp_path / "numbers.db"
     ctx = StubContext(mode="run", connections={"lite": (registry.connectors["sqlite"], {"file": str(path)})})

@@ -2342,7 +2342,8 @@ def _check_sqlite_numbers(df: pl.DataFrame, names: dict[str, str], db, table: st
     by its declared type (``_sqlite_affinity``) and turns the values written into numbers of that
     kind: a REAL column makes every number a decimal number, which holds whole numbers exactly only
     up to about 2^53 (2^53 + 1 is 9007199254740992 there, 10^18 and 2^62 stay); a NUMERIC or INTEGER
-    column keeps whole numbers of 64 bits as they are and makes other numbers decimal numbers.
+    column keeps whole numbers of 64 bits as they are and makes other numbers decimal numbers (also
+    whole numbers beyond 64 bits: 10^20 stays, 2^63 + 1 is 2^63 there).
     Exact decimals arrive as text (``prepare_frame``), which such a column turns into a number
     (``_changed_by_sqlite``). A TEXT or BLOB column, and one without a type, keep every value, and
     decimal numbers are written as they are. ``finding``: the key columns that only find rows
@@ -2437,20 +2438,19 @@ def _sqlite_affinity(declared: str) -> str:
 def _changed_by_sqlite(column: pl.Series, affinity: str) -> pl.Series | None:
     """The first exact decimal of ``column`` that a SQLite column of this affinity (REAL, NUMERIC,
     INTEGER) would change, or None. SQLite reads the text of each (1.50) as a number: a whole number
-    written without decimal places stays as it is in a NUMERIC or INTEGER column when it has 64 bits,
-    and becomes a decimal number beyond them; every other one becomes the nearest decimal number
-    (in a NUMERIC or INTEGER column a whole one of 64 bits then a whole number again), which must
-    give it back: a whole one by its value, another by its shortest text (0.1234567890123456 stays,
+    written without decimal places stays as it is in a NUMERIC or INTEGER column when it has 64 bits;
+    every other one becomes the nearest decimal number (in a NUMERIC or INTEGER column a whole one of
+    64 bits then a whole number again), which must give it back: a whole one by its value (10^20 and
+    2^63 stay, 2^63 + 1 changes), another by its shortest text (0.1234567890123456 stays,
     0.12345678901234567890 changes). Whole numbers written without decimal places are looked at all
     at once; of the others, those of up to 15 digits (with the column's decimal places) always stay,
     and so do longer ones with a fraction whose decimal number has their digits as its shortest text
     (Polars writes it as repr does); the rest are looked at one by one."""
     digits = column.to_physical()  # the digits of each value without its point, as one whole number (1.50: 150)
-    if column.dtype.scale == 0:
-        if affinity == "REAL":  # the nearest decimal number, which must be the same number (2^53 + 1 isn't)
-            changed = digits.cast(pl.Float64).cast(pl.Int128, strict=False).ne_missing(digits)
-        else:  # an INTEGER as it is, beyond 64 bits a decimal number
-            changed = ~digits.is_between(-(2**63), 2**63 - 1)
+    if column.dtype.scale == 0:  # the nearest decimal number must be the same number (2^53 + 1 isn't)
+        changed = digits.cast(pl.Float64).cast(pl.Int128, strict=False).ne_missing(digits)
+        if affinity != "REAL":  # within 64 bits an INTEGER as it is
+            changed = changed & ~digits.is_between(-(2**63), 2**63 - 1)
         found = changed.arg_true()
         return column.slice(found[0], 1) if found.len() else None
     longer = column.filter(digits.abs() >= 10**15)
@@ -2461,7 +2461,7 @@ def _changed_by_sqlite(column: pl.Series, affinity: str) -> pl.Series | None:
     doubtful = longer.filter(~(fraction & trimmed[0].eq_missing(trimmed[1])))  # with the same digits it stays
     for index, value in enumerate(doubtful.to_list()):
         if value == value.to_integral_value():
-            if (affinity != "REAL" and not -(2**63) <= value < 2**63) or float(value) != value:  # beyond 64 bits: a decimal number
+            if float(value) != value:  # written with a point (also within 64 bits), SQLite reads it as a decimal number
                 return doubtful.slice(index, 1)
         elif decimal.Decimal(repr(float(value))) != value:
             return doubtful.slice(index, 1)
