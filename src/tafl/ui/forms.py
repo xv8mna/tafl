@@ -72,6 +72,9 @@ class FormContext:
     input_frame: Callable[[], pl.DataFrame | None] = lambda: None  # the data going into the step
     input_problem: Callable[[], str] = lambda: ""  # why there is none
     tables: list[tuple[str, str]] = field(default_factory=list)  # (id, name)
+    # The id of the table that a step's setting names (by its id, or by its name in a file written by
+    # hand: Project.used_table), or None
+    used_table: Callable[[str], str | None] = lambda ref: None
     connections: list[str] = field(default_factory=list)
     project_dir: Path | None = None
     edit_connections: Callable[[], None] | None = None
@@ -971,16 +974,23 @@ class PathEditor(Editor):
 
 
 class TableEditor(Editor):
+    """The table that a step uses. A project file written by hand can name it by its name: the
+    table of that name is shown (as the step uses it; it showed as "Orders (missing)"), and the
+    setting keeps the name until another table is chosen."""
+
     def __init__(self, param: Param, ctx: FormContext, parent: QWidget | None = None) -> None:
         super().__init__(param, ctx, parent)
         self._combo = _Combo(self)
         self._combo.make_narrow()  # a long table name doesn't make the form wider than the panel
         self._combo.currentIndexChanged.connect(self.changed)
         self._value: str = ""
+        self._by_name: tuple[int, str] | None = None  # the entry of the table the setting names by its name, and that name
         self.setLayout(_row(self._combo))
         self._fill()
 
     def value(self) -> str:
+        if self._by_name is not None and self._combo.currentIndex() == self._by_name[0]:
+            return self._by_name[1]
         data = self._combo.currentData()
         return "" if data is None else str(data)
 
@@ -1000,6 +1010,10 @@ class TableEditor(Editor):
         for table_id, name in self.ctx.tables:
             self._combo.addItem(name, table_id)
         index = self._combo.findData(self._value)
+        self._by_name = None
+        if index < 0 and self._value and (used := self.ctx.used_table(self._value)) is not None:
+            index = self._combo.findData(used)
+            self._by_name = (index, self._value) if index >= 0 else None
         if index < 0 and self._value:
             self._combo.addItem(f"{self._value} (missing)", self._value)
             index = self._combo.count() - 1
@@ -1042,8 +1056,12 @@ class TablesEditor(Editor):
         self._filled = list(self.ctx.tables)
         names = dict(self.ctx.tables)
         chosen = set(self._selected)
-        for table_id in [*self._selected, *(t for t in names if t not in chosen)]:
-            item = QListWidgetItem(names.get(table_id, f"{table_id} (missing)"))
+        # A table that the setting names by its name (a project file written by hand) shows as that
+        # table, once (see TableEditor)
+        by_name = {ref: used for ref in chosen if ref not in names and (used := self.ctx.used_table(ref)) in names}
+        listed = chosen | set(by_name.values())
+        for table_id in [*self._selected, *(t for t in names if t not in listed)]:
+            item = QListWidgetItem(names.get(by_name.get(table_id, table_id), f"{table_id} (missing)"))
             item.setData(Qt.ItemDataRole.UserRole, table_id)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if table_id in chosen else Qt.CheckState.Unchecked)

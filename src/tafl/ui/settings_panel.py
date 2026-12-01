@@ -281,10 +281,18 @@ class SettingsPanel(QWidget):
         step = session.step
         input_columns = session.input_columns(step)
 
+        find = session.project.table_finder()
+
+        def used_table(ref: str) -> str | None:
+            """As the step finds the table: by its id, or by its name in a file written by hand."""
+            table = find(ref)
+            return table.id if table is not None else None
+
         def columns(source: str, values: dict) -> list[str] | None:
             if source == "input":
                 return input_columns
-            table_id = values.get(source)
+            ref = values.get(source)
+            table_id = used_table(ref) if isinstance(ref, str) and ref else None
             return session.table_columns(table_id) if table_id else None
 
         return FormContext(
@@ -292,6 +300,7 @@ class SettingsPanel(QWidget):
             input_frame=lambda: session.input_frame(step),
             input_problem=lambda: session.input_problem(step),
             tables=[(t.id, t.name) for t in session.project.tables if t.id != session.table_id],
+            used_table=used_table,
             connections=[c.name for c in session.project.connections],
             project_dir=session.project.directory,
             edit_connections=self._edit_connections,

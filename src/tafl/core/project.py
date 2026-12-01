@@ -8,7 +8,7 @@ import math
 import os
 import re
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -246,6 +246,16 @@ class Project:
         file written by hand may hold its name. A text shaped like an id finds no table by its
         name: when the table with that id is gone, the step must not use one named like the id."""
         return self.find_table(ref, by_name=_TABLE_ID.fullmatch(ref) is None)
+
+    def table_finder(self) -> Callable[[str], Table | None]:
+        """``used_table`` for many texts at once (a step can list thousands of tables): the tables
+        are looked up by id and by name in dicts, made once."""
+        by_id: dict[str, Table] = {}
+        by_name: dict[str, Table] = {}
+        for table in self.tables:  # the first of each, as find_table finds it
+            by_id.setdefault(table.id, table)
+            by_name.setdefault(table.name.lower(), table)
+        return lambda ref: by_id.get(ref) or (None if _TABLE_ID.fullmatch(ref) else by_name.get(ref.lower()))
 
     def table(self, ref: str) -> Table:
         table = self.find_table(ref)

@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QWidget
 
-from tafl.core import Project
+from tafl.core import Project, Table
 from tafl.ui import forms
 from tafl.ui.forms import MAX_LIST_ROWS, FormContext, ParamForm
 from tafl.ui.session import json_ready
@@ -294,6 +294,85 @@ def test_the_tables_list_fills_again_only_when_it_changes(qapp, registry):
     assert len(fills) > 1 and editor.value() == ["t2", "gone", "t1"]
     editor.refresh(FormContext(tables=[("t2", "Zwei")]), {})
     assert texts(editor) == ["Zwei", "gone (missing)", "t1 (missing)"]
+
+
+USED = {"t1": "t1", "t2": "t2", "Orders": "t1", "orders": "t1"}  # as Project.used_table finds them (t9: no table)
+
+
+def test_a_table_that_a_step_names_by_its_name_shows_as_that_table(qapp, registry):
+    """A project file written by hand can name the table: the step, the map and the run use it; its
+    settings showed "orders (missing)". The setting keeps the name until another table is chosen."""
+    context = FormContext(tables=[("t1", "Orders"), ("t2", "Other")], used_table=USED.get)
+    form = ParamForm(registry.actions["table.derive"].params, context)
+    editor = form.editor("table")
+    form.set_values({"table": "orders"})
+    combo = editor._combo
+    assert [combo.itemText(i) for i in range(combo.count())] == ["(choose a table)", "Orders", "Other"]
+    assert combo.currentText() == "Orders" and editor.value() == "orders"
+    form.refresh(context)  # (it reads the value back)
+    assert form.values() == {"table": "orders"}
+    combo.setCurrentIndex(2)  # another table: its id, as always
+    assert form.values() == {"table": "t2"}
+    combo.setCurrentIndex(1)
+    assert form.values() == {"table": "t1"}
+    form.set_values({"table": "t9"})  # shaped like an id: no table by that name (as the step finds none)
+    assert combo.currentText() == "t9 (missing)" and editor.value() == "t9"
+    form = ParamForm(registry.actions["table.derive"].params, FormContext(tables=[("t1", "Orders")]))
+    form.set_values({"table": "Orders"})
+    assert form.editor("table")._combo.currentText() == "Orders (missing)"  # a context that finds no table
+
+
+def test_tables_that_a_step_names_by_their_names_show_as_those_tables(qapp, registry):
+    context = FormContext(tables=[("t1", "Orders"), ("t2", "Other")], used_table=USED.get)
+    form = ParamForm(registry.actions["table.append"].params, context)
+    editor = form.editor("tables")
+    editor.set_value(["orders", "gone"])
+    assert texts(editor) == ["Orders", "gone (missing)", "Other"]  # Orders once
+    assert editor.value() == ["orders", "gone"]
+    editor._list.item(2).setCheckState(Qt.CheckState.Checked)
+    assert editor.value() == ["orders", "gone", "t2"]
+
+
+def test_a_list_of_thousands_of_tables_named_by_their_names_fills_quickly(qapp, registry):
+    """Each name is looked up once, in a dict: not a search through all tables for each."""
+    project = Project()
+    for number in range(4_000):
+        project.tables.append(Table(name=f"Table {number}", id=f"t{number + 1}"))
+    find = project.table_finder()
+    context = FormContext(tables=[(t.id, t.name) for t in project.tables], used_table=lambda ref: (t.id if (t := find(ref)) else None))
+    form = ParamForm(registry.actions["table.append"].params, context)
+    editor = form.editor("tables")
+    names = [f"table {number}" for number in range(4_000)] + [f"gone {number}" for number in range(4_000)]
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        editor.set_value(names)
+        times.append(time.perf_counter() - started)
+    assert editor._list.count() == 8_000 and editor._list.item(0).text() == "Table 0" and editor.value() == names
+    assert sorted(times)[1] < 3
+
+
+def test_the_settings_show_the_table_and_its_columns_that_a_step_names_by_its_name(window, session, registry, settle, tmp_path):
+    """The key columns of the other table were missing too: the form found no result by the name."""
+    (tmp_path / "a.csv").write_text("Id;Name\n1;x\n", encoding="utf-8")
+    project = Project(name="By name")
+    orders = project.add_table("Orders")
+    project.add_step(orders, registry.actions["csv.import"], {"file": "a.csv", "delimiter": ";"})
+    user = project.add_table("User")
+    project.add_step(user, registry.actions["csv.import"], {"file": "a.csv", "delimiter": ";"})
+    project.add_step(user, registry.actions["table.merge"], {"other": "orders", "match": [{"column": "Id", "other_column": "Id"}]})
+    assert window.open_path(project.save(tmp_path / "names.tafl"))
+    session.calculate_all(True)
+    settle(session)
+    session.select_table(session.project.tables[1].id)
+    session.select_step(session.project.tables[1].steps[1].id)
+    settle(session)
+    form = window.settings_panel.form
+    assert form.editor("other")._combo.currentText() == "Orders" and form.values()["other"] == "orders"
+    assert form.editor("columns")._columns == ["Id", "Name"]  # the other table's columns
+    form.editor("suffix").set_value(" (B)")
+    form.editor("suffix").changed.emit()  # another setting changes: the table keeps its name
+    assert session.step.params["other"] == "orders" and session.step.params["suffix"] == " (B)"
 
 
 def test_a_new_tick_moves_the_table_up_to_the_ticked_ones(qapp, registry):

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tafl.core import Project, ProjectError
+from tafl.core import Project, ProjectError, Table
 
 
 def sample_project() -> Project:
@@ -293,6 +293,19 @@ def test_a_file_with_two_tables_of_one_name_does_not_open(tmp_path):
     with pytest.raises(ProjectError, match=r"“" + "x" * 50 + r"…” \(t1\) and “" + "X" * 50 + r"…” \(t2\)"):
         Project.load(hand_written(tmp_path, "x" * 5_000, "X" * 5_000))
     assert [t.name for t in Project.load(hand_written(tmp_path, "Orders", "Orders 2", "t1")).tables] == ["Orders", "Orders 2", "t1"]
+
+
+def test_the_table_finder_finds_what_used_table_finds():
+    """By its id; else by its name in any case, unless the text looks like an id (t9 finds no table
+    named t9); the first of two (a project made in code can have them)."""
+    project = Project()
+    for name in ("Orders", "orders", "t9", "T2", "Ä", "ä", "x"):
+        project.tables.append(Table(name=name, id=f"t{len(project.tables) + 1}"))
+    project.tables.append(Table(name="Copy", id="t1"))  # an id twice
+    find = project.table_finder()
+    refs = ["t1", "t2", "t9", "T2", "ORDERS", "orders", "Orders", "ä", "Ä", "x", "X", "t10", "", "nothing", "t01"]
+    for ref in refs:
+        assert find(ref) is project.used_table(ref), ref
 
 
 def test_the_check_of_the_names_of_many_tables_takes_little_time(tmp_path):
