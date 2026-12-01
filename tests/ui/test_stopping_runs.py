@@ -634,6 +634,30 @@ def test_tables_deleted_during_a_run_leave_no_mark_when_nothing_is_calculated_af
     assert session.table_id is None and not session._recheck and not session.results
 
 
+def test_a_double_click_on_a_table_whose_id_a_new_table_got_selects_nothing(running, settle):
+    """Ids are given again: a new table gets the id of the table deleted since the run (the highest
+    id plus one), and the double-click selected it. A run line selects a table only when its id and
+    its name are the ones of the run: not a table renamed since the run either."""
+    window, session = running, running.session
+    quick, slow, last = session.project.tables
+    session.delete_table(last.id)
+    new = session.add_table(session.registry.actions["csv.import"])
+    assert new.id == last.id
+    RELEASE.set()
+    settle(session)
+    session.select_table(quick.id)
+    tree = window.run_panel.tree
+    assert [line[0] for line in lines(tree)] == ["Quick", "Slow", "Last"]
+    tree.itemDoubleClicked.emit(tree.topLevelItem(2), 0)  # Last, deleted: the new table has its id
+    assert session.table_id == quick.id
+    session.rename_table(quick.id, "Quick 2")
+    session.select_table(new.id)
+    tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)  # Quick, renamed since the run
+    assert session.table_id == new.id
+    tree.itemDoubleClicked.emit(tree.topLevelItem(1).child(1), 0)  # a step of Slow, as the run had it
+    assert session.table_id == slow.id and session.step_id == slow.steps[1].id
+
+
 def test_a_double_click_on_a_table_deleted_since_the_run_finds_no_table_named_like_its_id(running, settle):
     """Ids are t1, t2, ...: the run results looked the id up by name too. With another table named
     "T2", a double-click on the deleted t2 selected the id t2, and the window showed that other table
@@ -649,8 +673,11 @@ def test_a_double_click_on_a_table_deleted_since_the_run_finds_no_table_named_li
     assert [line[0] for line in lines(tree)] == ["Quick", "Slow", "Last"]  # as the run had them
     tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)  # Slow, deleted
     assert session.table_id == last.id
-    tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)  # Quick, named T2 now: by its id
-    assert session.table_id == quick.id and session.table is quick
+    tree.itemDoubleClicked.emit(tree.topLevelItem(0), 0)  # Quick, named T2 now: renamed since the run
+    assert session.table_id == last.id
+    session.select_table(quick.id)
+    tree.itemDoubleClicked.emit(tree.topLevelItem(2), 0)  # Last, as the run had it
+    assert session.table_id == last.id and session.table is last
 
 
 def test_a_second_run_during_a_run_changes_nothing(running, settle, tmp_path):

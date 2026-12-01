@@ -97,7 +97,7 @@ class RunPanel(QWidget):
                 top.setIcon(0, theme.status_icon("disabled"))
                 top.setForeground(1, theme.status_text_color("skipped"))
                 top.setToolTip(1, tooltip_text(f"Not calculated: it {result.skipped}"))
-                top.setData(0, Qt.ItemDataRole.UserRole, (table_id, None))
+                top.setData(0, Qt.ItemDataRole.UserRole, (table_id, None, table.name))
                 self.tree.addTopLevelItem(top)
                 continue
             steps = {s.id: (n, s) for n, s in enumerate(table.steps, start=1)}
@@ -123,7 +123,7 @@ class RunPanel(QWidget):
             top.setIcon(0, theme.status_icon("warning" if result.stopped else "ok" if ok else "error"))
             if result.stopped or (ok and warnings):
                 top.setForeground(1, theme.status_text_color("warning"))
-            top.setData(0, Qt.ItemDataRole.UserRole, (table_id, None))
+            top.setData(0, Qt.ItemDataRole.UserRole, (table_id, None, table.name))
             warned = []  # the steps with warnings: opened below
             for step_result in result.steps:
                 number, step = steps.get(step_result.step_id, (0, None))
@@ -137,7 +137,7 @@ class RunPanel(QWidget):
                     warned.append(child)
                 child.setIcon(0, theme.status_icon(status))
                 child.setToolTip(1, tooltip_text(step_result.error or text, LONG_TIP_LINES))
-                child.setData(0, Qt.ItemDataRole.UserRole, (table_id, step.id))
+                child.setData(0, Qt.ItemDataRole.UserRole, (table_id, step.id, table.name))
                 for level, message in step_result.messages:
                     if step_result.status == Status.SKIPPED and message == step_result.skip_rest:  # in its result
                         continue
@@ -151,7 +151,7 @@ class RunPanel(QWidget):
                 child.setIcon(0, theme.status_icon("pending" if index else "warning"))
                 child.setForeground(1, theme.status_text_color("skipped" if index else "warning"))
                 child.setToolTip(1, "Not run: the run was stopped before this step" if index else "The run was stopped here")
-                child.setData(0, Qt.ItemDataRole.UserRole, (table_id, step.id))
+                child.setData(0, Qt.ItemDataRole.UserRole, (table_id, step.id, table.name))
                 for level, message in [] if index else result.stopped_messages:  # e.g. how many files it moved
                     note = QTreeWidgetItem([("⚠ " if level == "warning" else "") + message, "", ""])
                     note.setForeground(0, theme.status_text_color("warning" if level == "warning" else "skipped"))
@@ -167,9 +167,11 @@ class RunPanel(QWidget):
         target = item.data(0, Qt.ItemDataRole.UserRole) or (item.parent() and item.parent().data(0, Qt.ItemDataRole.UserRole))
         if not target or not self._lines_open:
             return
-        table_id, step_id = target
-        # Deleted since the run: by its id only, not another table named like it (T3 for t3)
-        if self.session.project.find_table(table_id, by_name=False) is None:
+        table_id, step_id, name = target
+        # The table of the run: by its id only, not another table named like it (T3 for t3); and with
+        # its name of the run, as a new table can get the id of one deleted since the run
+        table = self.session.project.find_table(table_id, by_name=False)
+        if table is None or table.name != name:
             return
         self.session.select_table(table_id)
         if step_id:
