@@ -562,6 +562,42 @@ def test_time_spans_and_times_to_text_the_same_on_every_pc(act, name):
 
 
 @pytest.mark.parametrize(
+    ("fmt", "texts"),
+    [
+        ("hh:mm", ["08:30", "17:05", None]),
+        ("hh:mm:ss.000", ["08:30:15.250", "17:05:00.000", None]),
+        ("h:mm AM/PM", ["8:30 AM", "5:05 PM", None]),
+        ('hh"h"mm', ["08h30", "17h05", None]),
+        ("hh", ["08", "17", None]),
+        ("%H.%M", ["08.30", "17.05", None]),
+        ("", ["08:30:15.250", "17:05:00", None]),  # without a format: with the fractions a value has, as before
+    ],
+)
+def test_times_to_text_with_a_format(act, fmt, texts):
+    """Before, Change type ignored the format of a time column and wrote 08:30:15.250 for each one."""
+    times = pl.DataFrame({"T": [dt.time(8, 30, 15, 250000), dt.time(17, 5), None]})
+    assert change(act, times, "T", "text", fmt).to_list() == texts
+
+
+@pytest.mark.parametrize(
+    ("fmt", "problem"),
+    [
+        ("dd.mm.yyyy hh:mm", "the format 'dd.mm.yyyy hh:mm' writes a part of a date, but a time has none"),
+        ("mm", "the format 'mm' writes a part of a date, but a time has none"),  # the month: no hour before, no seconds after
+        ("dddd", "the format 'dddd' writes a part of a date, but a time has none"),
+        ("0.00", "the format '0.00' writes no part of a time"),
+        ("00000", "the format '00000' writes no part of a time"),
+    ],
+)
+def test_times_to_text_with_a_format_for_dates_stops_the_step(act, fmt, problem):
+    """As for dates: a format that can't write the values stops, also for a column without values."""
+    for values in ([dt.time(8, 30)], [None]):
+        with pytest.raises(ActionError) as raised:
+            change(act, pl.DataFrame({"T": values}, schema={"T": pl.Time}), "T", "text", fmt)
+        assert str(raised.value) == f"T: {problem}. Use codes such as hh:mm:ss, and .000 for fractions of a second"
+
+
+@pytest.mark.parametrize(
     ("values", "label"),
     [([[1, 2], None], "list"), ([{"x": 1, "y": "a"}, None], "record"), (pl.Series([object(), None], dtype=pl.Object), "object")],
 )

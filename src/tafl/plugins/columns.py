@@ -262,6 +262,8 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
             return _dates_as_text(s, fmt or "dd.mm.yyyy")
         if source == pl.Datetime:  # by default with the fractions of a second of a value that has some: .500, .000001
             return _dates_as_text(s, fmt or "%d.%m.%Y %H:%M:%S%.f")
+        if source == pl.Time and fmt:
+            return _times_as_text(s, fmt)
         if source.is_numeric():
             return dtypes.format_numbers(s, fmt, decimal)
         if source == pl.Binary:  # as hex digits, like SQL Server shows them: 0x0102FF (a fixed name, as in change_type)
@@ -368,6 +370,40 @@ def _format_check(fmt: str, dates: bool, zone: str | None) -> tuple[str, bool]:
     if texts[0] == texts[1]:  # also hh:mm for dates: 00:00 for each one
         return f"the format '{fmt}' writes no part of a date. Use codes such as dd.mm.yyyy hh:mm:ss", False
     return "", at_midnight
+
+
+# Two times of day that differ in every part that a time format writes, also in AM/PM
+_TIME_SAMPLES = pl.Series(["04:05:06.789012345", "17:16:17.891234567"]).str.to_time("%H:%M:%S%.f")
+_TIME_FORMATS: dict[str, str] = {}  # the time formats checked so far, with their problem ("" for none)
+_DATE_CODES = set("YymbBhdeaAjDFxcUWVGguwC")  # strftime's letters for parts of a date (%m is the month, %M the minutes)
+
+
+def _times_as_text(s: pl.Series, fmt: str) -> pl.Series:
+    """Times of day as text with a time format (hh:mm, hh:mm:ss.000, h:mm AM/PM). A format with a
+    part of a date (dd.mm.yyyy) stops the step, as one that writes no part of a time: a time has no
+    date, and each value would be the same text."""
+    if fmt not in _TIME_FORMATS:
+        _TIME_FORMATS[fmt] = _time_format_check(fmt)
+    if problem := _TIME_FORMATS[fmt]:
+        raise ActionError(f"{s.name}: {problem}")
+    return s.alias("value").dt.strftime(dtypes.to_strftime(fmt)).alias(s.name)  # a fixed name, as in change_type
+
+
+def _time_format_check(fmt: str) -> str:
+    """Why times can't be written with the format ``fmt``, or "" (see ``_times_as_text``)."""
+    code = dtypes.to_strftime(fmt)
+    use = "Use codes such as hh:mm:ss, and .000 for fractions of a second"
+    if any(part.lstrip("-_0^#")[:1] in _DATE_CODES for part in code.replace("%%", "").split("%")[1:]):
+        return f"the format '{fmt}' writes a part of a date, but a time has none. {use}"
+    if not _writes_date_parts(code):  # a number format such as 0.00, or one without codes (00000)
+        return f"the format '{fmt}' writes no part of a time. {use}"
+    try:
+        texts = _TIME_SAMPLES.dt.strftime(code).to_list()
+    except pl.exceptions.PolarsError:
+        return f"times can't be written with the format '{fmt}'. {use}"
+    if texts[0] == texts[1]:
+        return f"the format '{fmt}' writes no part of a time. {use}"
+    return ""
 
 
 def _writes_date_parts(code: str) -> bool:
