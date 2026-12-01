@@ -360,8 +360,8 @@ class Session(QObject):
         """The table's status: "ok", "error", "incomplete" (a step is not filled in yet),
         "waiting" (it uses a table that is incomplete), "disabled" (turned off), "skipped"
         (uses a table that is off) or "pending" (not calculated yet). A table that is gone (the map
-        shows its box a moment longer) has the status of its result, also when another table has
-        its id as a name."""
+        shows its box a moment longer) has no result: "pending", also when another table has its
+        id as a name."""
         table = self.project.find_table(table_id, by_name=False)
         if table is not None and not table.enabled:
             return "disabled"
@@ -641,6 +641,16 @@ class Session(QObject):
         self.results.update(results)
         self._recheck -= set(results)
         self._waiting.clear()
+        self._forget_gone()
+
+    def _forget_gone(self) -> None:
+        """No result and no recheck mark for a table that is gone (deleted, or the undo of a
+        Duplicate): its frames are freed. A calculation or a run that began before can report it,
+        and the map, which shows its box a moment longer, shows it as not calculated."""
+        tables = {table.id for table in self.project.tables}
+        for table_id in [table_id for table_id in self.results if table_id not in tables]:
+            del self.results[table_id]
+        self._recheck &= tables
 
     def _on_run_finished(self, outcome: tuple[dict[str, TableResult], int, float]) -> None:
         results, reload_token, self.run_seconds = outcome
@@ -654,6 +664,7 @@ class Session(QObject):
             # As after a preview: the tables that use a table whose result changed, and that were not
             # in the run, show old results now (the preview after a run of an edit finds no change)
             self._recheck |= (self.users(moved) & set(self.results)) - set(results)
+            self._forget_gone()  # (a table deleted during the run is among the changed ones)
             self.results_changed.emit()
         self.run_finished.emit(results)
         self._run_done = {}  # its frames: nothing else needs them, and no limit counts them
@@ -1307,6 +1318,7 @@ class Session(QObject):
         self._mark_changed(_contents(previous))
         if not (same_parameters and same_connections):  # any table can use them, as after set_parameters
             self._recheck |= set(self.results)
+        self._forget_gone()  # e.g. the copy that an undo of Duplicate takes back
         self._waiting.clear()
         self._set_dirty(True)
         self.structure_changed.emit()

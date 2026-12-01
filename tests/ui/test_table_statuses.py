@@ -221,8 +221,9 @@ def test_a_check_of_all_tables_that_reports_during_the_timer_of_an_edit_leaves_n
 @pytest.mark.parametrize("how", ["undo", "delete"])
 def test_the_status_of_a_table_that_is_gone_is_no_error_box(gated, settle, qtbot, tmp_path, how):
     """The map shows the box of a table that is gone until it is built again, a moment later, and
-    the table can still have a result: after Undo of a Duplicate, or from a check of all tables
-    that began before the delete. Its status must not stop with "There is no table"."""
+    the table had a result: after Undo of a Duplicate, or from a check of all tables that began
+    before the delete. Its status must not stop with "There is no table". The result is freed now
+    (it kept the frames of all its steps until the project was closed)."""
     session, actions = gated, gated.registry.actions
     project = Project()
     broken = project.add_table("Broken")
@@ -249,16 +250,18 @@ def test_the_status_of_a_table_that_is_gone_is_no_error_box(gated, settle, qtbot
         with qtbot.waitSignal(session.results_changed, timeout=10_000):
             GO.set()
         HOLD.clear()
-    assert gone.id in session.results and session.project.find_table(gone.id) is None
-    assert session.table_status(gone.id) == "error" and session.waits_for(gone.id) is None
+    assert gone.id not in session.results and gone.id not in session._recheck and session.project.find_table(gone.id) is None
+    assert session.table_status(gone.id) == "pending" and session.waits_for(gone.id) is None
     settle(session)
+    assert gone.id not in session.results
 
 
 def test_the_id_of_a_deleted_table_finds_no_table_named_like_it(gated, settle, qtbot, tmp_path):
     """Reload data checks the other tables after the selected one; the check of t5 waits, and t5 is
     deleted meanwhile. The check reports during the timer of the delete, with a result of t5. The
     table named "t5" (a project file can have that name; it is off here) is another table: t5 is
-    not checked again, and its box on the map, there a moment longer, shows its own status."""
+    not checked again, its result is not kept, and its box on the map, there a moment longer,
+    shows no status of the other table."""
     session, actions = gated, gated.registry.actions
     project = Project()
     tables = [project.add_table(name) for name in ("One", "Two", "Three", "Four", "Gone", "Named")]
@@ -280,10 +283,10 @@ def test_the_id_of_a_deleted_table_finds_no_table_named_like_it(gated, settle, q
     session.delete_tables(["t5"])
     with qtbot.waitSignal(session.results_changed, timeout=10_000):
         GO.set()
-    assert session._timer.isActive() and "t5" in session.results  # the report came during the timer
+    assert session._timer.isActive() and "t5" not in session.results  # the report came during the timer
     assert session.project.find_table("t5") is session.project.table("t6")  # by its name
     assert "t5" not in session._recheck
-    assert session.table_status("t5") == "ok"  # not "disabled", the status of the table named "t5"
+    assert session.table_status("t5") == "pending"  # not "disabled", the status of the table named "t5"
     HOLD.clear()
     settle(session)
 

@@ -617,6 +617,7 @@ def test_a_table_deleted_during_a_run_leaves_no_old_status(running, settle):
     settle(session)
     assert session.table_status(last.id) == "error"
     assert slow.id not in session.results
+    assert slow.id not in session._recheck  # the mark stayed: nothing calculates a table that is gone
     tree = window.run_panel.tree
     assert [line[0] for line in lines(tree)] == ["Quick", "Slow", "Last"]
     tree.itemDoubleClicked.emit(tree.topLevelItem(1), 0)
