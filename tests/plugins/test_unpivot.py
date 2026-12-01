@@ -424,3 +424,12 @@ def test_a_million_rows_stay_fast(act):
     assert out.shape == (12_000_000, 4) and out["Column"].head(13).to_list() == [*months, "M01"]
     assert out["Value"].head(12).to_list() == list(df.row(0)[2:])
     assert step < 3 * baseline + 0.2, (step, baseline)
+
+
+@pytest.mark.parametrize("setting", ["name", "value"])
+def test_unpivot_takes_only_names_that_tafl_takes_in(act, setting):
+    """The new columns' names: one of more than 1,000 characters, or with a control character, came in."""
+    df = pl.DataFrame({"id": [1], "a": [2], "b": [3]})
+    params = {"mode": "these", "columns": ["a", "b"], "name": "Column", "value": "Value", setting: "x\x00y"}
+    with pytest.raises(ActionError, match="can't be used: it holds the control character U\\+0000"):
+        act("reshape.unpivot", df, params)

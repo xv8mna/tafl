@@ -165,6 +165,9 @@ def aggregate(df, p, ctx):
     group, like GROUP BY in SQL. Groups appear in the order they first occur. A sum of only
     empty values is empty, as in SQL (and in Pivot), also for a table without rows."""
     group_by = list(dict.fromkeys(p.group_by))  # a column named twice (in a project file) groups once
+    for number, calc in enumerate(p.calculations, start=1):  # names that Tafl takes in
+        if (problem := ranges.name_problem(_result_name(calc))) is not None:
+            raise ranges.OutsideRange(f"Row {number}: the name “{ranges.shown_name(_result_name(calc))}” can't be used: {problem}")
     aggregations = []
     wide = []  # sums that might be beyond the type of their values: added up wider, checked below
     for calc in p.calculations:

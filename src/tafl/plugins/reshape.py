@@ -399,6 +399,9 @@ def unpivot(df, p, ctx):
     columns).
     """
     name, value = p.name.strip(), p.value.strip()
+    for label, new in (("names", name), ("values", value)):  # names that Tafl takes in
+        if (problem := ranges.name_problem(new)) is not None:
+            raise ranges.OutsideRange(f"The name of the column of {label} “{ranges.shown_name(new)}” can't be used: {problem}")
     chosen = list(dict.fromkeys(p.columns))
     if p.mode == "these":
         turned = chosen

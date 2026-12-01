@@ -498,3 +498,11 @@ def test_a_million_rows_into_rows(act):
     out = act("text.split", df, params)
     assert out.height == 3 * rows and out.row(2) == (0, "y")
     assert step < 3 * plain + 0.2, (step, plain)
+
+
+def test_split_takes_only_names_that_tafl_takes_in(act):
+    """A part's name of more than 1,000 characters came in."""
+    df = pl.DataFrame({"t": ["a,b"]})
+    parts = [{"name": "First"}, {"name": "n" * 1001}]
+    with pytest.raises(ActionError, match="^New columns, row 2: the name .* can't be used: it has 1,001 characters"):
+        act("text.split", df, {"column": "t", "separator": ",", "parts": parts})

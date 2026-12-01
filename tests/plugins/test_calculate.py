@@ -500,3 +500,12 @@ def test_a_sum_of_time_spans_beyond_10000_years_stops_aggregate_and_pivot(act):
         act("calc.aggregate", longer, {"group_by": ["g"], "calculations": [{"function": "sum", "column": "s"}]})
     with pytest.raises(ActionError, match="^Column “a”: 1 time span is longer than the 10,000 years"):
         act("reshape.pivot", longer.with_columns(pl.lit("r").alias("r")), {"rows": ["r"], "column": "g", "value": "s", "function": "sum"})
+
+
+@pytest.mark.parametrize(("name", "problem"), [("n" * 1001, "it has 1,001 characters"), ("a\x00b", r"it holds the control character U\+0000")])
+def test_aggregate_takes_only_names_that_tafl_takes_in(act, name, problem):
+    """A result named so came in: with U+0000 every later formula ended with Polars' panic text."""
+    df = pl.DataFrame({"g": [1, 1], "v": [2, 3]})
+    calculations = [{"function": "sum", "column": "v", "name": "Total"}, {"function": "max", "column": "v", "name": name}]
+    with pytest.raises(ActionError, match=f"^Row 2: the name .* can't be used: {problem}"):
+        act("calc.aggregate", df, {"group_by": ["g"], "calculations": calculations})

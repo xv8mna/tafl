@@ -1145,6 +1145,9 @@ def _part_names(p) -> list[str]:
 def _check_part_names(names: list[str], existing: list[str]) -> None:
     if len(names) < 2:
         raise ActionError("New columns (one per part): add at least 2 rows")
+    for number, name in enumerate(names, start=1):  # names that Tafl takes in
+        if (problem := ranges.name_problem(name)) is not None:
+            raise ranges.OutsideRange(f"New columns, row {number}: the name “{ranges.shown_name(name)}” can't be used: {problem}")
     for number, name in enumerate(names, start=1):
         first = names.index(name) + 1
         if first != number:
