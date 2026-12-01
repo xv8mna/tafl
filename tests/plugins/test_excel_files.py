@@ -582,3 +582,22 @@ def test_dates_beyond_the_year_9999_make_their_column_text(act, tmp_path, serial
     assert df.schema["Due"] == pl.String and df["Due"].to_list() == [shown, "2023-03-15"]
     assert df.schema["Last"] == pl.Date and df["Last"].to_list() == [dt.date(9999, 12, 31), dt.date(2023, 3, 15)]
     assert ctx.warnings == [f"Due becomes text: its dates are outside the years 1 to 9999 that Tafl takes in, e.g. '{shown}'"]
+
+
+def test_date_times_beyond_the_year_9999_make_their_column_text(act, tmp_path):
+    """As dates: the warning says date-times, and the texts have their times (an empty cell stays
+    empty)."""
+    path = tmp_path / "far.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(["At", "n"])
+    for row, value in enumerate([2958466.5, 45000.25, None], start=2):
+        sheet.cell(row=row, column=1, value=value).number_format = "yyyy-mm-dd hh:mm:ss"
+        sheet.cell(row=row, column=2, value=row)
+    workbook.save(path)
+    ctx = StubContext()
+    df = act("excel.import", None, {"file": str(path)}, ctx)
+    assert df.schema["At"] == pl.String and df["At"].to_list() == ["10000-01-01 12:00:00", "2023-03-15 06:00:00", None]
+    assert ctx.warnings == [
+        "At becomes text: its date-times are outside the years 1 to 9999 that Tafl takes in, e.g. '10000-01-01 12:00:00'"
+    ]

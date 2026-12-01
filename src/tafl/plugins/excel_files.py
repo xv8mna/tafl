@@ -248,10 +248,13 @@ def _far_dates_as_text(data: pl.DataFrame, warn) -> pl.DataFrame:
         if dtype not in (pl.Date, pl.Datetime):
             continue
         values = data.get_column(name).alias("value")  # a fixed name: Polars' Series methods read ^a.*$ as a pattern
-        outside = ranges.dates_outside(values)
-        if not outside.any():
+        # the lowest and the highest value first (a cast, then min and max, no query: a sheet can have thousands of
+        # date columns), the values beyond only when one is
+        physical = values.cast(pl.Int32 if dtype == pl.Date else pl.Int64)
+        low, high = physical.min(), physical.max()
+        if low is None or not (ranges.date_outside(low, dtype) or ranges.date_outside(high, dtype)):
             continue
-        rows, physical = outside.arg_true(), values.to_physical()
+        rows = ranges.dates_outside(values).arg_true()
         texts = pl.select(dtypes.text_expr(pl.lit(values), dtype)).to_series()
         far = pl.Series([ranges.text_of(physical[row], dtype) for row in rows], dtype=pl.String)  # Polars: +10000-01-01
         changed.append(texts.scatter(rows, far).alias(name))
