@@ -798,25 +798,56 @@ def test_replace_of_a_whole_date_time_with_a_time_zone_in_a_column_without_one_s
 
 
 @pytest.mark.parametrize(
-    ("unit", "find", "new", "below"),
+    ("unit", "find", "new", "target", "nanos"),
     [
-        ("ms", "2025-01-01 08:30:00.0005", "2030-01-01 00:00:00.0005", "a millisecond"),
-        ("ms", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.000001", "a millisecond"),
-        ("us", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.0000005", "a microsecond"),
-        ("ns", "2025-01-01 08:30:00.0000000001", "2030-01-01 00:00:00.0000000005", "a nanosecond"),
+        ("ms", "2025-01-01 08:30:00.0005", "2030-01-01 00:00:00.0005", "us", 500_000),
+        ("ms", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.000001", "us", 1_000),
+        ("ms", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.000000001", "ns", 1),
+        ("us", "2025-01-01 08:30:00.000000001", "2030-01-01 00:00:00.0000005", "ns", 500),
     ],
 )
-@pytest.mark.parametrize("zone", [None, "UTC"])
-def test_replace_of_a_whole_date_time_with_more_digits_than_the_column_holds(act, unit, find, new, below, zone):
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin"])
+def test_replace_with_more_digits_than_the_column_holds_makes_its_unit_finer(act, unit, find, new, target, nanos, zone):
     """A Find with digits below the column's unit is between two of its values: it finds no cell, as
-    in Filter rows. A Replace with with such digits would lose them: the step stops. Before, both
-    were cut to the unit without a message: Find found 08:30:00, and the new value was cut."""
+    in Filter rows. A Replace with with such digits makes the column's unit finer, as Fill empty
+    values does: the other values stay as they are. Before, both were cut to the unit without a
+    message: Find found 08:30:00, and the new value lost its digits."""
     df = pl.DataFrame({"D": pl.Series([dt.datetime(2025, 1, 1, 8, 30), dt.datetime(2025, 1, 1, 9)]).dt.replace_time_zone(zone).dt.cast_time_unit(unit)})
     assert replace(act, df, ["D"], [(find, "2030-01-01")], match="whole").equals(df)
     assert act("rows.filter", df, {"conditions": [{"column": "D", "operator": "=", "value": find}]}).is_empty()
+    out = replace(act, df, ["D"], [("2025-01-01 09:00", new), (find, "2031-01-01")], match="whole")
+    assert out.schema["D"] == pl.Datetime(target, zone)
+    assert out["D"].dt.replace_time_zone(None).to_list()[0] == dt.datetime(2025, 1, 1, 8, 30)  # as it was, also for Find
+    assert out["D"].dt.year().to_list() == [2025, 2030] and out["D"].dt.nanosecond().to_list() == [0, nanos]
+    filled = act("rows.fill", df.with_columns(pl.lit(None, dtype=df.schema["D"]).alias("D")), {"columns": ["D"], "method": "value", "value": new})
+    assert filled.schema["D"] == out.schema["D"]  # as Fill empty values
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_replace_with_digits_that_no_unit_holds_stops(act, unit):
+    """Digits below a nanosecond, and digits below a microsecond in a year that nanoseconds don't
+    reach (1677 to 2262), can't be in any column: the step stops, as Fill empty values does."""
+    df = pl.DataFrame({"D": pl.Series([dt.datetime(2025, 1, 1, 9), dt.datetime(2300, 1, 1)], dtype=pl.Datetime(unit))})
+    df = df.head(1) if unit == "ns" else df
+    for new, why in (
+        ("2030-01-01 00:00:00.0000000005", "date-times hold no digits below a nanosecond"),
+        ("2300-01-01 00:00:00.000000001", "its digits below a microsecond need nanoseconds, which reach only from 1677 to 2262"),
+    ):
+        with pytest.raises(ActionError) as error:
+            replace(act, df, ["D"], [("2025-01-01 09:00", new)], match="whole")
+        assert str(error.value) == f"Replace with: '{new}' doesn't fit column 'D': {why}"
+    assert replace(act, df, ["D"], [("2300-01-01 00:00:00.000000001", "2030-01-01")], match="whole").equals(df)  # finds no cell
+
+
+def test_replace_with_nanoseconds_in_a_column_with_values_beyond_them_stops(act):
+    """With 08:30:00.0000005 the column would hold nanoseconds, which can't hold its 2300."""
+    df = pl.DataFrame({"D": [dt.datetime(2025, 1, 1, 9), dt.datetime(2300, 1, 1)]})
     with pytest.raises(ActionError) as error:
-        replace(act, df, ["D"], [("2025-01-01 09:00", new)], match="whole")
-    assert str(error.value) == f"Replace with: '{new}' doesn't fit column 'D': its date-times hold no digits below {below}"
+        replace(act, df, ["D"], [("2025-01-01 09:00", "2030-01-01 08:30:00.0000005")], match="whole")
+    assert str(error.value) == (
+        "Replace with: '2030-01-01 08:30:00.0000005' doesn't fit column 'D': with it the column holds nanoseconds, "
+        "which reach only from 1677 to 2262, but it has values beyond them (e.g. 2300-01-01 00:00:00)"
+    )
 
 
 @pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin"])
@@ -832,14 +863,15 @@ def test_replace_of_a_whole_date_time_in_nanoseconds_keeps_its_digits(act, zone)
 
 
 def test_replace_of_a_whole_date_time_with_a_date_time_parameter_in_a_millisecond_column(act):
-    """{Now} has microseconds: in a column of milliseconds it finds no cell, and as a new value
-    it stops the step (as a typed value with those digits). At a whole millisecond it works."""
+    """{Now} has microseconds: in a column of milliseconds it finds no cell, and as a new value it
+    makes the column microseconds (as a typed value with those digits). At a whole millisecond the
+    column stays milliseconds."""
     stamp = dt.datetime(2026, 7, 1, 10, 0, 0, 123_456)
     df = pl.DataFrame({"D": pl.Series([stamp, dt.datetime(2026, 1, 1)], dtype=pl.Datetime("ms")).dt.replace_time_zone("UTC")})
     now = DateTimeText(stamp.isoformat(sep=" "), stamp)
     assert replace(act, df, ["D"], [(now, "2030-01-01")], match="whole").equals(df)
-    with pytest.raises(ActionError, match=r"^Replace with: '2026-07-01 10:00:00.123456' doesn't fit column 'D': its date-times hold no digits below a millisecond$"):
-        replace(act, df, ["D"], [("2026-01-01", now)], match="whole")
+    out = replace(act, df, ["D"], [("2026-01-01", now)], match="whole")
+    assert out.schema["D"] == pl.Datetime("us", "UTC") and out["D"][1] == expressions.moment(stamp)[0]
     whole = DateTimeText("2026-07-01 10:00:00.123000", stamp.replace(microsecond=123_000))
-    local = expressions.moment(whole.value)[0]
-    assert replace(act, df, ["D"], [("2026-01-01", whole)], match="whole")["D"][1] == local
+    out = replace(act, df, ["D"], [("2026-01-01", whole)], match="whole")
+    assert out.schema["D"] == pl.Datetime("ms", "UTC") and out["D"][1] == expressions.moment(whole.value)[0]

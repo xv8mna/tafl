@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import re
 from typing import NamedTuple
 
@@ -53,10 +54,11 @@ def replace(df, p, ctx):
         if warning := next(filter(None, (_backslash_group(find, new) for find, new in _each(pairs, ctx))), None):
             ctx.warn(warning)  # once for the step
         pairs = written
-    schema = df.schema  # made once: for a wide table that takes a while
+    schema = dict(df.schema)  # made once: for a wide table that takes a while (a date-time column can get a finer unit)
     typed = {}  # Whole cell value: the values of the pairs in the type of a column, None when one doesn't fit
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
+        units = {}  # of a type of date-time column: a finer unit that its new values need, with the first of them
         for name in columns:
             if (dtype := schema[name]) != pl.String:
                 if dtype not in kinds:
@@ -64,8 +66,10 @@ def replace(df, p, ctx):
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
                         _check_clock(name, dtype.time_zone, pairs, kinds[dtype])
                     if kinds[dtype] is not None and isinstance(dtype, pl.Datetime):
-                        _check_digits(name, dtype, pairs, kinds[dtype])
+                        units[dtype] = _new_unit(name, dtype, pairs, kinds[dtype])
                 typed[name] = kinds[dtype]
+                if units.get(dtype) is not None:  # as Fill empty values: the column keeps all digits of the new values
+                    df, schema[name] = _finer(df, name, dtype, *units[dtype])
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
         for name in columns:
@@ -272,7 +276,6 @@ class _Typed(NamedTuple):
 # A typed date-time with a time zone at its end: Z, or an offset such as +02:00, -0530 or +01 (as in Filter rows)
 _OFFSET = re.compile(r"(.*[0-9]:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)\s*([zZ]|([+-])([01][0-9]|2[0-3])(?::?([0-5][0-9]))?)")
 _FRACTION = re.compile(r":[0-9]{2}\.([0-9]+)$")
-_BELOW = {"ms": "a millisecond", "us": "a microsecond", "ns": "a nanosecond"}
 
 
 def _date_time(text: str):
@@ -301,20 +304,31 @@ def _time_of_day(text: str) -> bool:
 
 
 def _between(value, dtype: pl.Datetime) -> bool:
-    """Whether a typed date-time has digits below the unit of a date-time column: it is between two
-    of its values (08:30:00.0005 for milliseconds)."""
+    """Whether no value of a date-time column can equal a typed date-time: it has digits below the
+    column's unit, so it is between two of its values (08:30:00.0005 for milliseconds), or digits
+    below a microsecond whose moment nanoseconds don't reach."""
     if isinstance(value, _Moment):
         return dtype.time_unit == "ms" and value.micros % 1000 != 0
     if isinstance(value, _Typed):
-        return value.finer or (dtype.time_unit != "ns" and value.nanos != 0) or (dtype.time_unit == "ms" and value.local.microsecond % 1000 != 0)
+        if value.finer or (dtype.time_unit != "ns" and value.nanos != 0):
+            return True
+        if value.nanos:
+            return not _in_nanoseconds(value, dtype.time_zone)
+        return dtype.time_unit == "ms" and value.local.microsecond % 1000 != 0
     return dtype.time_unit == "ms" and value.microsecond % 1000 != 0
 
 
-def _check_digits(name: str, dtype: pl.Datetime, pairs, typed) -> None:
-    """Whole cell values in the date-time column ``name``: a typed date-time with a time zone is a
-    moment, which a column without a zone has none of; and a Replace with that has digits below the
-    column's unit would lose them. Either stops the step. (A Find with such digits finds no cell:
-    it is between two of the column's values, as in Filter rows.)"""
+def _new_unit(name: str, dtype: pl.Datetime, pairs, typed) -> tuple[str, str] | None:
+    """Whole cell values in the date-time column ``name`` (one of the columns of type ``dtype``):
+    the unit that the Replace with values need when it is finer than the column's (08:30:00.0005
+    needs microseconds in a column of milliseconds), with the text of the first that needs it; None
+    when the column's unit holds them all. A Find with such digits finds no cell instead: it is
+    between two of the column's values, as in Filter rows.
+
+    These stop the step: a typed date-time with a time zone in a column without one (it is a
+    moment, which such a column has none of), a new value with digits below a nanosecond, and one
+    with digits below a microsecond whose moment nanoseconds don't reach (before 1677, after 2262)."""
+    unit, first = dtype.time_unit, None
     for index, value in enumerate(value for pair in typed for value in pair):
         label, text = ("Find", "Replace with")[index % 2], pairs[index // 2][index % 2].strip()
         if isinstance(value, _Typed) and value.offset is not None and dtype.time_zone is None:
@@ -322,8 +336,65 @@ def _check_digits(name: str, dtype: pl.Datetime, pairs, typed) -> None:
                 f"{label}: '{text}' has a time zone ({value.zone}), but column '{name}' has none: use the date and "
                 "time without it, as the grid shows them"
             )
-        if index % 2 and value is not None and _between(value, dtype):
-            raise ActionError(f"Replace with: '{text}' doesn't fit column '{name}': its date-times hold no digits below {_BELOW[dtype.time_unit]}")
+        if not index % 2 or value is None:
+            continue
+        if isinstance(value, _Typed) and value.finer:
+            raise ActionError(f"Replace with: '{text}' doesn't fit column '{name}': date-times hold no digits below a nanosecond")
+        if isinstance(value, _Typed) and value.nanos and not _in_nanoseconds(value, dtype.time_zone):
+            raise ActionError(
+                f"Replace with: '{text}' doesn't fit column '{name}': its digits below a microsecond need nanoseconds, "
+                "which reach only from 1677 to 2262"
+            )
+        needed = _unit_of(value)
+        if _UNITS.index(needed) > _UNITS.index(unit):
+            unit, first = needed, text
+    return None if first is None else (unit, first)
+
+
+_UNITS = ("ms", "us", "ns")  # the units of date-times, the coarsest first
+_UNIT_NAMES = {"us": "microseconds", "ns": "nanoseconds"}
+
+
+def _unit_of(value) -> str:
+    """The coarsest unit of date-times that holds a typed date-time (see ``_Typed``)."""
+    if isinstance(value, _Moment):
+        return "ms" if value.micros % 1000 == 0 else "us"
+    if isinstance(value, _Typed) and value.nanos:
+        return "ns"
+    stamp = value.local if isinstance(value, _Typed) else value
+    return "ms" if stamp.microsecond % 1000 == 0 else "us"
+
+
+@functools.lru_cache(maxsize=256)
+def _in_nanoseconds(value: _Typed, zone: str | None) -> bool:
+    """Whether nanoseconds (1677 to 2262) hold the moment of a typed date-time with digits below a
+    microsecond: its local time in ``zone``, or its own moment with a time zone typed with it."""
+    try:
+        pl.select(_exact(value, pl.Datetime("ns", zone)))
+    except pl.exceptions.PolarsError:
+        return False
+    return True
+
+
+def _finer(df: pl.DataFrame, name: str, dtype: pl.Datetime, unit: str, text: str) -> tuple[pl.DataFrame, pl.DataType]:
+    """``df`` with the date-time column ``name`` (of type ``dtype``) in the finer ``unit`` that the
+    new value ``text`` needs, and that type, as Fill empty values makes it: the other values stay as
+    they are. When one of them can't be in that unit (nanoseconds reach only from 1677 to 2262), the
+    step stops: no value changes without a word."""
+    target = pl.Datetime(unit, dtype.time_zone)
+    values = df.get_column(name).alias("value")  # a fixed name: Polars' Series methods would read ^a.*$ as a pattern
+    beyond = values.filter(values.is_not_null() & values.cast(target, strict=False).is_null())
+    if beyond.len():
+        try:
+            example = f" (e.g. {pl.select(dtypes.text_expr(pl.lit(beyond.head(1)), dtype)).item()})"
+        except Exception:  # a year far beyond 9999: Polars can't write its text
+            example = ""
+        reach = ", which reach only from 1677 to 2262" if unit == "ns" else ""
+        raise ActionError(
+            f"Replace with: '{text}' doesn't fit column '{name}': with it the column holds {_UNIT_NAMES[unit]}{reach}, "
+            f"but it has values beyond them{example}"
+        )
+    return df.with_columns(col(name).cast(target)), target
 
 
 def _local(value):
