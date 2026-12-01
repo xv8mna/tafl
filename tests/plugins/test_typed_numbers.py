@@ -22,6 +22,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+import tafl.plugins.rows as rows_plugin
 from tafl.api import ActionError, dtypes
 from tafl.api.testing import StubContext
 
@@ -227,6 +228,7 @@ def readings(monkeypatch) -> list[int]:
 def test_a_step_reads_its_typed_numbers_in_one_query(act, readings, monkeypatch):
     """A query for each value took a millisecond or more: Filter rows with 4,000 typed numbers 12 s,
     is one of with 5,000 numbers on 1M rows 14 s, 4,000 rows of Replace in a number column 32 s."""
+    monkeypatch.setattr(rows_plugin, "_KINDS", {})  # none read before (see the next test)
     amounts = pl.Series([n / 4 for n in range(10)])
     df = pl.DataFrame({"Id": list(range(10)), "Amount": amounts, "Exact": amounts.cast(pl.Decimal(38, 2)), "Text": [str(n) for n in range(10)]})
     conditions = [{"column": "Id", "operator": "=", "value": str(n)} for n in range(4000)]
@@ -254,6 +256,24 @@ def test_a_step_reads_its_typed_numbers_in_one_query(act, readings, monkeypatch)
     wide = pl.DataFrame({f"c{k}": pl.Series([None, 1], dtype=(pl.Int64, pl.Float64, pl.Int32, pl.Decimal(38, 2))[k % 4]) for k in range(4000)})
     filled = act("rows.fill", wide, {"columns": wide.columns, "method": "value", "value": "7"})
     assert filled.row(0) == (7, 7.0, 7, Decimal("7.00")) * 1000 and readings == [1]
+
+
+def test_what_typed_values_would_be_is_read_once_for_categories_and_across_calculations(act, readings, monkeypatch):
+    """Ordering conditions on a column of categories compare texts, as on a text column: their values
+    are read together too (1,000 of them took 5.8 s one at a time). What a value would be stays known
+    for the next calculations, as the window calculates a step again after each change: a small step
+    took 6 ms instead of 0.2 ms. Only the latest values stay."""
+    monkeypatch.setattr(rows_plugin, "_KINDS", {})
+    df = pl.DataFrame({"T": ["a", "b", "10"]}).with_columns(pl.col("T").cast(pl.Categorical).alias("C"))
+    ctx = StubContext()
+    act("rows.filter", df, {"conditions": [{"column": "C", "operator": ">", "value": f"{n},5"} for n in range(1000)], "match": "any"}, ctx)
+    assert readings == [1000] and ctx.warnings  # a hint: they would be numbers
+    readings.clear()
+    for _ in range(3):
+        assert act("rows.filter", df, {"conditions": [{"column": "T", "operator": ">", "value": "5"}]})["T"].to_list() == ["a", "b"]
+    assert readings == [1]  # only in the first calculation
+    act("rows.filter", df, {"conditions": [{"column": "T", "operator": ">", "value": f"x{n}"} for n in range(5000)], "match": "any"})
+    assert len(rows_plugin._KINDS) == rows_plugin._KINDS_KEPT and "x4999" in rows_plugin._KINDS
 
 
 def test_the_list_covers_the_kinds_of_typed_numbers():

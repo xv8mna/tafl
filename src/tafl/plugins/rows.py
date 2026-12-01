@@ -6,6 +6,7 @@ import datetime as dt
 import functools
 import operator
 import re
+import threading
 from collections.abc import Callable
 from decimal import ROUND_FLOOR, Context, Decimal
 from typing import Any, NamedTuple
@@ -1018,15 +1019,28 @@ _ORDERING = (">", ">=", "<", "<=")
 
 
 def _compared_texts(conditions: list[Any], schema: pl.Schema) -> list[str]:
-    """The values that ``_condition`` compares with text columns by their order (>, >=, <, <=): it
-    says when one would be a date, a time or a number in a column of them (see ``_kind``)."""
-    return [c.value for c in conditions if c.operator in _ORDERING and schema.get(c.column) == pl.String]
+    """The values that ``_condition`` compares with text columns by their order (>, >=, <, <=), also
+    with columns of categories, which it compares as text: it says when one would be a date, a time
+    or a number in a column of them (see ``_kind``)."""
+    return [c.value for c in conditions if c.operator in _ORDERING and _as_text(schema.get(c.column))]
+
+
+def _as_text(dtype: pl.DataType | None) -> bool:
+    """Whether ``_condition`` compares a column of the type ``dtype`` by its order as text: text, and
+    categories (from plugins), but not categories in a fixed order (Enum), which keep their order."""
+    return dtype == pl.String or isinstance(dtype, pl.Categorical)
 
 
 def _read_kinds(texts: list[str], typed: dict[tuple[Any, ...], Any]) -> None:
     """``_kind`` of the ``texts``, all read at once and kept in ``typed``: 4,000 of them took 16 s
-    one at a time."""
+    one at a time. Those read before, in this or another calculation, come from ``_KINDS``: the
+    window calculates a step again after each change, and a reading takes 3 queries (6 ms)."""
     texts = [text for text in dict.fromkeys(texts) if ("kind", text) not in typed]
+    with _KINDS_LOCK:
+        for text in texts:
+            if text in _KINDS:
+                typed[("kind", text)] = _KINDS[text] = _KINDS.pop(text)  # it goes to the end: the latest last
+    texts = [text for text in texts if ("kind", text) not in typed]
     if not texts:
         return
     values = [text.strip() for text in texts]
@@ -1038,6 +1052,17 @@ def _read_kinds(texts: list[str], typed: dict[tuple[Any, ...], Any]) -> None:
         if kind is None and re.search("[0-9]", value) and number is not None:  # nan, inf, infinity have no digit
             kind = "number"
         typed[("kind", text)] = kind
+    with _KINDS_LOCK:
+        _KINDS.update((text, typed[("kind", text)]) for text in texts)
+        if len(_KINDS) > _KINDS_KEPT:  # the oldest go
+            latest = list(_KINDS.items())[-_KINDS_KEPT:]
+            _KINDS.clear()
+            _KINDS.update(latest)
+
+
+_KINDS: dict[str, str | None] = {}  # what typed values would be (see _kind), the latest last; two threads calculate
+_KINDS_LOCK = threading.Lock()
+_KINDS_KEPT = 4096
 
 
 def _kind(text: str, typed: dict[tuple[Any, ...], Any] | None) -> str | None:
