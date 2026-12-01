@@ -453,13 +453,14 @@ def _format_check(fmt: str, dates: bool, zone: str | None) -> tuple[str, bool]:
 # Two times of day that differ in every part that a time format writes, also in AM/PM
 _TIME_SAMPLES = pl.Series(["04:05:06.789012345", "17:16:17.891234567"]).str.to_time("%H:%M:%S%.f")
 _TIME_FORMATS: dict[str, str] = {}  # the time formats checked so far, with their problem ("" for none)
-_DATE_CODES = set("YymbBhdeaAjDFxcUWVGguwC")  # strftime's letters for parts of a date (%m is the month, %M the minutes)
+_DATE_CODES = set("YymbBhdeaAjDFxcUWVGguwCs")  # strftime's letters for parts of a date (%m is the month, %M the minutes; %s since 1970)
+_ZONE_CODES = set("Zz:+")  # %Z, %z, %:z and %+ write a time zone or its offset
 
 
 def _times_as_text(s: pl.Series, fmt: str) -> pl.Series:
     """Times of day as text with a time format (hh:mm, hh:mm:ss.000, h:mm AM/PM). A format with a
-    part of a date (dd.mm.yyyy) stops the step, as one that writes no part of a time: a time has no
-    date, and each value would be the same text."""
+    part of a date (dd.mm.yyyy) or a time zone (%Z) stops the step, as one that writes no part of a
+    time: a time has neither, and each value would be the same text."""
     if fmt not in _TIME_FORMATS:
         _TIME_FORMATS[fmt] = _time_format_check(fmt)
     if problem := _TIME_FORMATS[fmt]:
@@ -471,8 +472,11 @@ def _time_format_check(fmt: str) -> str:
     """Why times can't be written with the format ``fmt``, or "" (see ``_times_as_text``)."""
     code = dtypes.to_strftime(fmt)
     use = "Use codes such as hh:mm:ss, and .000 for fractions of a second"
-    if any(part.lstrip("-_0^#")[:1] in _DATE_CODES for part in code.replace("%%", "").split("%")[1:]):
+    codes = [part.lstrip("-_0^#")[:1] for part in code.replace("%%", "").split("%")[1:]]
+    if any(letter in _DATE_CODES for letter in codes):
         return f"the format '{fmt}' writes a part of a date, but a time has none. {use}"
+    if any(letter in _ZONE_CODES for letter in codes):  # Polars would crash (a panic) on times
+        return f"the format '{fmt}' writes a time zone, but a time has none. {use}"
     if not _writes_date_parts(code):  # a number format such as 0.00, or one without codes (00000, General)
         return f"the format '{fmt}' writes no part of a time. {use}"
     if letters := dtypes.letters_without_codes(fmt):  # hh:mm Uhr would write 08:30 U8r
@@ -484,7 +488,7 @@ def _time_format_check(fmt: str) -> str:
         return f"times can't be written with the format '{fmt}': use .000, .000000 or .000000000 for fractions of a second"
     try:
         texts = _TIME_SAMPLES.dt.strftime(code).to_list()
-    except pl.exceptions.PolarsError:
+    except (pl.exceptions.PolarsError, pl.exceptions.PanicException):  # Polars crashes at a code it doesn't know (%Q)
         return f"times can't be written with the format '{fmt}'. {use}"
     if texts[0] == texts[1]:
         return f"the format '{fmt}' writes no part of a time. {use}"

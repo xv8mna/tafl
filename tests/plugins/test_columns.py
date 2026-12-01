@@ -617,6 +617,14 @@ def test_times_to_text_with_a_format(act, fmt, texts):
         ("0.00", "the format '0.00' writes no part of a time"),
         ("00000", "the format '00000' writes no part of a time"),
         ("General", "the format 'General' writes no part of a time"),  # not its letters
+        ("%s", "the format '%s' writes a part of a date, but a time has none"),  # the seconds since 1970
+        # Polars crashed (a panic) at these: the step stopped with "PanicException: called `Result::unwrap()` ..."
+        ("%H:%M %Z", "the format '%H:%M %Z' writes a time zone, but a time has none"),
+        ("%H:%M%z", "the format '%H:%M%z' writes a time zone, but a time has none"),
+        ("%H:%M%:z", "the format '%H:%M%:z' writes a time zone, but a time has none"),
+        ("%+", "the format '%+' writes a time zone, but a time has none"),
+        ("%H:%M %Q", "times can't be written with the format '%H:%M %Q'"),
+        ("%H:%M %", "times can't be written with the format '%H:%M %'"),
     ],
 )
 def test_times_to_text_with_a_format_for_dates_stops_the_step(act, fmt, problem):
