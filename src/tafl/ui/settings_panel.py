@@ -8,7 +8,7 @@ import shiboken6
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from tafl.api import Kind, files
+from tafl.api import Kind, files, ranges
 from tafl.core import Status
 from tafl.core.catalog import help_text
 from tafl.core.index import NOTE
@@ -42,6 +42,16 @@ class SettingsPanel(QWidget):
         self.subtitle = ElidedLabel(self)
         self.subtitle.setObjectName("Dim")
         self.error = _box("ErrorBox", self)
+        # For an error that a setting of the step can turn into a warning: an import's values outside
+        # Tafl's ranges, which it can cut to the limit (StepResult.remedy). One undo step.
+        self.remedy_button = QPushButton(ranges.CUT_BUTTON, self)
+        self.remedy_button.setToolTip(
+            "Sets “Values outside Tafl's ranges” of this step to cut them to the limit: the step goes on, with a "
+            "warning that says how many values were cut. Undo takes it back."
+        )
+        self.remedy_button.clicked.connect(self._apply_remedy)
+        self.remedy_button.hide()
+        self._remedy: dict | None = None
         self.warning = _box("WarningBox", self)
         self.info = _box("InfoBox", self)
         self.enabled = QCheckBox("Step is on", self)
@@ -89,6 +99,7 @@ class SettingsPanel(QWidget):
         layout.addWidget(self.title)
         layout.addWidget(self.subtitle)
         layout.addWidget(self.error)
+        layout.addWidget(self.remedy_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.warning)
         layout.addWidget(self.info)
         layout.addWidget(scroll, 1)
@@ -246,9 +257,25 @@ class SettingsPanel(QWidget):
                 notes = [text for level, text in result.messages if level == "info" and text != result.skip_rest]
                 info = "\n".join(notes[:5]) + ("\n…" if len(notes) > 5 else "")
             warning = "\n".join(text for level, text in result.messages if level == "warning")
+        self._remedy = self._offered(result) if error else None
+        self.remedy_button.setVisible(self._remedy is not None)
         for box, text in ((self.error, error), (self.warning, warning), (self.info, info)):
             box.setText(text)
             box.setVisible(bool(text))
+
+    def _offered(self, result) -> dict | None:
+        """The settings that let the selected step go on after its error (``StepResult.remedy``),
+        when the step has those settings."""
+        action = self.session.action(self.session.step)
+        remedy = getattr(result, "remedy", None)
+        if not remedy or action is None or not set(remedy) <= {param.key for param in action.params}:
+            return None
+        return dict(remedy)
+
+    def _apply_remedy(self) -> None:
+        step, remedy = self.session.step, self._remedy
+        if step is not None and remedy:
+            self.session.set_params(step.id, remedy)
 
     def focus_setting(self, key: str, row: int = 0, field: str = "") -> bool:
         """Move the keyboard focus to a setting of the selected step and mark it for a moment (Enter in
@@ -319,6 +346,8 @@ class SettingsPanel(QWidget):
         self.note.setVisible(False)
         for box in (self.error, self.warning, self.info):
             box.hide()
+        self.remedy_button.hide()
+        self._remedy = None
         if typed is not None:
             self._apply_to(*typed)
 

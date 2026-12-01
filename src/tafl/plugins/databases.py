@@ -37,6 +37,7 @@ from tafl.api import (
     dtypes,
     endpoints,
     parameters,
+    ranges,
     split_name,
     text_length,
     unique_names,
@@ -1722,11 +1723,14 @@ def _migrate_import(params: dict, from_version: int) -> dict:
     """Version 1 detected numbers with a decimal point only, and no amounts or percentages: a step
     saved by it keeps that (Point), so that it gives the same results as before, also to steps
     after it that changed such texts themselves. Versions 1 and 2 read SQL Server datetimeoffset
-    columns as text with the offset: such a step keeps that; a new step gets date-times in UTC."""
+    columns as text with the offset: such a step keeps that; a new step gets date-times in UTC.
+    Version 4 stops at values outside Tafl's ranges, or cuts them."""
     if from_version < 2:
         params.setdefault("decimal", ".")
     if from_version < 3:
         params.setdefault("datetimeoffset", "text")
+    if from_version < 4:
+        params.setdefault(ranges.OUTSIDE, "stop")
     return params
 
 
@@ -1766,8 +1770,9 @@ def _import_endpoints(p) -> list[Endpoint]:
             "06:30). Text with the offset: as written, 2026-10-01T08:30:00+02:00; steps saved before this choice "
             "read them so.",
         ),
+        ranges.outside_param(),
     ],
-    version=3,
+    version=4,
     migrate=_migrate_import,
     summary=lambda p: f"Import {p.table if p.mode == 'table' else 'SQL query'} from {p.connection}",
     endpoints=_import_endpoints,
@@ -1786,14 +1791,17 @@ def import_database(df, p, ctx):
     numbers and dates in text columns" finds them in text, with the
     decimal separator of each column as the CSV import does (also in amounts and percentages),
     or only numbers and dates with a chosen one; steps saved before it could be chosen use the
-    point, as they did."""
+    point, as they did. Tafl takes in exact decimals of up to 38 digits, dates of the years 1 to
+    9999 and time spans of up to 10,000 years: a value beyond them stops the step, or, as "Values
+    outside Tafl's ranges" says, an exact decimal is rounded to fewer decimal places and a date
+    cut to 0001-01-01 or 9999-12-31, with a warning."""
 
     def between():  # there may be no end of rows: a view can make them up
         ctx.check_cancelled()
         ctx.check_memory()
 
     utc = p.datetimeoffset != "text"
-    with ctx.database(p.connection, read_only=True) as db:
+    with ranges.importing(p, ctx.warn), ctx.database(p.connection, read_only=True) as db:
         if not utc and db.connector.id == "sqlserver":  # this step's own connection: the connector is shared
             db.raw.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _datetimeoffset_text)
         try:
@@ -1807,11 +1815,11 @@ def import_database(df, p, ctx):
         out, warnings = _as_described(out, described, offsets, utc)
         for warning in warnings:
             ctx.warn(warning)
-    if not p.detect_types:
-        return out
-    if p.decimal == "auto":
-        return _detect_types(out, ctx)
-    return dtypes.infer_types(out, decimal=p.decimal, warn=ctx.warn)  # only numbers and dates, as version 1 with a point
+    if p.detect_types and p.decimal == "auto":
+        out = _detect_types(out, ctx)
+    elif p.detect_types:
+        out = dtypes.infer_types(out, decimal=p.decimal, warn=ctx.warn)  # only numbers and dates, as version 1 with a point
+    return ranges.check_frame(out, cuttable=True, cut=ranges.cutting(p), warn=ctx.warn)
 
 
 def _described_names(description) -> list[str]:

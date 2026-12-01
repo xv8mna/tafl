@@ -26,6 +26,7 @@ from tafl.api import (
     endpoints,
     file_endpoint,
     files,
+    ranges,
     source_columns,
     source_endpoints,
     source_files,
@@ -170,6 +171,7 @@ def import_excel(df, p, ctx):
         ctx.imported_files = tuple(dict.fromkeys(path for path, _, _ in parts))
 
     out = combine(parts, p, folder, sheet_column=p.sheets in _SEVERAL_SHEETS and p.sheet_column, warn=ctx.warn)
+    out = ranges.check_frame(out)  # column names and dates that Tafl takes in
     if len(parts) == 1:
         ctx.log(f"Sheet '{parts[0][1]}'")
     elif parts:

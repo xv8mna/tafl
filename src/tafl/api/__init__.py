@@ -33,7 +33,7 @@ rows, a step of another table that uses it ends that table too.
 
 from tafl import APP_NAME
 
-from . import detection, dtypes, endpoints, expressions, files, parameters, xlsx
+from . import detection, dtypes, endpoints, expressions, files, parameters, ranges, xlsx
 from . import params as P
 from .action import Action, AddedColumn, Kind, action, file_fingerprint
 from .context import Context, Mode
@@ -98,6 +98,7 @@ __all__ = [
     "frame_from_cursor",
     "make_series",
     "parameters",
+    "ranges",
     "source_columns",
     "source_endpoints",
     "source_files",

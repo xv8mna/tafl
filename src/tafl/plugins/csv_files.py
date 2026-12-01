@@ -25,6 +25,7 @@ from tafl.api import (
     endpoints,
     file_endpoint,
     files,
+    ranges,
     selector,
     source_columns,
     source_endpoints,
@@ -133,6 +134,7 @@ def import_csv(df, p, ctx):
 
     typed = detection.detect_files(texts, guesses, warn_once, ctx.check_cancelled) if p.detect_types else texts
     out = combine(parts, p, folder, warn=ctx.warn, prepare_each=(lambda i, _text: typed[i]) if p.detect_types else None)
+    out = ranges.check_frame(out)  # column names that Tafl takes in
     used: list[dict[str, str]] = []  # of each file: the decimal separator of each of its columns of numbers with commas or points
     differ = len({decimal for decimal, _own in guesses}) > 1  # else only the columns whose values show one count, as before
     for text, frame, (decimal, own) in zip(texts, typed, guesses, strict=True) if p.detect_types else ():

@@ -1,3 +1,4 @@
+import datetime as dt
 import decimal
 import subprocess
 import sys
@@ -125,7 +126,10 @@ def test_files_of_a_folder_get_one_type(act, tmp_path):
     assert alone["Nr"].dtype == pl.Int64
 
 
-def test_numbers_of_more_than_38_digits_become_text(act, tmp_path):
+def test_numbers_of_more_than_38_digits_stop_or_are_rounded(act, tmp_path):
+    """Tafl takes in exact decimals of up to 38 digits. Up to 0.7.0 longer ones became text, with a
+    warning; now they stop the step. As the step's setting says, they get fewer decimal places,
+    rounded, until they fit, with a warning; a whole part of more than 38 digits can't fit."""
     long = D("1234567890" * 4 + "1")  # 41 digits
     table = pa.table(
         {
@@ -134,29 +138,60 @@ def test_numbers_of_more_than_38_digits_become_text(act, tmp_path):
         }
     )
     pq.write_table(table, tmp_path / "wide.parquet")
+    for outside in ("stop", "cut"):
+        with pytest.raises(ActionError) as stop:
+            act("parquet.import", None, {"file": str(tmp_path / "wide.parquet"), "outside": outside})
+        assert str(stop.value) == (
+            "Column “Long”: an exact decimal holds 38 digits, which Tafl takes in, and 1 value has more before the decimal "
+            f"point: e.g. {long}. No number of decimal places makes it fit"
+        )
+    places = D("1234567890" * 3 + ".1234567891")  # 30 + 10 digits
+    table = pa.table({"Amount": pa.array([places, D("-2.25"), None], type=pa.decimal256(40, 10))})
+    pq.write_table(table, tmp_path / "places.parquet")
+    with pytest.raises(ActionError) as stop:
+        act("parquet.import", None, {"file": str(tmp_path / "places.parquet")})
+    assert str(stop.value) == (
+        "Column “Amount”: an exact decimal holds 38 digits, which Tafl takes in, decimal places included; beside the column's "
+        f"longest whole part, 8 decimal places fit, and 1 value has more: e.g. {places}. The step's setting “Values outside "
+        "Tafl's ranges” can round them to 8 decimal places"
+    )
+    assert stop.value.remedy == {"outside": "cut"}
     ctx = StubContext()
-    df = act("parquet.import", None, {"file": str(tmp_path / "wide.parquet")}, ctx)
-    assert df.schema == {"Long": pl.String, "Short": pl.Decimal(38, 2)}
-    assert df.to_dict(as_series=False) == {"Long": [str(long), "1", None], "Short": [D("1.50"), D("-2.25"), None]}
-    assert ctx.warnings == [f"Long becomes text: its numbers are too long to be kept exactly, e.g. '{long}'"]
+    df = act("parquet.import", None, {"file": str(tmp_path / "places.parquet"), "outside": "cut"}, ctx)
+    assert df.schema == {"Amount": pl.Decimal(38, 8)}
+    assert df["Amount"].to_list() == [D("1234567890" * 3 + ".12345679"), D("-2.25"), None]
+    assert ctx.warnings == ["1 value of [Amount] was rounded to 8 decimal places, to fit into the 38 digits of an exact decimal"]
+    pq.write_table(table.select([]).append_column("Short", pa.array([D("1.50"), D("-2.25"), None], type=pa.decimal256(40, 2))), tmp_path / "short.parquet")
+    ctx = StubContext()
+    short = act("parquet.import", None, {"file": str(tmp_path / "short.parquet")}, ctx)  # short enough: as they are
+    assert short.schema == {"Short": pl.Decimal(38, 2)} and short["Short"].to_list() == [D("1.50"), D("-2.25"), None]
+    assert ctx.warnings == []
 
 
 def test_whole_numbers_of_128_bits_follow_the_rules_of_decimals(act, tmp_path):
     """Polars writes them. Beyond Int64 the import stopped with "conversion from `i128` to `i64`
-    failed": they become exact decimals now, or text beyond 38 digits."""
+    failed": they become exact decimals now; beyond 38 digits they stop the step (up to 0.7.0
+    they became text)."""
     pl.DataFrame(
         {
             "Small": pl.Series([2**40, None], dtype=pl.Int128),
             "Id": pl.Series([2**64, -5], dtype=pl.Int128),
             "Unsigned": pl.Series([2**64, 5], dtype=pl.UInt128),
-            "Top": pl.Series([2**128 - 1, 5], dtype=pl.UInt128),
+            "Top": pl.Series([10**38 - 1, 5], dtype=pl.UInt128),
         }
     ).write_parquet(tmp_path / "wide.parquet")
     ctx = StubContext()
     df = act("parquet.import", None, {"file": str(tmp_path / "wide.parquet")}, ctx)
-    assert df.schema == {"Small": pl.Int64, "Id": pl.Decimal(38, 0), "Unsigned": pl.Decimal(38, 0), "Top": pl.String}
-    assert df.rows() == [(2**40, D(2**64), D(2**64), str(2**128 - 1)), (None, D(-5), D(5), "5")]
-    assert ctx.warnings == [f"Top becomes text: its numbers are too long to be kept exactly, e.g. '{2**128 - 1}'"]
+    assert df.schema == {"Small": pl.Int64, "Id": pl.Decimal(38, 0), "Unsigned": pl.Decimal(38, 0), "Top": pl.Decimal(38, 0)}
+    assert df.rows() == [(2**40, D(2**64), D(2**64), D(10**38 - 1)), (None, D(-5), D(5), D(5))]
+    assert ctx.warnings == []
+    pl.DataFrame({"Top": pl.Series([2**128 - 1, 10**38, 5], dtype=pl.UInt128)}).write_parquet(tmp_path / "top.parquet")
+    with pytest.raises(ActionError) as stop:
+        act("parquet.import", None, {"file": str(tmp_path / "top.parquet"), "outside": "cut"})
+    assert str(stop.value) == (
+        "Column “Top”: an exact decimal holds 38 digits, which Tafl takes in, and 2 values have more before the decimal "
+        f"point: e.g. {2**128 - 1}. No number of decimal places makes them fit"
+    )
 
 
 _WIDE = """
@@ -169,15 +204,15 @@ from tafl.core import Registry
 
 registry = Registry()
 registry.load_builtin()
-columns = {f"c{i}": ["a", None] for i in range(6_000)} | {"Id": pl.Series([2**128 - 1, 5], dtype=pl.UInt128)}
+columns = {f"c{i}": ["a", None] for i in range(6_000)} | {"Id": pl.Series([2**100, 5], dtype=pl.UInt128)}
 pl.DataFrame(columns).write_parquet(sys.argv[1])
 ctx = StubContext()
 start = time.perf_counter()
 df = registry.actions["parquet.import"](None, {"file": sys.argv[1]}, ctx)
 seconds = time.perf_counter() - start
 assert seconds < 3, seconds
-assert df.width == 6_001 and df.schema["c0"] == pl.String and df["Id"].to_list() == [str(2**128 - 1), "5"]
-assert ctx.warnings == [f"Id becomes text: its numbers are too long to be kept exactly, e.g. '{2**128 - 1}'"], ctx.warnings
+assert df.width == 6_001 and df.schema["c0"] == pl.String and df["Id"].cast(pl.String).to_list() == [str(2**100), "5"]
+assert ctx.warnings == [], ctx.warnings
 """
 
 
@@ -197,6 +232,70 @@ def test_a_bracket_in_a_path_is_part_of_the_name(act, tmp_path, name):
     pl.DataFrame({"mine": [1]}).write_parquet(path)
     pl.DataFrame({"other": [2]}).write_parquet(tmp_path / "x1.parquet")
     assert act("parquet.import", None, {"file": str(path)}).columns == ["mine"]
+
+
+def test_dates_beyond_the_years_1_to_9999_stop_or_are_cut(act, tmp_path):
+    """Tafl takes in dates and date-times of the years 1 to 9999, in the local time that the grid
+    shows. Up to 0.7.0 they came in: the grid couldn't show their block of rows, and some steps
+    ended with a crash of Polars (contains on one 300,000 years away)."""
+    days = pl.Series("Due", [0, 2_932_897, None, -719_163, 2_932_897], dtype=pl.Int32).cast(pl.Date)  # 10000-01-01, 0000-12-31
+    far = pl.Series("At", [9 * 10**18, 0, None, None, None], dtype=pl.Int64).cast(pl.Datetime("us", "Europe/Berlin"))
+    pl.DataFrame([days, far]).write_parquet(tmp_path / "far.parquet")
+    with pytest.raises(ActionError) as stop:
+        act("parquet.import", None, {"file": str(tmp_path / "far.parquet")})
+    assert str(stop.value) == (
+        "Column “Due”: 3 values are outside the dates that Tafl takes in, the years 1 to 9999: e.g. 10000-01-01. "
+        "The step's setting “Values outside Tafl's ranges” can cut them to 0001-01-01 and 9999-12-31"
+    )
+    assert stop.value.remedy == {"outside": "cut"}
+    ctx = StubContext()
+    df = act("parquet.import", None, {"file": str(tmp_path / "far.parquet"), "outside": "cut"}, ctx)
+    assert df["Due"].to_list() == [dt.date(1970, 1, 1), dt.date(9999, 12, 31), None, dt.date(1, 1, 1), dt.date(9999, 12, 31)]
+    assert df["At"].dt.replace_time_zone(None).to_list()[:2] == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999), dt.datetime(1970, 1, 1, 1)]
+    assert ctx.warnings == [
+        "3 values of [Due] were cut: 1 to 0001-01-01 and 2 to 9999-12-31",
+        "1 value of [At] was cut to 9999-12-31 23:59:59.999999",
+    ]
+    contains = act("rows.filter", df, {"conditions": [{"column": "At", "operator": "contains", "value": "9999"}]})
+    assert contains.height == 1  # the crash of 0.7.0
+
+
+def test_nanoseconds_at_their_ends_become_microseconds_and_spans_reach_10000_years(act, tmp_path):
+    """DuckDB keeps the first and the last nanosecond for -infinity and infinity: a column with a
+    value on the day before 1677-09-22 or after 2262-04-10 becomes microseconds, when no value has
+    digits below a microsecond. Time spans reach 10,000 years either way."""
+    at = pl.Series("At", [-9_223_372_000_000_000_000, 0], dtype=pl.Int64).cast(pl.Datetime("ns"))  # 1677-09-21 00:13
+    pl.DataFrame([at]).write_parquet(tmp_path / "ns.parquet")
+    df = act("parquet.import", None, {"file": str(tmp_path / "ns.parquet")})
+    assert df.schema == {"At": pl.Datetime("us")} and df["At"].to_physical().to_list() == [-9_223_372_000_000_000, 0]
+    pl.DataFrame([at.to_physical().cast(pl.Int64).__add__(1).cast(pl.Datetime("ns"))]).write_parquet(tmp_path / "digits.parquet")
+    with pytest.raises(ActionError, match="2 values would lose their digits below a microsecond"):
+        act("parquet.import", None, {"file": str(tmp_path / "digits.parquet"), "outside": "cut"})
+    most = 3_652_425 * 86_400_000
+    spans = pl.Series("Span", [most, -most, None], dtype=pl.Int64).cast(pl.Duration("ms"))
+    pl.DataFrame([spans]).write_parquet(tmp_path / "spans.parquet")
+    assert act("parquet.import", None, {"file": str(tmp_path / "spans.parquet")})["Span"].to_physical().to_list() == [most, -most, None]
+    pl.DataFrame([spans + pl.Series([1, 0, 0], dtype=pl.Int64).cast(pl.Duration("ms"))]).write_parquet(tmp_path / "long.parquet")
+    with pytest.raises(ActionError, match="1 time span is longer than the 10,000 years that Tafl takes in"):
+        act("parquet.import", None, {"file": str(tmp_path / "long.parquet"), "outside": "cut"})
+
+
+def test_a_column_name_with_a_control_character_stops_the_import(act, tmp_path):
+    """Every formula on such a table ended with a crash of DuckDB (U+0000)."""
+    pl.DataFrame({"A\x00B": [1], "Tab\there": [2]}).write_parquet(tmp_path / "names.parquet")
+    with pytest.raises(ActionError) as stop:
+        act("parquet.import", None, {"file": str(tmp_path / "names.parquet")})
+    assert str(stop.value) == (
+        "Column 1 (“A␀B”) can't be used: it holds the control character U+0000, and a column's name can hold no control "
+        "characters other than tabs and line breaks"
+    )
+
+
+def test_steps_of_version_2_stop_at_values_outside_the_ranges(registry):
+    action = registry.actions["parquet.import"]
+    assert action.version == 3 and action.upgrade({"file": "a.parquet"}, 2) == {"file": "a.parquet", "outside": "stop"}
+    assert action.upgrade({"file": "a.parquet"}, 1) == {"file": "a.parquet", "no_files": "error", "outside": "stop"}
+    assert next(p for p in action.params if p.key == "outside").default == "stop"
 
 
 def test_a_file_that_isnt_parquet(act, tmp_path):

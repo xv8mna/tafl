@@ -1,0 +1,204 @@
+"""The supported ranges (tafl.api.ranges): each limit, and just beyond it."""
+
+import datetime as dt
+from decimal import Decimal as D
+
+import polars as pl
+import pytest
+
+from tafl.api import ranges
+from tafl.api.ranges import OutsideRange
+
+FIRST_DAY =(dt.date(1, 1, 1) - dt.date(1970, 1, 1)).days
+LAST_DAY = (dt.date(9999, 12, 31) - dt.date(1970, 1, 1)).days
+US = 86_400 * 1_000_000  # microseconds of a day
+
+
+def _dates(*days: int | None) -> pl.DataFrame:
+    return pl.DataFrame([pl.Series("Due", list(days), dtype=pl.Int32).cast(pl.Date)])
+
+
+def _times(values: list[int | None], unit: str = "us", zone: str | None = None, name: str = "At") -> pl.DataFrame:
+    return pl.DataFrame([pl.Series(name, values, dtype=pl.Int64).cast(pl.Datetime(unit, zone))])
+
+
+def test_dates_of_the_years_1_to_9999_come_in():
+    df = _dates(FIRST_DAY, LAST_DAY, None)
+    assert ranges.check_frame(df).equals(df)
+    times = _times([FIRST_DAY * US, (LAST_DAY + 1) * US - 1])  # 0001-01-01 00:00 and 9999-12-31 23:59:59.999999
+    assert ranges.check_frame(times).equals(times)
+    millis = _times([FIRST_DAY * 86_400_000, (LAST_DAY + 1) * 86_400_000 - 1], "ms")
+    assert ranges.check_frame(millis).equals(millis)
+
+
+@pytest.mark.parametrize(("day", "shown"), [(LAST_DAY + 1, "10000-01-01"), (FIRST_DAY - 1, "0000-12-31")])
+def test_a_date_just_beyond_stops_the_import(day, shown):
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(_dates(0, day, day), cuttable=True)
+    assert str(stop.value) == (
+        f"Column “Due”: 2 values are outside the dates that Tafl takes in, the years 1 to 9999: e.g. {shown}. "
+        "The step's setting “Values outside Tafl's ranges” can cut them to 0001-01-01 and 9999-12-31"
+    )
+    assert stop.value.remedy == {"outside": "cut"}
+
+
+def test_a_date_time_just_beyond_stops_and_steps_that_cant_cut_say_nothing_about_it():
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(_times([0, (LAST_DAY + 1) * US]))
+    assert str(stop.value) == (
+        "Column “At”: 1 value is outside the date-times that Tafl takes in, the years 1 to 9999: e.g. 10000-01-01 00:00:00"
+    )
+    assert stop.value.remedy is None
+    with pytest.raises(OutsideRange, match="e.g. 0000-12-31 23:59:59.999999$"):
+        ranges.check_values(_times([FIRST_DAY * US - 1])["At"])
+
+
+def test_the_cut_makes_the_first_or_the_last_moment_and_says_how_many():
+    warnings = []
+    df = pl.DataFrame([_dates(LAST_DAY + 5, None, FIRST_DAY - 400, 0, LAST_DAY + 1)["Due"], pl.Series("n", [1, 2, 3, 4, 5])])
+    out = ranges.check_frame(df, cuttable=True, cut=True, warn=warnings.append)
+    assert out["Due"].to_list() == [dt.date(9999, 12, 31), None, dt.date(1, 1, 1), dt.date(1970, 1, 1), dt.date(9999, 12, 31)]
+    assert out["n"].to_list() == [1, 2, 3, 4, 5]
+    assert warnings == ["3 values of [Due] were cut: 1 to 0001-01-01 and 2 to 9999-12-31"]
+    warnings.clear()
+    out = ranges.check_frame(_times([0, 10**18, None], "ms"), cuttable=True, cut=True, warn=warnings.append)
+    assert out["At"].to_list() == [dt.datetime(1970, 1, 1), dt.datetime(9999, 12, 31, 23, 59, 59, 999000), None]
+    assert warnings == ["1 value of [At] was cut to 9999-12-31 23:59:59.999"]
+
+
+def test_a_time_zone_counts_with_its_local_time():
+    """9999-12-31 23:00 in UTC is 10000-01-01 08:00 in Tokyo, which the grid would show; 0001-01-01
+    01:00 in UTC is 0000-12-31 in New York (UTC-4:56 then)."""
+    tokyo = _times([(LAST_DAY + 1) * US - 3600 * 1_000_000, (LAST_DAY + 1) * US - 9 * 3600 * 1_000_000 - 1], zone="Asia/Tokyo")
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(tokyo)
+    assert "1 value is outside the date-times that Tafl takes in, the years 1 to 9999, in the local time of its time zone" in str(stop.value)
+    assert "e.g. 10000-01-01 08:00:00 in Asia/Tokyo (9999-12-31 23:00:00 in UTC)" in str(stop.value)
+    warnings = []
+    out = ranges.check_frame(tokyo, cuttable=True, cut=True, warn=warnings.append)
+    local = out["At"].dt.replace_time_zone(None).to_list()
+    assert local == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999)] * 2 and warnings == ["1 value of [At] was cut to 9999-12-31 23:59:59.999999"]
+    new_york = _times([FIRST_DAY * US + 3600 * 1_000_000, FIRST_DAY * US + 5 * 3600 * 1_000_000], zone="America/New_York")
+    with pytest.raises(OutsideRange, match="e.g. 0000-12-31 20:03:58 in America/New_York"):
+        ranges.check_frame(new_york)
+    far = _times([900 * 10**16, 0], zone="Europe/Berlin")  # about 287,000 years on: it has no local time
+    with pytest.raises(OutsideRange, match=r"e.g. 287168-08-24 16:00:00 in UTC$"):
+        ranges.check_frame(far)
+
+
+def test_nanoseconds_beyond_their_days_become_microseconds_unless_digits_would_go():
+    first, last = ranges.NANOSECONDS
+    inside = _times([first, last], "ns")
+    assert ranges.check_frame(inside).equals(inside)
+    for beyond in (first - 1000, last + 1, 2**63 - 807):
+        out = ranges.check_frame(_times([beyond - beyond % 1000, 0], "ns"))
+        assert out.schema["At"] == pl.Datetime("us") and out["At"].to_physical()[0] == (beyond - beyond % 1000) // 1000
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(_times([last + 1, 1], "ns"))
+    assert str(stop.value) == (
+        "Column “At” holds date-times in nanoseconds, which Tafl takes in from 1677-09-22 to 2262-04-10, and 1 is beyond "
+        "(e.g. 2262-04-11 00:00:00); in microseconds, which reach further, 1 value would lose its digits below a "
+        "microsecond (e.g. 1970-01-01 00:00:00.000000001)"
+    )
+
+
+@pytest.mark.parametrize("unit", ["ms", "us"])
+def test_time_spans_of_up_to_10000_years(unit):
+    most = ranges.SPAN_DAYS * 86_400 * {"ms": 1000, "us": 10**6}[unit]
+    spans = pl.DataFrame([pl.Series("Span", [most, -most, None], dtype=pl.Int64).cast(pl.Duration(unit))])
+    assert ranges.check_frame(spans).equals(spans)
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(spans.with_columns(pl.col("Span") * 2))
+    assert str(stop.value).startswith("Column “Span”: 2 time spans are longer than the 10,000 years that Tafl takes in")
+    with pytest.raises(OutsideRange, match="1 time span is longer"):
+        ranges.check_values(pl.Series("Span", [-most - 1], dtype=pl.Int64).cast(pl.Duration(unit)))
+
+
+def test_column_names():
+    ranges.check_names(["a\tb", "line\nbreak\r", "x" * 1000, "ä€😀"])
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_names(["ok", "a\x00b"])
+    assert str(stop.value) == (
+        "Column 2 (“a␀b”) can't be used: it holds the control character U+0000, and a column's name can hold no control "
+        "characters other than tabs and line breaks"
+    )
+    for name in ("\x1fname", "x\x7f", "\x0bx", "\x0c"):
+        with pytest.raises(OutsideRange, match="control character U\\+00"):
+            ranges.check_names([name])
+    with pytest.raises(OutsideRange, match="it has 1,001 characters, and a column's name can have at most 1,000"):
+        ranges.check_frame(pl.DataFrame({"x" * 1001: [1]}))
+
+
+def test_numbers_read_from_text_reach_as_far_as_decimal_numbers_do():
+    texts = ["1.7976931348623157e308", "1.7976931348623159e308", "2.2250738585072014e-308", "2.2250738585072011e-308",
+             "1e-400", "0,0e-999", "inf", "-infinity", "nan", "0", "-0.0", "1e400"]  # fmt: skip
+    numbers = pl.Series([float(t.replace(",", ".")) for t in texts])
+    outside = ranges.floats_outside(pl.Series(texts), numbers).to_list()
+    assert outside == [False, True, False, True, True, False, False, False, False, False, False, True]
+    assert ranges.typed_float_problem("1e400", float("inf"), "Net") == (
+        "'1e400' is too big for a decimal number (column 'Net'): decimal numbers reach up to 1.7976931348623157e+308"
+    )
+    assert ranges.typed_float_problem(" 1e-400 ", 0.0, "Net") == (
+        "'1e-400' is too close to 0 for a decimal number (column 'Net'): a value other than 0 needs to be at least "
+        "2.2250738585072014e-308"
+    )
+    assert ranges.typed_float_problem("inf", float("inf"), "Net") is None
+
+
+def test_digits_of_a_decimal_number():
+    assert ranges.typed_digits_problem("123456789012345", 123456789012345.0, "Net", ".") is None  # 15 digits
+    assert ranges.typed_digits_problem("0,1", 0.1, "Net", ",") is None
+    assert ranges.typed_digits_problem("12345678901234567", 12345678901234567.0, "Net", ".") == (
+        "'12345678901234567' has more digits than a decimal number keeps (about 15), so in column 'Net' it would be "
+        "12345678901234568"
+    )
+
+
+def test_exact_decimals_of_up_to_38_digits():
+    fits = [D("1" * 30 + ".12345678"), D("-0.5"), None]
+    assert ranges.fit_decimals("Amount", fits) == (fits, 8)
+    long = [D("1" * 30 + ".123456789"), D("2.5")]  # 39 digits
+    with pytest.raises(OutsideRange) as stop:
+        ranges.fit_decimals("Amount", long)
+    assert str(stop.value) == (
+        "Column “Amount”: an exact decimal holds 38 digits, which Tafl takes in, decimal places included; beside the column's "
+        f"longest whole part, 8 decimal places fit, and 1 value has more: e.g. {long[0]}"
+    )
+    assert stop.value.remedy is None
+    warnings = []
+    with ranges.importing({"outside": "stop"}, warnings.append), pytest.raises(OutsideRange) as stop:
+        ranges.fit_decimals("Amount", long)
+    assert str(stop.value).endswith(f"e.g. {long[0]}. The step's setting “Values outside Tafl's ranges” can round them to 8 decimal places")
+    assert stop.value.remedy == {"outside": "cut"}
+    with ranges.importing({"outside": "cut"}, warnings.append):
+        assert ranges.fit_decimals("Amount", long) == ([D("1" * 30 + ".12345679"), D("2.50000000")], 8)
+    assert warnings == ["1 value of [Amount] was rounded to 8 decimal places, to fit into the 38 digits of an exact decimal"]
+    whole = [D("1" * 39)]
+    with ranges.importing({"outside": "cut"}, warnings.append), pytest.raises(OutsideRange) as stop:
+        ranges.fit_decimals("Id", whole)
+    assert str(stop.value) == (
+        "Column “Id”: an exact decimal holds 38 digits, which Tafl takes in, and 1 value has more before the decimal point: "
+        f"e.g. {'1' * 39}. No number of decimal places makes it fit"
+    )
+    assert stop.value.remedy is None
+    assert ranges.literal_digits("1200000000000000000000000000000000003.02") == 39
+    assert ranges.literal_digits("000123.4500") == 7 and ranges.literal_digits(".5") == 1
+
+
+def test_texts_of_dates_far_beyond():
+    assert ranges.text_of(FIRST_DAY - 1, pl.Date) == "0000-12-31"
+    assert ranges.text_of(LAST_DAY + 1, pl.Date) == "10000-01-01"
+    assert ranges.text_of(-(10**8), pl.Date) == "-271821-04-20"
+    assert ranges.text_of(1_500, pl.Datetime("ms")) == "1970-01-01 00:00:01.5"
+    for day in (0, 1, 59, 60, 365, 11_016, -1, -719_162, 2_932_896):
+        assert ranges.text_of(day, pl.Date) == (dt.date(1970, 1, 1) + dt.timedelta(days=day)).isoformat()
+
+
+def test_wide_frames_are_checked_in_one_query():
+    """4,000 date columns: their lowest and highest values come from one query."""
+    import time
+
+    df = pl.DataFrame({f"d{i}": pl.Series([0, 100, None], dtype=pl.Int32).cast(pl.Date) for i in range(4_000)})
+    start = time.perf_counter()
+    assert ranges.check_frame(df) is df
+    assert time.perf_counter() - start < 2

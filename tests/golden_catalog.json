@@ -1954,9 +1954,9 @@
    "category": "Import",
    "kind": "source",
    "side_effects": false,
-   "version": 3,
+   "version": 4,
    "plugin": "databases",
-   "help": "Reads a whole table or view, or the result of a SQL query written in the database's own SQL dialect (T-SQL for SQL Server). Imports also run while editing, e.g. when a project is opened, so they change nothing: a SQLite file is opened for reading only, and what a query changes in SQL Server is rolled back (a query that commits by itself keeps its changes). Numbers keep all their digits: a column with numbers of more digits than a decimal number keeps (about 15), or with whole numbers too big for a whole-number column, stays a column of exact decimals. A SQL Server datetimeoffset column becomes date-times in UTC, the moments it holds, or (as steps saved before this choice read it) text with its offset, 2026-10-01T08:30:00+02:00; SQL Server's driver reads date-times to the microsecond, and for a column with 7 digits of a second the step says that a 7th digit, if any, is cut. \"Detect numbers and dates in text columns\" finds them in text, with the decimal separator of each column as the CSV import does (also in amounts and percentages), or only numbers and dates with a chosen one; steps saved before it could be chosen use the point, as they did.",
+   "help": "Reads a whole table or view, or the result of a SQL query written in the database's own SQL dialect (T-SQL for SQL Server). Imports also run while editing, e.g. when a project is opened, so they change nothing: a SQLite file is opened for reading only, and what a query changes in SQL Server is rolled back (a query that commits by itself keeps its changes). Numbers keep all their digits: a column with numbers of more digits than a decimal number keeps (about 15), or with whole numbers too big for a whole-number column, stays a column of exact decimals. A SQL Server datetimeoffset column becomes date-times in UTC, the moments it holds, or (as steps saved before this choice read it) text with its offset, 2026-10-01T08:30:00+02:00; SQL Server's driver reads date-times to the microsecond, and for a column with 7 digits of a second the step says that a 7th digit, if any, is cut. \"Detect numbers and dates in text columns\" finds them in text, with the decimal separator of each column as the CSV import does (also in amounts and percentages), or only numbers and dates with a chosen one; steps saved before it could be chosen use the point, as they did. Tafl takes in exact decimals of up to 38 digits, dates of the years 1 to 9999 and time spans of up to 10,000 years: a value beyond them stops the step, or, as \"Values outside Tafl's ranges\" says, an exact decimal is rounded to fewer decimal places and a date cut to 0001-01-01 or 9999-12-31, with a warning.",
    "settings": [
     {
      "key": "connection",
@@ -2072,6 +2072,25 @@
        "label": "Text with the offset"
       }
      ]
+    },
+    {
+     "key": "outside",
+     "kind": "choice",
+     "label": "Values outside Tafl's ranges",
+     "required": false,
+     "default": "stop",
+     "help": "Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become 0001-01-01 or 9999-12-31 23:59:59.999999, and exact decimals lose decimal places (rounded) until they fit.",
+     "visible_if": null,
+     "options": [
+      {
+       "value": "stop",
+       "label": "Stop the step"
+      },
+      {
+       "value": "cut",
+       "label": "Cut them to the limit, with a warning"
+      }
+     ]
     }
    ],
    "adds_columns": [],
@@ -2109,6 +2128,12 @@
       "enum": [
        "utc",
        "text"
+      ]
+     },
+     "outside": {
+      "enum": [
+       "stop",
+       "cut"
       ]
      }
     },
@@ -3565,9 +3590,9 @@
    "category": "Import",
    "kind": "source",
    "side_effects": false,
-   "version": 2,
+   "version": 3,
    "plugin": "parquet_files",
-   "help": "Reads a Parquet file, or all Parquet files of a folder (and its subfolders) into one table. Parquet is the compact, column-based format of data lakes (written by Spark, Databricks, pandas, DuckDB, ...); column types are stored in the file, so nothing has to be detected. Decimal columns keep all their digits: those without decimal places become whole numbers when every value fits, the others stay exact decimals; numbers of more than 38 digits become text. Whole numbers of 128 bits follow the same rules. Files are matched by column names.",
+   "help": "Reads a Parquet file, or all Parquet files of a folder (and its subfolders) into one table. Parquet is the compact, column-based format of data lakes (written by Spark, Databricks, pandas, DuckDB, ...); column types are stored in the file, so nothing has to be detected. Decimal columns keep all their digits: those without decimal places become whole numbers when every value fits, the others stay exact decimals. Whole numbers of 128 bits follow the same rules. Files are matched by column names.\n\nTafl takes in dates and date-times of the years 1 to 9999 and exact decimals of up to 38 digits: a value beyond them stops the step, or, as \"Values outside Tafl's ranges\" says, is cut to the limit (a date to 0001-01-01 or 9999-12-31, an exact decimal to fewer decimal places), with a warning. Time spans reach 10,000 years either way.",
    "settings": [
     {
      "key": "source",
@@ -3696,6 +3721,25 @@
        "folder"
       ]
      }
+    },
+    {
+     "key": "outside",
+     "kind": "choice",
+     "label": "Values outside Tafl's ranges",
+     "required": false,
+     "default": "stop",
+     "help": "Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become 0001-01-01 or 9999-12-31 23:59:59.999999, and exact decimals lose decimal places (rounded) until they fit.",
+     "visible_if": null,
+     "options": [
+      {
+       "value": "stop",
+       "label": "Stop the step"
+      },
+      {
+       "value": "cut",
+       "label": "Cut them to the limit, with a warning"
+      }
+     ]
     }
    ],
    "adds_columns": [
@@ -3758,6 +3802,12 @@
      },
      "path_column": {
       "type": "boolean"
+     },
+     "outside": {
+      "enum": [
+       "stop",
+       "cut"
+      ]
      }
     },
     "patternProperties": {

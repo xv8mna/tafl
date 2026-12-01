@@ -17,6 +17,7 @@ from tafl.api import (
     dtypes,
     expressions,
     files,
+    ranges,
     source_columns,
     source_endpoints,
     source_files,
@@ -29,9 +30,12 @@ _MAX_DIGITS = 38  # of a decimal number that Polars keeps exactly (Decimal)
 
 
 def _migrate_import(params: dict, from_version: int) -> dict:
-    """Version 2 can go on without files in the folder."""
+    """Version 2 can go on without files in the folder; version 3 stops at values outside Tafl's
+    ranges, or cuts them."""
     if from_version < 2:
         params.setdefault("no_files", "error")
+    if from_version < 3:
+        params.setdefault(ranges.OUTSIDE, "stop")
     return params
 
 
@@ -40,8 +44,8 @@ def _migrate_import(params: dict, from_version: int) -> dict:
     "Import Parquet files",
     category="Import",
     kind="source",
-    params=source_params("Parquet files (*.parquet *.pq);;All files (*.*)", "*.parquet;*.pq"),
-    version=2,
+    params=[*source_params("Parquet files (*.parquet *.pq);;All files (*.*)", "*.parquet;*.pq"), ranges.outside_param()],
+    version=3,
     migrate=_migrate_import,
     summary=lambda p: f"Import {source_summary(p)}",
     fingerprint=sources_fingerprint,
@@ -53,26 +57,34 @@ def import_parquet(df, p, ctx):
     table. Parquet is the compact, column-based format of data lakes (written by Spark,
     Databricks, pandas, DuckDB, ...); column types are stored in the file, so nothing has to
     be detected. Decimal columns keep all their digits: those without decimal places become
-    whole numbers when every value fits, the others stay exact decimals; numbers of more than
-    38 digits become text. Whole numbers of 128 bits follow the same rules. Files are matched by
-    column names."""
+    whole numbers when every value fits, the others stay exact decimals. Whole numbers of 128
+    bits follow the same rules. Files are matched by column names.
+
+    Tafl takes in dates and date-times of the years 1 to 9999 and exact decimals of up to 38
+    digits: a value beyond them stops the step, or, as "Values outside Tafl's ranges" says, is cut
+    to the limit (a date to 0001-01-01 or 9999-12-31, an exact decimal to fewer decimal places),
+    with a warning. Time spans reach 10,000 years either way."""
     files, folder = source_files(p, ctx)
     parts = []
-    for path in files:
-        ctx.check_cancelled()
-        parts.append((path, None, _shown_digits(_read(path, ctx.warn))))
+    with ranges.importing(p, ctx.warn):
+        for path in files:
+            ctx.check_cancelled()
+            parts.append((path, None, _shown_digits(_read(path))))
     if len(files) > 1:
         ctx.log(f"{len(files)} files")
-    return combine(parts, p, folder, prepare=lambda data: _standard_types(data, ctx.warn), warn=ctx.warn)
+    out = combine(parts, p, folder, prepare=_standard_types, warn=ctx.warn)
+    return ranges.check_frame(out, cuttable=True, cut=ranges.cutting(p), warn=ctx.warn)
 
 
-def _standard_types(data: pl.DataFrame, warn) -> pl.DataFrame:
+def _standard_types(data: pl.DataFrame) -> pl.DataFrame:
     columns = [dtypes.normalize(data[name], exact=True) for name in data.columns]
     # data.schema once: each call builds the types of all columns again
     for column, dtype in zip(columns, data.schema.values()):  # whole numbers of 128 bits with more than 38 digits
         if dtype.is_integer() and column.dtype == pl.String:
             # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
-            warn(_too_long(column.name, column[column.alias("text").str.len_chars().arg_max()]))
+            digits = column.alias("text").str.strip_chars_start("-").str.len_chars()
+            longest, count = column[digits.arg_max()], int((digits > ranges.DECIMAL_DIGITS).sum())
+            raise ranges.OutsideRange(ranges.decimals_message(column.name, longest, count))
     return data.with_columns(columns)
 
 
@@ -107,11 +119,7 @@ def _unreadable(path: Path) -> str:
     return f"Could not read {path.name}: it has a type of values that Tafl can't read"
 
 
-def _too_long(name: str, longest: str) -> str:
-    return f"{name} becomes text: its numbers are too long to be kept exactly, e.g. '{longest}'"
-
-
-def _read(path: Path, warn) -> pl.DataFrame:
+def _read(path: Path) -> pl.DataFrame:
     try:
         return pl.read_parquet(path, glob=False)  # a [ is part of the name, not a pattern
     except Exception as e:
@@ -134,9 +142,8 @@ def _read(path: Path, warn) -> pl.DataFrame:
         column = table.column(i)
         try:  # the values may be short enough
             column = column.cast(pa.decimal128(_MAX_DIGITS, column.type.scale))
-        except (pa.ArrowInvalid, ValueError):
-            column = column.cast(pa.string())
-            longest = max((v for v in column.to_pylist() if v is not None), key=len, default="")
-            warn(_too_long(name, longest))
+        except (pa.ArrowInvalid, ValueError):  # fewer decimal places, as the step's setting says, or a stop
+            values, places = ranges.fit_decimals(name, column.to_pylist())
+            column = pa.array(values, type=pa.decimal128(_MAX_DIGITS, places))
         table = table.set_column(i, name, column)
     return pl.from_arrow(table)

@@ -94,6 +94,9 @@ class StepResult:
     # The message of a SkipRest: on the step that raised it (OK) and on the steps after it (SKIPPED)
     skip_rest: str | None = None
     imported: Imported | None = None  # of an import of all files in a folder: the files it read
+    # Of an error: the settings that let the step go on (an import's "cut them to the limit", see
+    # ranges.OutsideRange), which the window offers as a button; None for most errors
+    remedy: dict[str, Any] | None = None
     # Rows and columns of the data: they stay when a run lets go of the data (``keep_results``)
     shape: tuple[int, int] | None = field(default=None, init=False)
 
@@ -959,7 +962,8 @@ class _Evaluation:
             )
         except ActionError as e:  # also a DuckDB query that Ctrl+C stopped ("Query interrupted")
             self._stop_if_stopping(ctx)
-            return _error(step, str(e), messages=ctx.messages, seconds=time.perf_counter() - started)
+            remedy = getattr(e, "remedy", None)
+            return _error(step, str(e), messages=ctx.messages, seconds=time.perf_counter() - started, remedy=remedy)
         except Exception as e:
             self._stop_if_stopping(ctx)
             seconds = time.perf_counter() - started
@@ -1128,6 +1132,7 @@ def _error(
     *,
     inherited: bool = False,
     seconds: float = 0.0,
+    remedy: Any = None,
 ) -> StepResult:
     return StepResult(
         step.id,
@@ -1137,6 +1142,7 @@ def _error(
         messages=list(messages or []),
         seconds=seconds,
         inherited=inherited,
+        remedy=dict(remedy) if isinstance(remedy, Mapping) and remedy else None,
     )
 
 

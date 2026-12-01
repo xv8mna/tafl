@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import polars as pl
 
+from . import ranges
 from .errors import NO_MEMORY, ActionError, Cancelled, TaflError
 from .names import col
 from .parameters import fill_sql, sql_literal, sql_spans
@@ -496,9 +497,11 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, 
     Decimals keep all their digits, so that different IDs never become equal: whole numbers
     (when ``dtype`` is Int64 or a Decimal without decimal places) become Int64 when every value
     fits, other decimals Float64 when it keeps every value as it is; else they stay Decimal
-    (``dtype`` when it is one that holds them), or text beyond its 38 digits. Whole numbers beside decimal
-    numbers (possible in SQLite) follow the same rules, and so do whole numbers beyond Int64
-    (Python's have no limit). Columns holding several kinds of values, also decimals beside
+    (``dtype`` when it is one that holds them). Beyond the 38 digits of an exact decimal, Tafl's
+    range, they stop the reading (``ranges.fit_decimals``: within an import step that cuts them,
+    they are rounded to fewer decimal places), and so do whole numbers beyond them. Whole numbers
+    beside decimal numbers (possible in SQLite) follow the same rules, but a column that needs
+    more digits for them becomes text. Columns holding several kinds of values, also decimals beside
     text, become text instead of losing values, with a blob as hex digits. A value that is an
     ``ActionError`` (what a driver's output converter gives for a value it can't read) stops the
     reading with its message, where ``{column}`` stands for the column's name. ``types_fit``:
@@ -511,7 +514,7 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, 
         problem = next(v for v in values if isinstance(v, ActionError))
         raise ActionError(str(problem).replace("{column}", name))
     if decimal.Decimal in kinds and kinds <= _NUMBERS:  # beside other kinds of values: text, below
-        return _decimals(name, values, dtype, checked=not types_fit)
+        return _decimals(name, values, dtype, checked=not types_fit, exact_values=float not in kinds)
     if isinstance(dtype, pl.Decimal) and kinds and kinds <= {int, float}:
         # A connector's Decimal type for the driver's whole and decimal numbers: one too narrow for them
         # empties or rounds them (123456789012 in a Decimal(10, 0), 1.5 there is 2)
@@ -536,7 +539,7 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, 
     # Whole numbers beyond Int64 as decimals: Polars would make them UInt64 or Int128, and empty
     # those beyond Int128
     if kinds == {int} and dtype in (None, pl.Int64) and (series.dtype != pl.Int64 or series.null_count() > values.count(None)):
-        return _decimals(name, values, pl.Int64)
+        return _decimals(name, values, pl.Int64, exact_values=True)
     return series
 
 
@@ -550,14 +553,18 @@ def _text(value: Any) -> str:
     return "0x" + bytes(value).hex().upper() if isinstance(value, _BLOBS) else str(value)
 
 
-def _decimals(name: str, values: list[Any], dtype: pl.DataType | None, checked: bool = False) -> pl.Series:
+def _decimals(
+    name: str, values: list[Any], dtype: pl.DataType | None, checked: bool = False, exact_values: bool = False
+) -> pl.Series:
     """``make_series`` for decimal values (and the numbers among them), or for whole numbers
     beside decimal numbers or beyond Int64. ``checked``: ``dtype`` may not fit the values (a
     connector's type that isn't the database's own, ``Connector.types_fit``, or one too narrow for
     whole and decimal numbers, ``_as_decimals``): one without decimal places makes whole numbers
     only of values that are whole, only the values tell whether a decimal number keeps them, and
     a Decimal type is kept only when it holds each value as it is (Polars would round the others:
-    1.125 is 1.12 with 2 decimal places)."""
+    1.125 is 1.12 with 2 decimal places). ``exact_values``: all values are exact (decimals or
+    whole numbers), so that more than 38 digits are beyond Tafl's range of exact decimals (see
+    ``ranges.fit_decimals``), not a mix of decimal numbers and long whole numbers, which is text."""
     numbers = [v if v is None or isinstance(v, decimal.Decimal) else decimal.Decimal(str(v)) for v in values]
     exact = dtype if isinstance(dtype, pl.Decimal) else None
     whole_numbers = dtype == pl.Int64 or (exact is not None and exact.scale == 0)
@@ -575,15 +582,22 @@ def _decimals(name: str, values: list[Any], dtype: pl.DataType | None, checked: 
     if checked and exact is not None and not all(v is None or _held(v, exact) for v in numbers):
         exact = None  # the type the values need, which Polars finds
     series = None
+    finite = all(v is None or v.is_finite() for v in numbers)
     # A Decimal has no NaN or infinity, and Polars stops at more than 38 decimal places (1e-39 from
-    # SQLite has 39): text, below. The decimals of a driver's own type (SQL Server's) have no more.
-    if all(v is None or (v.is_finite() and (exact is not None or v.as_tuple().exponent >= -38)) for v in numbers):
+    # SQLite has 39), below
+    if finite and all(v is None or exact is not None or v.as_tuple().exponent >= -38 for v in numbers):
         try:
             series = pl.Series(values=numbers, dtype=exact).alias(name)  # named afterwards, as in make_series
         except Exception:  # more than the 38 digits a Decimal holds
             pass
+        except BaseException as error:  # Polars (Rust) can crash at a value its type doesn't hold
+            if type(error).__name__ != "PanicException":
+                raise
     # Polars empties a value whose digits don't fit beside the decimal places of the others
     if series is None or series.null_count() > numbers.count(None):
+        if exact_values and finite:  # exact decimals beyond 38 digits: rounded, or a stop (Tafl's range)
+            fitted, places = ranges.fit_decimals(name, numbers)
+            return pl.Series(values=fitted, dtype=pl.Decimal(38, places)).alias(name)
         return pl.Series(name, [None if v is None else str(v) for v in numbers], dtype=pl.String)
     return series
 
@@ -622,14 +636,14 @@ def _as_decimals(name: str, values: list[Any], dtype: pl.Decimal, floats: bool) 
     try:
         series = pl.Series(values=values, dtype=dtype, strict=False)  # named afterwards, as in make_series
     except Exception:  # e.g. a whole number beyond what Polars takes
-        return _decimals(name, values, dtype, checked=True)
+        return _decimals(name, values, dtype, checked=True, exact_values=True)
     if series.null_count() == values.count(None):
         return series.alias(name)
     if not floats and dtype.scale == 0:  # whole numbers: Int64 when they fit, as _decimals gives them (at once)
         whole = pl.Series(values=values, dtype=pl.Int64, strict=False)
         if whole.null_count() == values.count(None):
             return whole.alias(name)
-    return _decimals(name, values, dtype, checked=True)
+    return _decimals(name, values, dtype, checked=True, exact_values=not floats)
 
 
 def _from_texts(values: list[Any], dtype: pl.Decimal) -> tuple[pl.Series, pl.Series]:

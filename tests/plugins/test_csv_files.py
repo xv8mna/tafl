@@ -268,7 +268,8 @@ def test_line_ends_converted_twice_after_the_first_line(act, tmp_path):
 def test_a_line_end_converted_twice_in_a_value_of_a_wide_file_stays(act, tmp_path):
     """The first line end of a wide table can be beyond the 64 KB looked at for the delimiter: the
     value lost a \\r."""
-    (tmp_path / "w.csv").write_bytes(b"A;" + b"N" * 70_000 + b'\r\n"x\r\r\ny";1\r\n')
+    names = ";".join(f"{i:03d}" + "N" * 997 for i in range(70)).encode()  # 70 names of 1,000 characters, the most a name has
+    (tmp_path / "w.csv").write_bytes(b"A;" + names + b'\r\n"x\r\r\ny"' + b";1" * 70 + b"\r\n")
     assert act("csv.import", None, {"file": str(tmp_path / "w.csv")})["A"].to_list() == ["x\r\r\ny"]
 
 

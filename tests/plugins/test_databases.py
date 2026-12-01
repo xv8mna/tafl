@@ -465,6 +465,53 @@ def test_an_import_works_with_a_connector_that_knows_nothing_of_read_only(plugin
     assert result.first_error is None and result.df["id"].to_list() == [1, 2]
 
 
+class _Decimals(_SqliteFile):
+    """A plugin's connector whose driver gives exact decimals (texts of the table, as Python's
+    Decimal), and says that they have 38 digits with 10 decimal places."""
+
+    def connect(self, settings, ctx, *, create=False):
+        con = super().connect(settings, ctx, create=create)
+        con.row_factory = lambda _cursor, row: tuple(decimal.Decimal(v) if isinstance(v, str) else v for v in row)
+        return con
+
+    def dtype_for(self, description):
+        return pl.Decimal(38, 10)
+
+
+def test_exact_decimals_beyond_38_digits_stop_the_import_or_are_rounded(project, registry, monkeypatch, tmp_path):
+    """Tafl takes in exact decimals of up to 38 digits. A value with more decimal places than the
+    driver's type made Polars end with a crash (1E-39 for 10 decimal places); now the import stops
+    with a plain message, or rounds them to fewer decimal places as its setting says."""
+    D = decimal.Decimal
+    con = sqlite3.connect(tmp_path / "data.db")
+    con.execute("CREATE TABLE amounts (amount TEXT)")
+    con.executemany("INSERT INTO amounts VALUES (?)", [("-1.23456789012345678E-30",), ("12.5",), (None,)])
+    con.commit()
+    con.close()
+    monkeypatch.setitem(registry.connectors, "plugin", _Decimals())
+    project.add_connection("plugin", "plugin", file="data.db")
+    result = import_table(project, registry, connection="plugin", table="amounts")
+    assert result.first_error == (
+        "Column “amount”: an exact decimal holds 38 digits, which Tafl takes in, decimal places included; beside the column's "
+        "longest whole part, 36 decimal places fit, and 1 value has more: e.g. -0.00000000000000000000000000000123456789012345678. "
+        "The step's setting “Values outside Tafl's ranges” can round them to 36 decimal places"
+    )
+    assert result.steps[0].remedy == {"outside": "cut"}
+    cut = import_table(project, registry, connection="plugin", table="amounts", outside="cut")
+    assert cut.first_error is None
+    rounded = D("-0.000000000000000000000000000001234568")
+    assert cut.df.schema == {"amount": pl.Decimal(38, 36)} and cut.df["amount"].to_list() == [rounded, D("12.5"), None]
+    assert cut.steps[0].messages == [
+        ("warning", "1 value of [amount] was rounded to 36 decimal places, to fit into the 38 digits of an exact decimal")
+    ]
+    fitting = sqlite3.connect(tmp_path / "data.db")
+    fitting.execute("UPDATE amounts SET amount = '0.1234567890123456789' WHERE amount LIKE '-1.2%'")
+    fitting.commit()
+    fitting.close()
+    exact = import_table(project, registry, connection="plugin", table="amounts")
+    assert exact.df.schema == {"amount": pl.Decimal(38, 19)} and exact.df["amount"].to_list() == [D("0.1234567890123456789"), D("12.5"), None]
+
+
 def test_an_import_gives_read_only_to_a_connector_that_overrides_connect_read_only(project, registry, monkeypatch):
     opened = []
 
@@ -695,7 +742,8 @@ def test_a_step_saved_before_the_decimal_separator_detects_as_before(project, re
     that turn such texts into numbers themselves (Replace, Change type) give the same results."""
     _prices(tmp_path / "data.db")
     action = registry.actions["db.import"]
-    assert action.version == 3 and action.upgrade({"detect_types": True}, 1) == {"detect_types": True, "decimal": ".", "datetimeoffset": "text"}
+    upgraded = {"detect_types": True, "decimal": ".", "datetimeoffset": "text", "outside": "stop"}
+    assert action.version == 4 and action.upgrade({"detect_types": True}, 1) == upgraded
     before = {name: values for name, (_text, values) in _PRICES.items()}
     types = {"comma": pl.String, "point": pl.Float64, "thousands": pl.Float64, "either": pl.Float64}  # 1,000: not Int64
     old = import_table(project, registry, table="prices", detect_types=True).df
@@ -809,10 +857,10 @@ def test_import_steps_saved_before_the_choice_read_datetimeoffset_as_text(regist
     """Steps saved by versions 1 and 2 read SQL Server datetimeoffset columns as text with the
     offset, as 0.6.4 did: they keep their results. A new step reads date-times in UTC."""
     action = registry.actions["db.import"]
-    assert action.version == 3
-    assert action.upgrade({"connection": "x"}, 2) == {"connection": "x", "datetimeoffset": "text"}
-    assert action.upgrade({"connection": "x"}, 1) == {"connection": "x", "decimal": ".", "datetimeoffset": "text"}
-    assert action.upgrade({"connection": "x", "datetimeoffset": "utc"}, 3) == {"connection": "x", "datetimeoffset": "utc"}
+    assert action.version == 4
+    assert action.upgrade({"connection": "x"}, 2) == {"connection": "x", "datetimeoffset": "text", "outside": "stop"}
+    assert action.upgrade({"connection": "x"}, 1) == {"connection": "x", "decimal": ".", "datetimeoffset": "text", "outside": "stop"}
+    assert action.upgrade({"connection": "x", "datetimeoffset": "utc"}, 3) == {"connection": "x", "datetimeoffset": "utc", "outside": "stop"}
     assert next(p for p in action.params if p.key == "datetimeoffset").default == "utc"
 
 
@@ -945,7 +993,8 @@ def test_a_tiny_decimal_number_beside_a_long_whole_number_makes_text(project, re
     assert make_series("Id", [10**18 + 1, 1e-39]).to_list() == ["1000000000000000001", "1E-39"]
     assert make_series("Id", [2**56, 1e-40, None]).to_list() == ["72057594037927936", "1E-40", None]
     D = decimal.Decimal
-    assert make_series("Id", [D(12345678901234567), D("-1E-39")]).to_list() == ["12345678901234567", "-1E-39"]
+    with pytest.raises(ActionError, match="21 decimal places fit, and 1 value has more: e.g. -0.000000000000000000000000000000000000001$"):
+        make_series("Id", [D(12345678901234567), D("-1E-39")])
     assert make_series("Id", [10**18 + 1, 1e-38]).to_list() == ["1000000000000000001", "1E-38"]  # 38 places, as before
     assert make_series("Id", [D("0." + "1" * 38)]).dtype == pl.Decimal(38, 38)  # 38 places fit
     assert make_series("Id", [10**18 + 1, 0.5]).to_list() == [D("1000000000000000001.0"), D("0.5")]
@@ -956,7 +1005,6 @@ def test_a_tiny_decimal_number_beside_a_long_whole_number_makes_text(project, re
     [
         ([123456789012, 5, None], pl.Decimal(10, 0), [123456789012, 5, None], pl.Int64),
         ([12345678901234567890, 5, None], pl.Decimal(10, 0), [decimal.Decimal(12345678901234567890), decimal.Decimal(5), None], pl.Decimal(38, 0)),
-        ([10**39 + 7, 5, None], pl.Decimal(38, 0), [str(10**39 + 7), "5", None], pl.String),
         ([123456789012, 5, None], pl.Decimal(5, 2), [123456789012.0, 5.0, None], pl.Float64),
         ([12345678901234567, 5, None], pl.Decimal(5, 2), [decimal.Decimal(12345678901234567), decimal.Decimal(5), None], pl.Decimal(38, 0)),
         ([123456789012.0, 5.0, None], pl.Decimal(10, 0), [123456789012, 5, None], pl.Int64),
@@ -974,8 +1022,8 @@ def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values,
     """A plugin's ``dtype_for`` gave a Decimal type that couldn't hold the whole and decimal numbers of
     the driver: Polars emptied them ([123456789012, 5] with Decimal(10, 0) was [empty, 5]) or rounded
     them (1.5 was 2). They are kept as the driver's decimals are: whole numbers, decimal numbers,
-    exact decimals of the digits they need, or text beyond 38 digits. Numbers that the type holds
-    get it, as before."""
+    exact decimals of the digits they need (beyond 38 digits, Tafl's range, they stop the reading:
+    see the next test). Numbers that the type holds get it, as before."""
     from tafl.api import make_series
 
     class Cursor:
@@ -988,6 +1036,14 @@ def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values,
 
     for series in (make_series("n", values, dtype), frame_from_cursor(Cursor(), lambda description: dtype)["n"]):
         assert series.dtype == kind and series.to_list() == kept
+
+
+def test_whole_numbers_beyond_38_digits_for_a_connectors_decimal_type_stop_the_reading():
+    """As the driver's own exact decimals beyond the 38 digits that Tafl takes in (they were text)."""
+    from tafl.api import make_series, ranges
+
+    with pytest.raises(ranges.OutsideRange, match=r"^Column “n”: an exact decimal holds 38 digits, which Tafl takes in"):
+        make_series("n", [10**39 + 7, 5, None], pl.Decimal(38, 0))
 
 
 @pytest.mark.parametrize(
@@ -1864,16 +1920,18 @@ def test_decimals_keep_their_digits():
     assert make_series("Rate", [D("1.5"), None]).dtype == pl.Float64  # a driver that gives no type
     assert make_series("Rate", [D("0.12345678901234567"), None]).dtype == pl.Decimal(38, 17)
     assert make_series("N", [D("5")], pl.Int64).to_list() == [5]
-    huge = make_series("Huge", [D("1" * 40), D("1.5")])  # more than the 38 digits of a Decimal
-    assert huge.to_list() == ["1" * 40, "1.5"]
-    assert make_series("Id", [D("1" * 38), D("1.5")]).to_list() == ["1" * 38, "1.5"]  # 38 digits and a decimal place
+    with pytest.raises(ActionError, match="1 value has more before the decimal point: e.g. 1{40}. No number"):  # beyond 38 digits
+        make_series("Huge", [D("1" * 40), D("1.5")])
+    with pytest.raises(ActionError, match="0 decimal places fit, and 1 value has more: e.g. 1.5$"):  # 38 digits and a decimal place
+        make_series("Id", [D("1" * 38), D("1.5")])
     assert make_series("Id", [D("1" * 20), D("NaN")]).to_list() == ["1" * 20, "NaN"]
 
 
 def test_whole_numbers_beyond_int64_follow_the_rules_of_decimals():
     """A driver can give Python's whole numbers, which have no limit (e.g. for a HUGEINT column).
     Polars made them UInt64 or Int128, which are no standard types, and emptied those beyond
-    Int128 without a word. Now they become exact decimals, or text beyond 38 digits."""
+    Int128 without a word. Now they become exact decimals; beyond 38 digits they stop the reading
+    (up to 0.7.0 they became text)."""
     from tafl.api import make_series
 
     D = decimal.Decimal
@@ -1881,7 +1939,8 @@ def test_whole_numbers_beyond_int64_follow_the_rules_of_decimals():
         exact = make_series("Id", values)
         assert exact.dtype == pl.Decimal(38, 0) and exact.to_list() == [None if v is None else D(v) for v in values]
     for values in ([2**127, 1], [2**128, 1, None], [-(2**127) - 1, 1], [1] * 200 + [2**200], [10**38, 1]):
-        assert make_series("Id", values).to_list() == [None if v is None else str(v) for v in values]
+        with pytest.raises(ActionError, match="more before the decimal point: .*No number of decimal places makes it fit"):
+            make_series("Id", values)
     told = make_series("Id", [2**64, 1], pl.Int64)  # a driver that says Int64
     assert told.dtype == pl.Decimal(38, 0) and told.to_list() == [D(2**64), D(1)]
     assert make_series("Id", [2**63 - 1, -(2**63), None]).dtype == pl.Int64  # as before

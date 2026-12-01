@@ -1,0 +1,609 @@
+"""The ranges of values that Tafl takes in, and the plain messages for a value outside them.
+
+Tafl takes in only values that are known, tested and work. A value outside these ranges stops
+the step that brings it in, with a message that names the column, an example and how many values
+are outside, and how to keep such a value where there is a way. Only at an import step, and only
+for dates and exact decimals, the user can choose to cut such values to the limit
+instead: the step's setting "Values outside Tafl's ranges" (``outside_param``, stored as
+``OUTSIDE``), with a warning on each calculation. The checks run where values come in (imports,
+typed values, parameters) and in the steps that make new values (formulas, Change type, Fill,
+Replace, Aggregate, Pivot), not on every result.
+
+- Dates and date-times: the years 1 to 9999, in the local time that the grid shows (that of
+  its time zone for a column with one).
+- Date-times in nanoseconds: from 1677-09-22 to 2262-04-10 (DuckDB keeps the ends of the
+  nanoseconds for -infinity and infinity). A step that makes a value beyond them makes the
+  column microseconds, when no value has digits below a microsecond.
+- Decimal numbers read from text: finite, at most 1.7976931348623157e308, and a value other
+  than 0 at least 2.2250738585072014e-308 (a smaller one keeps fewer digits, or becomes 0). The
+  words nan and inf are read as they are.
+- A value that becomes a decimal number keeps its digits (a decimal number keeps every
+  number of up to 15 significant digits): checked where the digits decide which rows match.
+- Exact decimals: at most 38 digits, decimal places included.
+- Column names: no control characters other than tabs and line breaks, at most 1,000
+  characters.
+- Sizes: a formula of at most 1,000,000 characters (and ``FORMULA_DEPTH`` levels), Calculate
+  columns with at most 1,000 formulas, Filter rows with at most 4,000 conditions.
+- Time spans: at most 10,000 years either way (the longest span between two dates that Tafl takes in).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import re
+import sys
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from decimal import ROUND_HALF_UP, Context, Decimal
+from typing import Any, NamedTuple
+
+import polars as pl
+
+from . import params as P
+from .errors import ActionError
+from .names import col
+
+FIRST_YEAR, LAST_YEAR = 1, 9999
+# The nanoseconds since 1970 (UTC) of 1677-09-22 00:00:00 and of 2262-04-10 23:59:59.999999999
+NANOSECONDS = (-9_223_286_400_000_000_000, 9_223_286_399_999_999_999)
+SPAN_DAYS = 3_652_425  # of time spans: 10,000 years of 365.2425 days
+FLOAT_LARGEST = sys.float_info.max  # 1.7976931348623157e308
+FLOAT_SMALLEST = sys.float_info.min  # 2.2250738585072014e-308, the smallest that keeps all its digits
+DECIMAL_DIGITS = 38
+NAME_CHARACTERS = 1_000
+FORMULA_CHARACTERS = 1_000_000
+# Levels of a formula, as DuckDB counts them (a chain of additions has one for each +). Python 3.12
+# ended the program at about 870 levels: DuckDB's own work on them overflows the stack of the thread
+FORMULA_DEPTH = 800
+FORMULAS = 1_000  # of one Calculate columns: about 3,700 took 28 seconds and then DuckDB ran out of memory
+CONDITIONS = 4_000  # of one Filter rows
+
+OUTSIDE = "outside"  # the setting of an import step: "stop" (the default) or "cut"
+CUT = {OUTSIDE: "cut"}
+CUT_BUTTON = "Cut them to the limit"
+SPLIT = "split it into several steps"
+
+_EPOCH_DAYS = 719_162  # days from 0001-01-01 to 1970-01-01
+_FIRST_DAY = -_EPOCH_DAYS  # 0001-01-01, in days since 1970
+_LAST_DAY = 2_932_896  # 9999-12-31
+_DAY_SECONDS = 86_400
+_PER_SECOND = {"ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
+_UNIT_WORDS = {"ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # tab, line feed and carriage return are allowed
+_SHOWN_CONTROL = {code: chr(0x2400 + code) for code in range(32)} | {0x7F: "␡"}  # ␀ ␁ … ␡
+
+
+class OutsideRange(ActionError):
+    """A value outside a range that Tafl supports (see the module). ``remedy``: the settings of
+    the step that let it go on, such as ``CUT`` for an import step, or None."""
+
+    def __init__(self, message: str, *, remedy: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.remedy = remedy
+
+
+def outside_param() -> P.Choice:
+    """The setting of an import step for values outside Tafl's ranges (dates, exact
+    decimals): stop the step (the default), or cut them to the limit with a warning."""
+    return P.Choice(
+        OUTSIDE,
+        "Values outside Tafl's ranges",
+        [("stop", "Stop the step"), ("cut", "Cut them to the limit, with a warning")],
+        help="Dates from the year 1 to 9999 and exact decimals of up to 38 digits. Cut: dates beyond them become "
+        "0001-01-01 or 9999-12-31 23:59:59.999999, and exact decimals lose decimal places (rounded) until they fit.",
+    )
+
+
+def cutting(params: Any) -> bool:
+    """Whether an import step's settings say to cut values outside the ranges."""
+    try:
+        return params.get(OUTSIDE) == "cut"
+    except AttributeError:
+        return False
+
+
+# --- dates, date-times and time spans --------------------------------------------------------------
+
+
+def check_frame(
+    df: pl.DataFrame, *, cuttable: bool = False, cut: bool = False, warn: Callable[[str], None] | None = None
+) -> pl.DataFrame:
+    """The data of an import step, checked: its column names, and the values of its dates
+    and date-times and time spans, with the lowest and the highest value of all
+    such columns from one query. Raises an ``OutsideRange``. ``cuttable``: the step has the
+    setting ``OUTSIDE``, and the error tells to cut (its ``remedy``); with ``cut``, dates and
+    date-times beyond the years 1 to 9999 become the first or the last moment of them instead,
+    and ``warn`` is told how many of each column. A column in nanoseconds beyond 1677-09-22 to
+    2262-04-10 becomes microseconds."""
+    check_names(df.columns)
+    columns = [(name, dtype) for name, dtype in df.schema.items() if dtype in (pl.Date, pl.Datetime, pl.Duration)]
+    if not columns or not df.height:
+        return df
+    ends = df.select(
+        expression
+        for k, (name, _) in enumerate(columns)
+        for expression in (col(name).to_physical().min().alias(f"l{k}"), col(name).to_physical().max().alias(f"h{k}"))
+    ).row(0)
+    changed = []
+    for k, (name, _dtype) in enumerate(columns):
+        fitted = _fitted(df.get_column(name), name, ends[2 * k], ends[2 * k + 1], cuttable=cuttable, cut=cut, warn=warn)
+        if fitted is not None:
+            changed.append(fitted.alias(name))
+    return df.with_columns(changed) if changed else df
+
+
+def check_values(s: pl.Series, column: str | None = None) -> pl.Series:
+    """``check_frame`` for the values of one column that a step made (a formula's, Change type's,
+    a filled or replaced column): an OutsideRange for dates beyond the years 1 to 9999 and time
+    spans beyond 10,000 years; date-times in nanoseconds beyond 1677-09-22 to 2262-04-10 become
+    microseconds. ``column``: the column's name in a message (else the Series' own)."""
+    if s.dtype not in (pl.Date, pl.Datetime, pl.Duration):
+        return s
+    physical = s.to_physical()
+    fitted = _fitted(s, s.name if column is None else column, physical.min(), physical.max(), cuttable=False)
+    return s if fitted is None else fitted.alias(s.name)
+
+
+def _fitted(
+    values: pl.Series,
+    name: str,
+    low: int | None,
+    high: int | None,
+    *,
+    cuttable: bool,
+    cut: bool = False,
+    warn: Callable[[str], None] | None = None,
+) -> pl.Series | None:
+    """The checks of ``check_frame`` for one column, whose lowest and highest physical values are
+    ``low`` and ``high``: None when they are all inside, else the column changed, or an
+    OutsideRange."""
+    if low is None or high is None:
+        return None
+    dtype = values.dtype
+    if dtype == pl.Duration:
+        check_spans(values, name, low, high)
+        return None
+    if isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns":
+        return _nanoseconds(values, name, low, high)
+    return _dates(values, name, low, high, cuttable=cuttable, cut=cut, warn=warn)
+
+
+def _dates(
+    values: pl.Series,
+    name: str,
+    low: int,
+    high: int,
+    *,
+    cuttable: bool,
+    cut: bool,
+    warn: Callable[[str], None] | None,
+) -> pl.Series | None:
+    """For a column of dates or date-times (not nanoseconds) whose lowest and highest physical
+    values are ``low`` and ``high``: None when all are in the years 1 to 9999; with ``cut`` the
+    column cut to them; else an OutsideRange. A column with a time zone is checked in its local
+    time, worked out only for the values near the ends: one far beyond has none (Polars stops)."""
+    dtype = values.dtype
+    first, last = _limits(dtype)
+    zone = dtype.time_zone if isinstance(dtype, pl.Datetime) else None
+    margin = 0 if zone is None else 2 * _DAY_SECONDS * _PER_SECOND[dtype.time_unit]  # a zone is less than a day away
+    if first + margin <= low and high <= last - margin:
+        return None
+    physical = values.alias("value").to_physical()
+    if zone is None:
+        below, above = physical < first, physical > last
+    else:
+        below, above = _local_outside(physical, dtype, first, last, margin)
+    count_below, count_above = int(below.sum()), int(above.sum())
+    if not count_below and not count_above:
+        return None
+    if not cut:
+        example = physical.filter(below | above)[0]
+        message = _dates_message(name, dtype, example, count_below + count_above, cuttable=cuttable)
+        raise OutsideRange(message, remedy=CUT if cuttable else None)
+    lowest, highest = (_local_limit(dtype, end) for end in (first, last)) if zone else (first, last)
+    out = pl.select(
+        pl.when(pl.lit(below)).then(pl.lit(lowest, dtype=pl.Int64)).when(pl.lit(above)).then(pl.lit(highest, dtype=pl.Int64))
+        .otherwise(pl.lit(physical).cast(pl.Int64))
+    ).to_series()
+    if warn is not None:
+        warn(_cut_message(name, dtype, count_below, count_above))
+    return out.cast(pl.Int32).cast(dtype) if dtype == pl.Date else out.cast(dtype)
+
+
+def _limits(dtype: pl.DataType) -> tuple[int, int]:
+    """The physical values of the first and the last moment of the years 1 to 9999 in a column of
+    ``dtype`` (Date: days since 1970; Datetime: its unit since 1970)."""
+    if dtype == pl.Date:
+        return _FIRST_DAY, _LAST_DAY
+    per_day = _DAY_SECONDS * _PER_SECOND[dtype.time_unit]
+    return _FIRST_DAY * per_day, (_LAST_DAY + 1) * per_day - 1
+
+
+def _local_outside(physical: pl.Series, dtype: pl.DataType, first: int, last: int, margin: int) -> tuple[pl.Series, pl.Series]:
+    """For the moments ``physical`` of a column with a time zone: which have a local time before
+    the year 1, and which after 9999. Only those within ``margin`` of the ends are worked out in
+    local time; those beyond the margin are outside whatever their zone."""
+    near = ((physical < first + margin) | (physical > last - margin)) & ((physical >= first - margin) & (physical <= last + margin))
+    rows = near.fill_null(False).arg_true()
+    local = physical.gather(rows).cast(dtype).dt.replace_time_zone(None).to_physical()
+    below = (physical < first - margin).fill_null(False).scatter(rows, (local < first).fill_null(False))
+    above = (physical > last + margin).fill_null(False).scatter(rows, (local > last).fill_null(False))
+    return below, above
+
+
+def _local_limit(dtype: pl.DataType, local: int) -> int:
+    """The moment (physical) of the local time ``local`` (physical, without a zone) in the zone of
+    ``dtype``; the earlier one if a clock change repeats it, the one an hour later if it skips it."""
+    for shift in (0, 3600 * _PER_SECOND[dtype.time_unit]):
+        naive = pl.Series([local + shift], dtype=pl.Int64).cast(pl.Datetime(dtype.time_unit))
+        moment = naive.dt.replace_time_zone(dtype.time_zone, ambiguous="earliest", non_existent="null")
+        if not moment.null_count():
+            return moment.to_physical()[0]
+    return local
+
+
+def _dates_message(name: str, dtype: pl.DataType, example: int, count: int, *, cuttable: bool) -> str:
+    """The message for ``count`` dates or date-times of a column outside the years 1 to 9999, with
+    the first one (physical: in UTC for a column with a time zone)."""
+    kind = "dates" if dtype == pl.Date else "date-times"
+    zone = dtype.time_zone if isinstance(dtype, pl.Datetime) else None
+    shown = text_of(example, dtype)
+    if zone:
+        local = _local_text(example, dtype)
+        shown = f"{local} in {zone} ({shown} in UTC)" if local else f"{shown} in UTC"
+    values = f"{count:,} value{'s are' if count != 1 else ' is'}"
+    where = f", in the local time of its time zone ({zone})" if zone else ""
+    message = f"Column “{name}”: {values} outside the {kind} that Tafl takes in, the years {FIRST_YEAR} to {LAST_YEAR}{where}: e.g. {shown}"
+    if cuttable:
+        message += (
+            f". The step's setting “Values outside Tafl's ranges” can cut them to {_end_text(dtype, False)} and "
+            f"{_end_text(dtype, True)}"
+        )
+    return message
+
+
+def _local_text(physical: int, dtype: pl.DataType) -> str | None:
+    """The local time of a moment of a column with a time zone as text, when it is near enough to
+    the years 1 to 9999 to have one."""
+    first, last = _limits(dtype)
+    margin = 2 * _DAY_SECONDS * _PER_SECOND[dtype.time_unit]
+    if not first - margin <= physical <= last + margin:
+        return None
+    local = pl.Series([physical], dtype=pl.Int64).cast(dtype).dt.replace_time_zone(None).to_physical()[0]
+    return text_of(local, pl.Datetime(dtype.time_unit))
+
+
+def _cut_message(name: str, dtype: pl.DataType, below: int, above: int) -> str:
+    """The warning when dates or date-times of a column were cut to the years 1 to 9999."""
+    parts = [f"{count:,} to {_end_text(dtype, end)}" for count, end in ((below, False), (above, True)) if count]
+    total = below + above
+    values = f"{total:,} value{'s' if total != 1 else ''} of [{name}] {'were' if total != 1 else 'was'} cut"
+    return f"{values} to {parts[0].partition(' to ')[2]}" if len(parts) == 1 else f"{values}: " + " and ".join(parts)
+
+
+def _end_text(dtype: pl.DataType, last: bool) -> str:
+    """The first or the last moment of the years 1 to 9999 in the unit of ``dtype``."""
+    if dtype == pl.Date:
+        return "9999-12-31" if last else "0001-01-01"
+    if not last:
+        return "0001-01-01 00:00:00"
+    return "9999-12-31 23:59:59." + "9" * {"ms": 3, "us": 6, "ns": 9}[dtype.time_unit]
+
+
+def _nanoseconds(values: pl.Series, name: str, low: int, high: int) -> pl.Series | None:
+    """For a column of date-times in nanoseconds: None when all are from 1677-09-22 to
+    2262-04-10; else the column in microseconds, when none of its values has digits below a
+    microsecond; else an OutsideRange."""
+    if NANOSECONDS[0] <= low and high <= NANOSECONDS[1]:
+        return None
+    physical = values.alias("value").to_physical()
+    finer = physical.filter((physical % 1000) != 0)
+    if finer.len():
+        beyond = physical.filter((physical < NANOSECONDS[0]) | (physical > NANOSECONDS[1]))
+        raise OutsideRange(
+            f"Column “{name}” holds date-times in nanoseconds, which Tafl takes in from 1677-09-22 to 2262-04-10, and "
+            f"{beyond.len():,} {'is' if beyond.len() == 1 else 'are'} beyond (e.g. {text_of(beyond[0], values.dtype)}); in "
+            f"microseconds, which reach further, {finer.len():,} value{'s' if finer.len() != 1 else ''} would lose "
+            f"{'its' if finer.len() == 1 else 'their'} digits below a microsecond (e.g. {text_of(finer[0], values.dtype)})"
+        )
+    return values.dt.cast_time_unit("us")
+
+
+def check_spans(values: pl.Series, name: str, low: int | None = None, high: int | None = None) -> None:
+    """For a column of time spans: at most 10,000 years either way (``low`` and ``high``: its
+    lowest and highest physical values, if they are known)."""
+    if values.dtype != pl.Duration:
+        return
+    if low is None or high is None:
+        physical = values.to_physical()
+        low, high = physical.min(), physical.max()
+        if low is None:
+            return
+    most = SPAN_DAYS * _DAY_SECONDS * _PER_SECOND[values.dtype.time_unit]
+    if -most <= low and high <= most:
+        return
+    from .dtypes import text_expr
+
+    physical = values.alias("value").to_physical()
+    beyond = (physical < -most) | (physical > most)
+    example = pl.select(text_expr(pl.lit(values.filter(beyond).head(1)), values.dtype)).item()
+    count = int(beyond.sum())
+    raise OutsideRange(
+        f"Column “{name}”: {count:,} time span{'s are' if count != 1 else ' is'} longer than the 10,000 years that Tafl "
+        f"takes in (at most {SPAN_DAYS:,} days either way), e.g. {example}"
+    )
+
+
+def text_of(physical: int, dtype: pl.DataType) -> str:
+    """A date or a date-time (its physical value, in UTC for a column with a time zone) as text,
+    also far beyond the years that Python and Polars write: 10000-01-01, -0001-12-31 08:30:00."""
+    if dtype == pl.Date:
+        return _civil(physical)
+    per_second = _PER_SECOND[dtype.time_unit] if isinstance(dtype, pl.Datetime) else 1_000_000
+    seconds, fraction = divmod(physical, per_second)
+    days, rest = divmod(seconds, _DAY_SECONDS)
+    hours, rest = divmod(rest, 3600)
+    text = f"{_civil(days)} {hours:02d}:{rest // 60:02d}:{rest % 60:02d}"
+    if fraction:
+        text += "." + f"{fraction:0{len(str(per_second)) - 1}d}".rstrip("0")
+    return text
+
+
+def _civil(days: int) -> str:
+    """Days since 1970-01-01 as a date of the calendar of today, also before the year 1 (the year
+    before 1 is 0, as in ISO 8601) and after 9999: Howard Hinnant's algorithm."""
+    z = days + 719_468
+    era = z // 146_097
+    day_of_era = z - era * 146_097
+    year_of_era = (day_of_era - day_of_era // 1460 + day_of_era // 36_524 - day_of_era // 146_096) // 365
+    day_of_year = day_of_era - (365 * year_of_era + year_of_era // 4 - year_of_era // 100)
+    shifted = (5 * day_of_year + 2) // 153
+    day = day_of_year - (153 * shifted + 2) // 5 + 1
+    month = shifted + 3 if shifted < 10 else shifted - 9
+    year = year_of_era + era * 400 + (month <= 2)
+    sign = "-" if year < 0 else ""
+    return f"{sign}{abs(year):04d}-{month:02d}-{day:02d}"
+
+
+def date_outside(value: Any, dtype: pl.DataType) -> bool:
+    """Whether one typed date or date-time (a Series of one, or its physical value) is outside
+    the years 1 to 9999 (in the column's unit, without a zone)."""
+    physical = value.to_physical()[0] if isinstance(value, pl.Series) else value
+    first, last = _limits(dtype)
+    return physical is not None and not first <= physical <= last
+
+
+def typed_date_problem(text: str, column: str) -> str:
+    """The message for a typed date or date-time outside the years 1 to 9999."""
+    return f"'{text.strip()}' is outside the years {FIRST_YEAR} to {LAST_YEAR} that Tafl takes in (column '{column}')"
+
+
+# --- decimal numbers ---------------------------------------------------------------------------------
+
+
+def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
+    """For numbers read from text: True where the decimal number of a text written with digits
+    is infinite (beyond 1.7976931348623157e308), or nearer to 0 than 2.2250738585072014e-308 while
+    the text has a digit other than 0 (1e-400 becomes 0). The words nan, inf and infinity are what
+    they say."""
+    frame = pl.DataFrame([texts.alias("text").cast(pl.String), numbers.alias("number").cast(pl.Float64)])
+    mantissa = pl.col("text").str.replace(r"[eE][+-]?[0-9]+\s*$", "")
+    digits = pl.col("text").str.contains("[0-9]")
+    big = pl.col("number").is_infinite() & digits
+    small = (pl.col("number").abs() < FLOAT_SMALLEST) & mantissa.str.contains("[1-9]")
+    return frame.select((big | small).fill_null(False).alias(texts.name)).to_series()
+
+
+def typed_float_problem(text: str, number: float | None, column: str) -> str | None:
+    """For one number typed in a setting (``number``: its decimal number): the message when it
+    is beyond decimal numbers, else None."""
+    if number is None:
+        return None
+    if not floats_outside(pl.Series([text]), pl.Series([number], dtype=pl.Float64))[0]:
+        return None
+    return float_problem(text.strip(), number, column)
+
+
+def float_problem(text: str, number: float, column: str, count: int = 1) -> str:
+    """The message for numbers beyond decimal numbers: ``text`` the first, ``count`` of them."""
+    what = f"'{text}'" if count == 1 else f"{count:,} values, e.g. '{text}',"
+    if number != number or abs(number) == float("inf"):
+        verb = "is" if count == 1 else "are"
+        return f"{what} {verb} too big for a decimal number (column '{column}'): decimal numbers reach up to {FLOAT_LARGEST!r}"
+    verb = "is" if count == 1 else "are"
+    return (
+        f"{what} {verb} too close to 0 for a decimal number (column '{column}'): a value other than 0 needs to be at least "
+        f"{FLOAT_SMALLEST!r}"
+    )
+
+
+def typed_digits_problem(text: str, number: float | None, column: str, decimal: str) -> str | None:
+    """For one number typed in a setting that is compared with (or written into) a column of
+    decimal numbers: the message when its decimal number ``number`` doesn't keep its digits (a
+    decimal number keeps about 15), else None."""
+    from .dtypes import float_loses_digits, plain_numbers, text_expr
+
+    if number is None or number != number or abs(number) == float("inf"):
+        return None
+    plain = plain_numbers(pl.Series([text.strip()]), decimal)
+    if not float_loses_digits(plain, ".")[0]:
+        return None
+    shown = pl.select(text_expr(pl.lit(number, dtype=pl.Float64), pl.Float64)).item()
+    return (
+        f"'{text.strip()}' has more digits than a decimal number keeps (about 15), so in column '{column}' it would be "
+        f"{shown}"
+    )
+
+
+# --- exact decimals -------------------------------------------------------------------------------------
+
+
+_ROUNDING = Context(prec=4 * DECIMAL_DIGITS, rounding=ROUND_HALF_UP)
+
+
+def decimal_places(values: Iterable[Decimal | None], scale: int | None = None) -> int | None:
+    """For exact decimals (Python's Decimal, finite): the decimal places with which all of them
+    fit into 38 digits: ``scale`` (or those they have) when they fit with them, else fewer; None
+    when a whole part has more than 38 digits."""
+    whole = places = 0
+    for value in values:
+        if value is None:
+            continue
+        _, digits, exponent = value.as_tuple()
+        whole = max(whole, len(digits) + exponent)
+        places = max(places, -exponent)
+    places = places if scale is None else scale
+    if whole > DECIMAL_DIGITS:
+        return None
+    return min(places, DECIMAL_DIGITS - max(whole, 0))
+
+
+def round_decimals(values: Sequence[Decimal | None], places: int) -> tuple[list[Decimal | None], int]:
+    """``values`` rounded half away from zero to ``places`` decimal places, and how many of them
+    changed."""
+    quantum = Decimal(1).scaleb(-places)
+    out, changed = [], 0
+    for value in values:
+        if value is None:
+            out.append(None)
+            continue
+        rounded = value.quantize(quantum, context=_ROUNDING)
+        changed += rounded != value
+        out.append(rounded)
+    return out, changed
+
+
+class _Import(NamedTuple):
+    cut: bool
+    warn: Callable[[str], None] | None
+
+
+_importing: contextvars.ContextVar[_Import | None] = contextvars.ContextVar("_importing", default=None)
+
+
+@contextlib.contextmanager
+def importing(params: Any, warn: Callable[[str], None] | None = None) -> Iterator[None]:
+    """Within it, an import step with the setting ``OUTSIDE`` (``params``, its settings) reads
+    its data: exact decimals of more than 38 digits (``fit_decimals``, as ``make_series`` gives
+    them) are rounded when it says to cut them, and ``warn`` is told; else they stop the step with
+    an error that tells to cut."""
+    token = _importing.set(_Import(cutting(params), warn))
+    try:
+        yield
+    finally:
+        _importing.reset(token)
+
+
+def fit_decimals(name: str, values: list[Decimal | None]) -> tuple[list[Decimal | None], int]:
+    """Exact decimals that come in (Python's Decimal, finite), and the decimal places they
+    get: as they are when they fit into 38 digits with the most decimal places among them; else
+    rounded to as many decimal places as fit beside the longest whole part, in an import step that
+    cuts them (``importing``, with a warning); else an OutsideRange, which tells to cut within an
+    import step that can. A whole part of more than 38 digits always stops."""
+    whole = places = 0
+    for value in values:
+        if value is not None:
+            _, digits, exponent = value.as_tuple()
+            whole, places = max(whole, len(digits) + exponent), max(places, -exponent)
+    if whole + places <= DECIMAL_DIGITS:
+        return values, places
+    state = _importing.get()
+    if whole > DECIMAL_DIGITS:
+        long = [v for v in values if v is not None and len(v.as_tuple().digits) + v.as_tuple().exponent > DECIMAL_DIGITS]
+        raise OutsideRange(decimals_message(name, format(max(long, key=abs), "f"), len(long), cuttable=False))
+    fitted = DECIMAL_DIGITS - max(whole, 0)
+    rounded, changed = round_decimals(values, fitted)
+    if state is None or not state.cut:
+        example = next(v for v, r in zip(values, rounded, strict=True) if v is not None and v != r)
+        message = decimals_message(name, format(example, "f"), changed, cuttable=state is not None, places=fitted)
+        raise OutsideRange(message, remedy=CUT if state is not None else None)
+    if state.warn is not None and changed:
+        state.warn(rounded_message(name, changed, fitted))
+    return rounded, fitted
+
+
+def decimals_message(name: str, example: Any, count: int, *, cuttable: bool | None = None, places: int | None = None) -> str:
+    """The message for exact decimals beyond 38 digits, with an example and how many values
+    are beyond. ``places``: the decimal places that fit beside the longest whole part of the
+    column, which ``count`` values have more of; None for whole parts of more than 38 digits.
+    ``cuttable``: whether the step's setting can round them (None: say nothing of it)."""
+    shown = str(example)
+    shown = shown if len(shown) <= 60 else shown[:59] + "…"
+    values = f"{count:,} value{'s have' if count != 1 else ' has'}"
+    if places is None:
+        return (
+            f"Column “{name}”: an exact decimal holds 38 digits, which Tafl takes in, and {values} more before the decimal "
+            f"point: e.g. {shown}. No number of decimal places makes {'it' if count == 1 else 'them'} fit"
+        )
+    message = (
+        f"Column “{name}”: an exact decimal holds 38 digits, which Tafl takes in, decimal places included; beside the "
+        f"column's longest whole part, {places} decimal place{'s fit' if places != 1 else ' fits'}, and {values} more: e.g. {shown}"
+    )
+    if cuttable:
+        message += f". The step's setting “Values outside Tafl's ranges” can round them to {places} decimal places"
+    return message
+
+
+def rounded_message(name: str, count: int, places: int) -> str:
+    """The warning when exact decimals were rounded to fit into 38 digits."""
+    values = f"{count:,} value{'s' if count != 1 else ''} of [{name}] {'were' if count != 1 else 'was'}"
+    return f"{values} rounded to {places} decimal place{'s' if places != 1 else ''}, to fit into the 38 digits of an exact decimal"
+
+
+def literal_digits(text: str) -> int:
+    """The digits of a number as a formula writes it (without an exponent), as DuckDB counts them
+    for an exact decimal: those of its whole part without the zeros in front, and all its decimal
+    places."""
+    whole, _, places = text.replace("_", "").partition(".")
+    return len(whole.lstrip("0")) + len(places)
+
+
+# --- column names -------------------------------------------------------------------------------------
+
+
+def name_problem(name: str) -> str | None:
+    """Why a column can't have this name, or None."""
+    if len(name) > NAME_CHARACTERS:
+        return f"it has {len(name):,} characters, and a column's name can have at most {NAME_CHARACTERS:,}"
+    found = _CONTROL.search(name)
+    if found:
+        return (
+            f"it holds the control character U+{ord(found.group()):04X}, and a column's name can hold no control "
+            "characters other than tabs and line breaks"
+        )
+    return None
+
+
+def shown_name(name: str) -> str:
+    """A column's name for a message: control characters as their pictures (␀), a long one cut."""
+    shown = name if len(name) <= 60 else name[:59] + "…"
+    return shown.translate(_SHOWN_CONTROL)
+
+
+def check_names(names: Sequence[str], *, what: str = "Column") -> None:
+    """An OutsideRange for the first name that a column can't have. Quick: one look at all of
+    them first."""
+    if not any(len(name) > NAME_CHARACTERS for name in names) and not _CONTROL.search("".join(names)):
+        return
+    for number, name in enumerate(names, start=1):
+        if (problem := name_problem(name)) is not None:
+            raise OutsideRange(f"{what} {number:,} (“{shown_name(name)}”) can't be used: {problem}")
+
+
+# --- sizes --------------------------------------------------------------------------------------------------
+
+
+def check_formula_size(formula: str) -> None:
+    """A formula of more than ``FORMULA_CHARACTERS`` characters stops before its work starts."""
+    if len(formula) > FORMULA_CHARACTERS:
+        raise OutsideRange(
+            f"The formula has {len(formula):,} characters, more than the {FORMULA_CHARACTERS:,} that Tafl takes in: "
+            f"{SPLIT}, or into several formulas"
+        )
+
+
+def check_count(count: int, most: int, what: str, step: str) -> None:
+    """A step with more than ``most`` of ``what`` (formulas, conditions) stops before its work
+    starts."""
+    if count > most:
+        raise OutsideRange(f"{step} has {count:,} {what}, more than the {most:,} that one step takes: {SPLIT}")
