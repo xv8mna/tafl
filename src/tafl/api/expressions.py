@@ -1509,39 +1509,58 @@ def _whole_for_fine_date_times(text: str, formula: str, schema: Mapping[str, pl.
 
 def _made_fine(formula: str, tokens: list[Token], column: str | None, value: str) -> bool:
     """Whether the formula makes the text of DuckDB's message a date-time in nanoseconds, milliseconds
-    or seconds, which stops with DuckDB's INT64 message too: the message's column (also in parentheses)
-    with CAST([s] AS TIMESTAMP_NS) or [s]::TIMESTAMP_S; or, for a text that the formula doesn't write
-    (a function makes it: UPPER('x')::TIMESTAMP_NS), any value. TRY_CAST makes no error."""
-    if column is None and any(t.kind == "string" and formula[t.start + 1 : t.end - 1].replace("''", "'") == value for t in tokens):
-        return False  # a text written in the formula: see _fine_literal and _partners
-    by_name = {} if column is None else {_fold(column): column}
+    or seconds, which stops with DuckDB's INT64 message too (see _fine_operands): the message's column,
+    when it is all of such a value (CAST([s] AS TIMESTAMP_NS), ([s])::TIMESTAMP_S); a text that the
+    formula writes, when it is part of one (LOWER('x')::TIMESTAMP_NS, CAST(COALESCE([s], 'x') AS
+    TIMESTAMP_NS)), not when it is only compared with a number ([n] = 'abc'); or, for a text that
+    the formula doesn't write (a function makes it: UPPER('x')::TIMESTAMP_NS), any such value."""
+    operands = _fine_operands(formula, tokens)
+    if column is not None:
+        by_name = {_fold(column): column}
+        return any(_whole_value(formula, tokens, places, by_name) == ("column", column) for places in operands)
+    written = [i for i, t in enumerate(tokens) if t.kind == "string" and formula[t.start + 1 : t.end - 1].replace("''", "'") == value]
+    if written:
+        return any(index in places for places in operands for index in written)
+    return bool(operands)
+
+
+def _fine_operands(formula: str, tokens: list[Token]) -> list[list[int]]:
+    """The places of the tokens of each value that the formula makes a date-time in nanoseconds,
+    milliseconds or seconds: the value of CAST(... AS TIMESTAMP_NS) (TRY_CAST makes no error) and the
+    one before ::TIMESTAMP_MS, a call or a group in parentheses with it (LOWER('x')::TIMESTAMP_NS,
+    ('x' || '')::TIMESTAMP_S). A CASE before :: without parentheses is not seen."""
+    found: list[list[int]] = []
     for index, token in enumerate(tokens):
         word = _fold(formula[token.start : token.end])
-        if word not in ("as", "::"):
+        target = _next_index(tokens, index)
+        if word not in ("as", "::") or target is None or _fold(formula[tokens[target].start : tokens[target].end]) not in _FINE_TYPES:
             continue
-        near, target = _previous(tokens, index), _next_index(tokens, index)
-        if near is None or target is None or _fold(formula[tokens[target].start : tokens[target].end]) not in _FINE_TYPES:
-            continue
-        if word == "as" and _enclosing_call(formula, tokens, index) == "try_cast":
-            continue
-        if column is None:
-            return True
-        first = _group_before(formula, tokens, near) if tokens[near].kind == "close" else near
-        places = [] if first is None else [i for i in range(first, near + 1) if tokens[i].kind not in ("space", "comment")]
-        if places and _whole_value(formula, tokens, places, by_name) == ("column", column):
-            return True
-    return False
+        if word == "as":
+            opening = _enclosing_open(tokens, index)
+            call = None if opening is None else _previous(tokens, opening)
+            if call is None or _fold(formula[tokens[call].start : tokens[call].end]) != "cast":
+                continue  # TRY_CAST(... AS TIMESTAMP_NS) makes no error
+            first, last = _next_index(tokens, opening), _previous(tokens, index)
+        else:
+            first = last = _previous(tokens, index)
+            if last is not None and tokens[last].kind == "close":
+                first = _matching_open(tokens, last)
+                call = None if first is None else _previous(tokens, first)
+                if call is not None and tokens[call].kind == "word" and _is_call(tokens, call) and _fold(formula[tokens[call].start : tokens[call].end]) not in _BESIDE:
+                    first = call  # LOWER('x')::TIMESTAMP_NS
+        if first is not None and last is not None and first <= last:
+            found.append([i for i in range(first, last + 1) if tokens[i].kind not in ("space", "comment")])
+    return found
 
 
-def _enclosing_call(formula: str, tokens: list[Token], index: int) -> str:
-    """The name of the call whose ( ) hold the token at ``index`` (cast, try_cast, ...), or ""."""
+def _enclosing_open(tokens: list[Token], index: int) -> int | None:
+    """The ( whose ( ) hold the token at ``index``, or None."""
     depth = 0
     for before in range(index - 1, -1, -1):
         depth += {"close": 1, "open": -1}.get(tokens[before].kind, 0)
         if depth < 0:
-            word = _previous(tokens, before)
-            return _fold(formula[tokens[word].start : tokens[word].end]) if word is not None and tokens[word].kind == "word" else ""
-    return ""
+            return before
+    return None
 
 
 def _partners(formula: str, tokens: list[Token], value: str, column: str | None, by_name: dict[str, str]) -> list[tuple[str, str] | None]:

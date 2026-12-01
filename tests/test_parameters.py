@@ -1141,6 +1141,12 @@ def test_a_parameter_with_two_colons(text, expected):
     assert parameters.values(Project(parameters=[Parameter("At", text)]))["At"] == Failed(expected)
 
 
+def test_a_parameter_with_a_function_and_two_colons():
+    """=LOWER('x')::TIMESTAMP_NS said "'x' is not a whole number": DuckDB's own words stay, as in a formula."""
+    found = parameters.values(Project(parameters=[Parameter("At", "=LOWER('x')::TIMESTAMP_NS")]))["At"]
+    assert found == Failed("Could not convert string 'x' to INT64")
+
+
 def test_the_local_times_of_fixed_values_with_an_offset_are_worked_out_together(monkeypatch, pc_zone):
     """In one query: one each took about 1.3 ms, 5 seconds for 4,000. The values are the same."""
     pc_zone("Europe/Berlin")

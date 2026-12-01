@@ -1551,6 +1551,59 @@ def test_a_column_of_text_is_known_by_its_own_comparisons(formula):
     assert _message(formula, FINE_COLUMNS).startswith("[s] holds texts that are not whole numbers, such as 'abc'")
 
 
+IN_FINE = pl.DataFrame({
+    "n": [1, 2], "s": ["2025-01-01", "abc"], "sn": pl.Series([None, None], dtype=pl.String), "When": [_WHEN, None],
+    "Span": [dt.timedelta(hours=1), None], "SpanTxt": ["1 hour", "2 days"], "DayTxt": ["2025-01-31", "2024-12-01"],
+})
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "LOWER('x')::TIMESTAMP_NS",
+        "TRIM('x')::TIMESTAMP_NS",
+        "('x' || '')::TIMESTAMP_NS",
+        "CAST('x' || '' AS TIMESTAMP_NS)",
+        "CAST(COALESCE([sn], 'x') AS TIMESTAMP_NS)",
+        "(CASE WHEN TRUE THEN 'x' END)::TIMESTAMP_MS",
+        "LOWER('1500-01-01')::TIMESTAMP_NS",
+        "[n] = 'x' OR LOWER('x')::TIMESTAMP_NS IS NULL",  # it can fail in both places
+    ],
+)
+def test_a_written_text_in_a_value_made_a_fine_date_time_keeps_duckdbs_message(formula):
+    """LOWER('x')::TIMESTAMP_NS said "'x' is not a whole number" (UPPER('x') kept DuckDB's text, as 'X'
+    is not written): the text is the formula's own, but it reaches the date-time through a function,
+    an operator or CASE."""
+    text = _message(formula, IN_FINE)
+    assert "whole number" not in text and text.startswith("Could not convert string"), text
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "[n] = 'abc' AND CAST([When] AS TIMESTAMP_NS) IS NOT NULL",
+        "[n] = 'abc' AND [When] > '2025-01-01'::TIMESTAMP_MS",
+        "[n] = LOWER('abc') AND [n] > 0",
+        "[n] = 'abc' AND TRY_CAST(COALESCE([sn], 'abc') AS TIMESTAMP_NS) IS NULL",  # TRY_CAST makes no error
+    ],
+)
+def test_a_written_text_compared_with_a_number_keeps_the_plain_message(formula):
+    assert _message(formula, IN_FINE) == "'abc' is not a whole number, but the formula needs a whole number there"
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "[n] = [s] AND CAST([When] AS TIMESTAMP_NS) IS NOT NULL",
+        "[n] = [s] AND [When]::TIMESTAMP_MS IS NULL",
+        "[n] = [s] AND UPPER([s])::TIMESTAMP_NS IS NULL",  # the value made a date-time is UPPER([s]), not [s]
+    ],
+)
+def test_a_cast_of_another_column_to_a_fine_date_time_keeps_the_plain_message(formula):
+    """Only the message's own column made such a date-time keeps DuckDB's text."""
+    assert _message(formula, IN_FINE).startswith("[s] holds texts that are not whole numbers, such as '2025-01-01'")
+
+
 def test_a_typed_date_is_not_the_column_date():
     """DATE '2025-01-01' is a date written in the formula, also beside a column named Date."""
     numbers = PARTS.with_columns(pl.Series("Date", [20250101, 20250201]))
