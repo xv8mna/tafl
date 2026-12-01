@@ -26,6 +26,7 @@ changed in each version.
 - [12. Running projects on a schedule](#12-running-projects-on-a-schedule)
 - [13. Plugins](#13-plugins)
 - [14. Troubleshooting](#14-troubleshooting)
+- [15. Tafl's ranges and known limits](#15-tafls-ranges-and-known-limits)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 
 ## 1. Getting started
@@ -440,7 +441,9 @@ Click a table to see the data after its last step.
   a data sheet, for data that is not in a file ([chapter 10](#10-data-sheets)).
 - **+ Group** makes a group. In the Tables panel, groups are folders: drag tables into them.
   Groups are most useful on the map ([chapter 6](#6-the-project-map-and-groups)).
-- Double-click a table (or press F2) to rename it. Drag a table to move it.
+- Double-click a table (or press F2) to rename it. Drag a table to move it. A name that another
+  table has, also in another case (`orders` beside `Orders`), or the id of another table (`t2`) is
+  refused, and so is a name of more than 1,000 characters.
 - Del deletes the selected table. Tafl asks first, and names the tables that use it.
   **Edit → Undo** brings it back.
 
@@ -484,7 +487,9 @@ down** and **Delete**.
 
 A step that is turned off is dimmed and says "off": the data passes it unchanged. Turn a step
 off to see what the table looks like without it, instead of deleting it. **Step is on** at the
-top of the step's settings does the same.
+top of the step's settings does the same. A step or a table that a project file stores as neither
+on nor off ("Step is on: "maybe" is not true or false", see [Common messages](#common-messages))
+offers both **Turn on** and **Turn off** in its menus, also on the map.
 
 **Note (shown in the step list)**, under the settings, is a comment of yours. The step list
 shows it after the summary, for example "Keep rows where Status does not equal storniert —
@@ -563,14 +568,16 @@ cell with the format `[h]:mm:ss`, *empty*, a database column without a value in 
 values show as *object*).
 Dates appear in your Windows date format and decimals with your decimal separator, with up to 10
 decimal places. A smaller number that needs more, such as 0.000000000001, shows with an exponent
-and at most 15 digits, as in Excel: `1E-12`. An empty cell stays empty (its tooltip says
-"(empty)").
+and at most 15 digits, as in Excel: `1E-12`. Time spans show as **Change type / format** writes
+them, such as `2d 3h 4m` or `-20ms`, and binary values (from a database or a Parquet file) as hex
+digits, such as `0x00FF`: a cell shows the first 249 bytes, Ctrl+C copies all of them. An empty
+cell stays empty (its tooltip says "(empty)").
 
 - Select cells and press Ctrl+C to copy them, for pasting into Excel (at most 2,000,000 cells;
   for more, export the table). Ctrl+A selects all cells.
 - Right-click a cell for **Show only rows where City is “Hamburg”** and **Filter by City** (with
   the cell's column and value), or a column header for **Filter by …**. Both open the filter
-  pane.
+  pane. A cell of a list or a record offers only **Filter by …**.
 
 ### The filter pane
 
@@ -593,7 +600,8 @@ blue), and the button says **Filters (2)**.
 - **Revert** goes back to the values that are applied. **Clear** stops filtering by the column.
   **✕** removes the card.
 - **Search values…** shows only the values that contain the text you type, without regard to
-  upper and lower case.
+  upper and lower case. The values that a search hides keep their choice: an applied value stays
+  applied, and **Apply** changes only what you changed.
 - **All** · **Possible** · **Excluded** · **None** select values quickly, of the ones shown if you
   searched. **Possible** are the values that the other filters leave; **Excluded** inverts a
   selection.
@@ -602,8 +610,9 @@ blue), and the button says **Filters (2)**.
 - Colors: the selected values are blue, the possible ones white, the others grey. The counts are
   the rows that pass the *other* filters.
 - The button next to the column name switches the mode: **Values**, **Time periods** (dates by
-  Year, Year-Quarter, Year-Month, Year-Week (ISO) or Date), **Number ranges** (thresholds such as
-  `500; 1000`), **Text length** and **Pattern (regex)**.
+  Year, Year-Quarter, Year-Month, Year-Week (ISO) or Date; a year before 1000 has four digits,
+  `0050 Q2`), **Number ranges** (thresholds such as `500; 1000`), **Text length** and **Pattern
+  (regex)**.
 - With **Number ranges**, type the thresholds as in a step's settings: `1.000` is a thousand,
   `1,5` one and a half. The list next to the thresholds says where a value equal to a threshold
   goes. With `< x | ≥ x` (the default), 500 is in the range that starts at 500; with `≤ x | > x`,
@@ -615,11 +624,14 @@ blue), and the button says **Filters (2)**.
 - **⋯ → Add as step (Filter rows by formula)** turns a card into a real step after the selected
   step, and removes the card. As a step, the filter applies in runs and exports too, and keeps the
   same rows: a time period of a date-time with a time zone by the local time of that zone, a
-  pattern's `\w`, `\d` and `\s` as the letters, digits and spaces of all languages. Where a step
-  can't keep the same rows, the card says why and stays: a pattern with `\b`, or time spans and
-  date-times with a time zone that differ by less than a microsecond. Where the step could keep
-  other rows than the card, such as for a pattern or a time period, Tafl first runs it on the
-  data at the selected step: where it would keep other rows, the card says so and stays.
+  pattern's `\w`, `\d` and `\s` as the letters, digits and spaces of all languages. A pattern that
+  is more than plain text goes into a group in the step, `(^abc)`, so that a `^` or `$` in an odd
+  place keeps the same rows. Where a step can't keep the same rows, the card says why and stays: a
+  pattern with `\b`, time spans and date-times with a time zone that differ by less than a
+  microsecond, or a picked text, a pattern or a column name with `{Name}` of a parameter, which a
+  step would fill in. Where the step could keep other rows than the card, such as for a pattern or
+  a time period, Tafl first runs it on the data at the selected step: where it would keep other
+  rows, the card says so and stays.
 
 Each table has its own filters. They are saved with the project, but they are no edits: undo
 doesn't change them. A table shows 100 filters at most. More filters from a project file apply
@@ -780,7 +792,9 @@ data ([chapter 10](#10-data-sheets)).
 A `.tafl` file is a text file (JSON): you can open it in a text editor to see what it does. If
 you change it there, Tafl takes it for another file and opens it in protected view. A step
 writes each table it uses as the table's id (`t1`, `t2`, …). In a file that you write yourself,
-a step can name the table instead, in any case; a text like `t3` is always read as an id.
+a step can name the table instead, in any case; a text like `t3` is always read as an id. So each
+table needs a name of its own, also in another case: a file with two tables of one name doesn't
+open, and the message names both.
 
 ### Projects from other people
 
@@ -866,6 +880,9 @@ What works the same in every action:
 - Exports and commands (menus **Export** and **Files**) run only when you run the project (F5)
   or a table (Shift+F5). While you edit, the step list shows *on run* for them. The table passes
   through them unchanged.
+- Values outside the ranges that Tafl takes in, such as a date after the year 9999 or a column
+  name of more than 1,000 characters, stop the step with a message that says so
+  ([chapter 15](#15-tafls-ranges-and-known-limits)).
 
 ### Imports: the first step of a table
 
@@ -906,12 +923,14 @@ Run results under the step: "Encoding utf-8, delimiter semicolon, decimal comma"
 
 Tip: if the columns look wrong, for example with a warning that rows have more values than the first
 row, the first line is probably a title, not the column names. Set **Skip lines at the top** to
-`1`.
+`1`. Empty lines at the top, and lines of only spaces or delimiters, such as the empty first row of
+a sheet saved as CSV, are skipped by themselves.
 
 A value with a quote in it must be in quotes, with its quotes doubled: `"24"" Monitor"`. A file
 with `24";Monitor` stops the import with a message that names and shows the line, and so does a
-value whose quote is never closed: correct the file, or have it exported again in that form. Lines
-may end with CR LF, LF, or CR alone.
+value whose quote is never closed, or a quote out of place that would put parts of the next lines
+into one value: correct the file, or have it exported again in that form. A value of several lines
+is read as one when it is in quotes. Lines may end with CR LF, LF, or CR alone.
 
 **Import Excel files** reads a sheet of an Excel workbook (xlsx, xlsm, xlsb, xls) or an
 OpenDocument spreadsheet (ods), or the workbooks of a folder.
@@ -933,7 +952,9 @@ cells stay text, also when they look like numbers or dates (`123`, `00017`, `202
 a column with both numbers and text cells becomes a text column (5 becomes `5`). **Change type**
 turns such a column into numbers or dates. A cell with only spaces is an empty cell; in a CSV
 file, a value of only spaces keeps its spaces in a text column (in a column of numbers or dates it
-is empty).
+is empty). A column with a date after 9999-12-31, as a date format on a big number such as an ID
+gives, becomes text, with a warning: "Due becomes text: its dates are outside the years 1 to 9999
+that Tafl takes in, e.g. '10000-01-01'".
 
 Example: `customers.xlsx` has a title in row 1 and the column names in row 3: see
 [Bring in the customer names](#bring-in-the-customer-names).
@@ -945,10 +966,15 @@ by another program may have none: open it in Excel and save it.
 
 **Import Parquet files** reads a Parquet file, or all Parquet files of a folder. Parquet files
 store the type of every column, so nothing has to be detected. (No export writes Parquet files;
-only a [data sheet](#add-as-table) does.)
+only a [data sheet](#add-as-table) does.) Decimal numbers of 32 bits become the numbers they show:
+0.1, not 0.10000000149011612. A date outside the years 1 to 9999, a time span of more than 10,000
+years or an exact decimal of more than 38 digits stops the step; with **Values outside Tafl's
+ranges** set to *Cut them to the limit, with a warning*, such dates and exact decimals are cut
+instead ([Values outside the ranges](#values-outside-the-ranges)).
 
 **Import from database** reads a table, a view or the result of a SQL query from a SQL Server or
-SQLite connection: see [Read a table or a query](#read-a-table-or-a-query) in chapter 8.
+SQLite connection: see [Read a table or a query](#read-a-table-or-a-query) in chapter 8. It has the
+setting **Values outside Tafl's ranges** too.
 
 **Start from another table** starts this table with the result of another **Table** `*`. Use it
 to branch off: the demo's *Revenue by customer* starts from *Orders* and adds up its orders per
@@ -987,7 +1013,7 @@ only be filled down or up. A typed number is read as in **Filter rows**.
 - **Conditions**: rows of **Column**, **Operator** and **Value**. Operators: *equals*, *does not
   equal*, *is greater than* (*or equal to*), *is less than* (*or equal to*), *contains*, *does not
   contain*, *starts with*, *ends with*, *is one of (separate with ;)*, *is none of (separate with
-  ;)*, *is empty*, *is not empty*.
+  ;)*, *is empty*, *is not empty*. A step takes at most 4,000 conditions.
 - **Rows must match**: *all conditions (AND)* or *any condition (OR)*.
 - **Then**: *Keep matching rows* or *Remove matching rows*.
 - **Upper/lower case matters** (off).
@@ -1007,16 +1033,32 @@ time of that zone, as the grid shows it. A date-time parameter alone, such as `{
 its digits: in a date-time column of milliseconds, `2025-01-01 08:30:00.0005` equals no value and
 is between 08:30:00 and 08:30:00.001.
 
+More about typed values, the same in **Fill empty values** and **Replace**:
+
+- A date-time with `Z` or an offset, such as `2025-12-31T08:30:00Z` or `2025-12-31 09:30+01:00`,
+  is that moment in a column with a time zone. In a column without one, the step stops: "… has a
+  time zone (Z), but column 'At' has none: use the date and time without it, as the grid shows
+  them". A `T` between the date and the time works with or without seconds: `2025-12-31T08:30`.
+- A date-time on a column of dates stops the step when it has a time of day: "'2025-01-01 08:30'
+  has a time of day, but column 'Day' holds dates: use the date alone, or make the column
+  date-times first (Change type / format)". Midnight is the date. A date-time parameter such as
+  `{Now}` stops there too: use one with a date, such as `=TODAY()`.
+- A number for a column of decimal numbers with more digits than a decimal number keeps, such as
+  `12345678901234567`, stops the step, as it would find other rows: a decimal number keeps about
+  15 digits. So does a number beyond the decimal numbers, such as `1e400`.
+- In a column of binary values, a typed `0x` with hex digits, such as `0x00FF`, is those bytes;
+  `0x` alone is no bytes. An odd number of hex digits stops the step.
+
 *Contains*, *starts with* and *ends with* look at a text of each value that is the same on every
 PC, as **Pivot** and **Split column** write it: `17`, not `17.0`; a date as `2025-12-31`, not as
 the grid shows it with your Windows date format (`31.12.2025`); a date-time as
 `2025-12-31 08:30:00`, in the local time of its zone; a time as `08:30:00.500`; a time span as
 `1d 2h 3m`. So *contains* `31.12.` finds no date: use *contains* `-12-31`, or a date condition. In
-a column of binary values that are no text, they look at the hex digits that **Join texts**
-writes, such as `0xFF00`. A column of lists or records (from a Parquet file) can only be *empty*
-or *not empty* here: for other conditions, the message names a formula for **Filter rows by
-formula**, with a value of the type of the items, such as `LIST_CONTAINS([Tags], 'a')` or
-`LIST_CONTAINS([Ids], 1)`.
+a column of binary values, they look for the bytes of a typed `0x` value, and else, in a column of
+binary values that are no text, at the hex digits that **Join texts** writes, such as `0xFF00`. A
+column of lists or records (from a Parquet file) can only be *empty* or *not empty* here: for other
+conditions, the message names a formula for **Filter rows by formula**, with a value of the type
+of the items, such as `LIST_CONTAINS([Tags], 'a')` or `LIST_CONTAINS([Ids], 1)`.
 
 Tip: empty cells never equal a value, but they count for *does not equal* and *does not
 contain*. To find empty cells, use *is empty*.
@@ -1025,7 +1067,10 @@ Tip: in a text column, *is greater than* and *is less than* compare text, charac
 character: `-14,2` is not greater than `-16`, `2026-05-01` is less than `31.03.2026`, and `8:15`
 is not less than `08:30`. With a value that reads as a number, a date or a time, the step warns:
 make the column numbers or dates first (**Change type / format**); for times, use **Filter rows
-by formula**, such as `TRY_CAST([Start] AS TIME) < TIME '08:30'`.
+by formula**, such as `TRY_CAST([Start] AS TIME) < TIME '08:30'`. Columns of categories, which
+plugins can give, are compared as text too; categories with a fixed order of their own keep that
+order for *is greater than*, *is less than* and the others with "or equal to", and a value that is
+not one of them stops the step.
 
 **Filter rows by formula** keeps (or, with **Then**, removes) the rows for which a **Condition**
 `*` is true, for example `[Net] >= 1000 AND [City] IN ('Hamburg', 'Köln')`. Use it for what **Filter
@@ -1165,6 +1210,17 @@ no part of a date, such as `00000` (or `hh:mm` for dates), stops the step with a
 example "When: the format '00000' writes no part of a date. Use codes such as dd.mm.yyyy
 hh:mm:ss". Columns of lists and records can't become text.
 
+- Times are written with the format too: `hh:mm` gives `08:30`, `h:mm AM/PM` `8:30 AM`. A format
+  with a part of a date or a time zone stops the step: a time has none.
+- Fractions of a second are written with `.000`, `.000000` or `.000000000`, or with a comma, `,000`,
+  as Excel writes milliseconds with a decimal comma: `hh:mm:ss,000` gives `08:30:15,250`. Other
+  numbers of digits stop the step for times.
+- Letters that are no codes stop the step, such as the codes of another language (`TT.MM.JJJJ`) or
+  a word (`hh:mm Uhr`): "When: the format 'TT.MM.JJJJ' has letters that are no codes: T, J. Use
+  codes such as dd.mm.yyyy hh:mm:ss, and put other text in quotes ("Uhr")". Write other text in
+  quotes, `hh:mm "Uhr"`, or each letter after a backslash, `hh:mm \U\h\r`. The `T` between a date
+  and a time, `yyyy-mm-ddThh:mm:ss`, is written as it is.
+
 A warning names what failed, for example "Day: 1 value(s) could not be converted to Date, e.g. 'x'
 (now empty)". *Whole number* rounds values with decimal places half away from zero (2.5 becomes 3,
 -0.5 becomes -1, the text `1.000,5` becomes 1001), and says how many: "Amount: 2 value(s) were
@@ -1175,15 +1231,23 @@ them)".
 2 value(s) were rounded, e.g. '12345678901234,5678', '12345678901234,5677': a decimal number keeps
 about 15 digits (Text keeps them all)". All the digits count, also the decimal places. A number of
 up to 15 digits, and one of 16 or 17 that a decimal number keeps, gives no warning. A number with an
-exponent, such as `1,5e3`, is read with it; one beyond the decimal numbers, such as `1e400`, can't
-be converted.
+exponent, such as `1,5e3`, is read with it. One beyond the decimal numbers, such as `1e400`, or so
+close to 0 that a decimal number would make it 0, such as `1e-400`, stops the step, also with
+*become empty (with a warning)*: its value would change ([chapter 15](#15-tafls-ranges-and-known-limits)).
+
+*Date and time* and *Date* of a column with a time zone give its local time, as the grid shows it,
+without the zone, and the date of that local time. Texts with digits below a microsecond, such as
+`2026-01-01 08:30:15.123456789`, become date-times in nanoseconds, which reach from 1677 to 2262:
+with such digits beyond those years, the step stops ("write at most 6 digits after the seconds").
 
 **Keep, remove or reorder columns**: **Mode** *Keep only these columns, in this order*, *Remove
 these columns* or *Move these columns to the front*, for the ticked **Columns** `*`. Before an
 export, *Keep only…* makes sure the file always gets the same columns, even when the source gets
 new ones.
 
-**Rename columns** gives columns new names: rows of **Column** and **New name**.
+**Rename columns** gives columns new names: rows of **Column** and **New name**. Each column has
+one row: two rows that give one column two different names stop the step, "Rename, rows 1 and 3:
+column 'Name' has two new names, 'Customer' and 'Client'. Give each column one row".
 
 Rename early, right after the import: later steps use the new names. A step that still names the old
 one stops with a hint, for example "Conditions, row 1 – Column: column 'Status' not found (did you
@@ -1368,6 +1432,15 @@ in **Filter rows**: `1.000` is one thousand, `1,5` and `1.5` are one and a half.
 in a column with a time zone is the local time of that zone, as the grid shows it; a date-time
 parameter alone, such as `{Now}`, is the moment that it holds, as in **Filter rows**.
 
+- In a column of whole numbers, a typed whole number is read by the column's type, with all its
+  digits. A **Replace with** that the type can't hold, such as 300 in a column of 0 to 255, gives
+  the column the wider type that **Fill empty values** gives it. A number with decimal places, such
+  as `1,5`, is no whole number: the column becomes text, with a warning.
+- In a column of date-times, a **Find** with more digits than the column holds finds no cell, and
+  a **Replace with** with such digits, such as `{Now}` in a column of milliseconds, makes the
+  column's unit finer, as **Fill empty values** does, so that the new value keeps its digits.
+  Only a column in which a cell gets the new value changes.
+
 ![Replace: empty names become (unknown customer)](guide/replace-settings.png)
 
 **Split column** splits the text of a **Column** `*` at a separator, into columns or into rows.
@@ -1461,8 +1534,9 @@ Tip: to keep every row and add the group's total to it, use a window function in
 columns** instead: `SUM([Net]) OVER (PARTITION BY [CustomerNo])`.
 
 **Calculate columns** adds columns calculated with formulas: one card per column with **Column
-name** and **Formula**. A column that exists already is replaced in its place; each formula can
-use the columns of the cards above it. The demo's step 6 calculates Gross, Month and Size.
+name** and **Formula**, at most 1,000 in one step. A column that exists already is replaced in its
+place; each formula can use the columns of the cards above it. The demo's step 6 calculates Gross,
+Month and Size.
 Formulas: [chapter 5](#5-formulas).
 
 **Number rows** adds a running number in the **New column** `*` (`No`).
@@ -1489,7 +1563,9 @@ numbers, dates and date-times date-times. Any other mix becomes text, the same o
 **Unpivot** writes it (`2025-12-31`, `2.5`; binary values whose bytes are all text as that text),
 and the step warns: "“Amount” is text: it has different types in the tables (integer, text)". A
 table in which the column has only empty values doesn't count. Lists and records (from Parquet
-files or plugins) can't be in one column with other values: the step stops and says so.
+files or plugins) can't be in one column with other values: the step stops and says so. A table
+named twice, as only a project file written by hand or by a program can have it, has its rows
+appended twice, and the step warns.
 
 **Merge with another table** adds columns from another table, or keeps rows, by matching key
 columns: a lookup as in Excel, or a join as in SQL.
@@ -1533,11 +1609,15 @@ Tips: empty keys never match. A number key and a text key are compared as text, 
 are compared as text"): the decimal number 17.0 matches the text `17`, not `17.0`, but the number
 17 doesn't match the text `00017`: keep such keys as text. To match texts such as `2.0`, as some
 programs write decimal numbers, first make the text column a decimal number with
-**Change type / format**: then the keys are compared as numbers. A date-time is compared as
-`2025-12-31 08:30:00`, with fractions of a second only when it has some, and with a time zone as
-its local time. Lists and records match only keys of exactly their own type: against another key,
-also a record with other fields, the step stops. *Keep rows without a match* finds missing master
-data, for example orders of unknown customers.
+**Change type / format**: then the keys are compared as numbers. Whole numbers or exact decimals
+against decimal numbers are compared as decimal numbers, which keep about 15 digits: when a key has
+more, the step stops, as `9007199254740993` would match `9007199254740992`; make both keys whole
+numbers, or both text. A date-time is compared as `2025-12-31 08:30:00`, with fractions of a second
+only when it has some, and with a time zone as its local time. A date, or a date-time without a time
+zone, against a date-time with a time zone is compared with the local time of that zone, as the grid
+shows it; keys in nanoseconds are compared in nanoseconds. Lists and records match only keys of
+exactly their own type: against another key, also a record with other fields, the step stops. *Keep
+rows without a match* finds missing master data, for example orders of unknown customers.
 
 ### Export: files and databases
 
@@ -1559,6 +1639,14 @@ regional settings. For a program that wants `2026-02-27` and `82.03`, choose *Po
 fractions of a second (`08:30:00.500`), and time spans are written as text (`1d 2h 3m`), as
 **Pivot** writes them. A CSV file can't hold lists or records: the export stops and names such
 columns.
+
+The formats are those of **Change type / format**: fractions of a second as `.000` or `,000`,
+other text in quotes or after a backslash. A format with letters that are no codes, or without any
+code (`General`), stops the export, and so does a **Date format** with a time of day: "Date format
+'dd.mm.yyyy,000' can't write a date: a date has no time of day and no fractions of a second (the
+date-time format writes those). Use codes such as dd.mm.yyyy". A **Date-time format** with a time
+zone (`%Z`, `%z`, `%+`) stops at a column of date-times without one. The export looks at a format
+when the table has a column of its type, also an empty one.
 
 A CSV file is for programs. Tafl writes every value as it is, and a spreadsheet program that opens
 the file can read a cell that starts with `=` as a formula, also when the text comes from outside,
@@ -1637,7 +1725,11 @@ Watch out:
   `LOWER([Status]) = 'offen'`.
 - Join texts with `||` or `CONCAT`, not `+`. `[First] || ' ' || [Last]` is empty when a part is
   empty; `CONCAT([First], ' ', [Last])` treats empty parts as empty text.
-- `/` always gives a decimal number (`7 / 2` is 3.5; `7 // 2` is 3). Dividing by zero gives ∞:
+- `/` always gives a decimal number (`7 / 2` is 3.5). `//` divides whole numbers without the
+  remainder (`7 // 2` is 3, `-7 // 2` is -3); with a decimal number or an exact decimal (from a
+  database or a Parquet file) it divides as `/` does, also when the values have no decimal places
+  (`[Amount] // 2` of an exact 7 is 3.5): write `FLOOR([Amount] / 2)` there, or
+  `TRUNC([Amount] / 2)` to round toward zero as `//` does. Dividing by zero gives ∞:
   `[Net] / NULLIF([Quantity], 0)` gives an empty value instead.
 - Names of days and months are English: `DAYNAME([Date])` gives `Monday`, `MONTHNAME([Date])`
   `November`, and `STRFTIME([Date], '%A, %d. %B %Y')` `Monday, 09. November 2026`. For German
@@ -1654,7 +1746,11 @@ Watch out:
   `'2026-03-29 02:30'` is read as 03:30, and `'2026-10-25 02:30'` as the second of the two
   times. To be exact, write the offset: `[Ordered] = '2026-01-01 08:30:00+00:00'` is 08:30 in
   UTC, and `'2026-10-25 02:30:00+02:00'` the first 02:30 in Berlin. A column without a time zone
-  compares the date and time as they are.
+  compares the date and time as they are. **Calculate columns** and **Filter rows by formula** warn
+  when a formula has such a text and reads a column of another time zone, in which the text is
+  another moment: "[Ordered] is in the time zone UTC, but the formula reads '2026-01-01 08:30' in
+  this PC's time zone (Europe/Berlin): another moment than the grid shows. For the time in
+  [Ordered], write it with the offset, e.g. '2026-01-01 08:30:00+00:00'".
 
 ### Common formulas
 
@@ -1782,8 +1878,24 @@ you mean [Net]?)".
   **Calculate columns** warns: "[Net]: 2 value(s) were rounded, e.g. 12345678901234.5678 to
   12345678901234.568: …". `CAST([Amount] AS VARCHAR)` keeps all the digits, as text;
   `CAST(… AS DECIMAL(38, 4))` doesn't: its result is a decimal number too. A division or a
-  function such as ROUND on exact decimals calculates with decimal numbers too; when values lose
-  digits that way, the warning names the column: "[R]: 1 value(s) of [A] were rounded, e.g. …".
+  function such as ROUND on exact decimals calculates with decimal numbers too; when values of
+  more than 15 digits are read that way, the warning names the column: "1 value(s) of [A] may lose
+  digits, e.g. 12345678901234567.89 would become 12345678901234568: where the formula calculates
+  with them, it does so as decimal numbers, which keep about 15 digits".
+- `SUM([Day]) OVER ()` on a column of dates: "SUM needs numbers, but [Day] holds dates".
+  `[Day] > 5`: "[Day] holds dates, which can't be compared with a whole number: compare it with a
+  date, such as DATE '2025-12-31'". `COALESCE([Day], 1)`: "COALESCE gets a date and a whole number,
+  which can't be mixed: write its values in one type (CAST(... AS VARCHAR) makes any value text)".
+- `[Name] = 1` on a column of text: "[Name] holds texts that are not whole numbers, such as 'Huber
+  KG', but the formula uses its values as whole numbers: change its type before this step, or write
+  TRY_CAST([Name] AS BIGINT), which makes such texts empty".
+- `[Count] * 4` with a result beyond 9,223,372,036,854,775,807: "the result is beyond the whole
+  numbers of its type, BIGINT, which go up to 9,223,372,036,854,775,807. For bigger whole numbers
+  write CAST(... AS HUGEINT), for a decimal number (about 15 digits) CAST(... AS DOUBLE)".
+- A date beyond the year 9999, such as `DATE '9999-12-31' + 1`, a number written with more than 38
+  digits, the time `TIME '24:00:00'`, a formula of more than 1,000,000 characters and one nested
+  more than 800 levels deep stop the formula with a message that says so: they are outside the
+  ranges that Tafl takes in ([chapter 15](#15-tafls-ranges-and-known-limits)).
 
 ## 6. The project map and groups
 
@@ -2003,6 +2115,15 @@ A fixed value gets its type from how it is written:
 Write dates as year-month-day and numbers with a decimal point: `31.03.2026` and `1.000,50` are
 texts.
 
+A number with more than 15 significant digits, such as the ID `12345678901234567.25`, keeps all its
+digits in formulas, SQL and texts. A date-time with an offset, such as `2026-10-01 08:30+02:00`, is
+that moment in the local time of this PC, as `NOW()` is. A date-time parameter keeps at most 6
+digits after the seconds. A value outside the ranges that Tafl takes in gives the parameter an
+error, which **Value now** shows, and a step that uses it stops: a date-time with more digits after
+the seconds, a date or date-time outside the years 1 to 9999 (also from a formula), and a number
+beyond the decimal numbers (`1e400`) or with more than 1,000 digits before or after the decimal
+point ([chapter 15](#15-tafls-ranges-and-known-limits)).
+
 A value that starts with `=` is a formula ([chapter 5](#5-formulas)), without columns: it can use
 the parameters above it as `{Day}`. **↑** and **↓** change the order.
 
@@ -2193,7 +2314,14 @@ text with their offset (`2026-10-01T08:30:00+02:00`) when you choose *Text with 
 **SQL Server datetimeoffset columns**. Steps saved before version 0.6.5 read text. SQL
 Server's driver reads date-times to the microsecond: for a column with 7 digits of a second
 (`datetime2(7)`, `time(7)`, `datetimeoffset(7)`) whose values have parts of a second, the step
-warns that a 7th digit, if any, is cut; **Export to database** still finds such rows by key.
+warns that a 7th digit, if any, is cut; **Export to database** still finds such rows by key. A
+`real` column gives the numbers its values show: 0.1, not 0.10000000149011612.
+
+**Values outside Tafl's ranges**: a date or date-time outside the years 1 to 9999, or an exact
+decimal of more than 38 digits, stops the step with a message that names the column. With *Cut them
+to the limit, with a warning*, such dates become 0001-01-01 or 9999-12-31 (23:59:59.999999), and
+such decimals are rounded to fit into 38 digits; the step warns in each run
+([Values outside the ranges](#values-outside-the-ranges)).
 
 Imports run while you edit, so they must change nothing. A SQLite file is opened for reading only:
 a query that changes data stops with a message, and so do `ATTACH` and a PRAGMA that does more than
@@ -2235,7 +2363,12 @@ if anything fails, the database stays as it was.
 Columns are matched by name, without regard to upper and lower case. Time spans, lists and
 records can't be stored: the export stops and names such a column, and so it does for whole
 numbers beyond 9,223,372,036,854,775,807 in SQLite (change them to text first) and for a SQLite
-table of more than 2,000 columns.
+table of more than 2,000 columns. A value that its column would change stops the export too, with a
+message that names the column and a type that keeps it: on SQL Server, a value that a column
+can't take, such as a whole number that a `float` or `real` column would round (2^53 + 1); in
+SQLite, where the declared type of a column decides how it stores a value, a whole number beyond
+2^53 in a `REAL` column, or a number of more digits than SQLite keeps in a column of numbers. A
+decimal number in a SQLite column of text keeps its digits (`0.30000000000000004`, not `0.3`).
 
 On SQL Server, a text for a date or time column is read as **Change type / format** reads it
 without a format (`31.12.2025 08:30`, `2025-12-31`), or in a form of ISO 8601
@@ -2279,6 +2412,11 @@ SELECT datetime('now', 'localtime'), COUNT(*) FROM revenue
   transaction, also the step's, even after a `BEGIN TRAN` of the command: it undoes what the
   command changed, and the step stops. To undo only a part of the command, use `SAVE TRAN name`
   and `ROLLBACK TRAN name`.
+- After a `COMMIT` that ended the step's transaction, the step stops after that batch, also when
+  the batch ends with `RETURN` or begins a transaction of its own, and the batches after it don't
+  run. What came before the `COMMIT` is stored, and so is what the statements after it changed,
+  except in a transaction that they began and didn't commit: that is undone. When a statement fails
+  after such a `COMMIT`, the message says so too.
 - On SQL Server, separate batches with `GO` lines as in SQL Server Management Studio; `GO 3`
   runs a batch three times.
 - Put it after the export it belongs to. When a step fails, the steps after it don't run.
@@ -2302,9 +2440,9 @@ header row, filter buttons and fitting column widths (each can be turned off), a
 Formats use Excel's codes. **Date format**, **Date-time format**, **Whole number format** and
 **Decimal number format** apply to all columns of a type (exact decimals without decimal places,
 such as IDs from a database, get the **Whole number format**); **Formats for single columns** to
-one column, for example Net as `#,##0.00 €` or a share as `0.0%`. The cells keep real numbers and
-dates, and Excel shows them with the separators of your Windows settings. The demo exports its
-orders this way:
+one column, for example Net as `#,##0.00 €` or a share as `0.0%`: one row for each column, as two
+different formats for one column stop the step. The cells keep real numbers and dates, and Excel
+shows them with the separators of your Windows settings. The demo exports its orders this way:
 
 ![Export to Excel file: file, sheet, what to do when the file exists, table style and formats](guide/excel-export-settings.png)
 
@@ -2313,8 +2451,8 @@ orders this way:
 - The new file replaces the old one only when it is complete: if an export fails, the old file
   stays as it was. A missing folder is created.
 - A sheet holds 1,048,575 rows below its header: a bigger table stops the export (filter it, or
-  export to CSV). Texts, lists and records longer than 32,767 characters are cut, with a warning.
-  A longer column name is cut with no warning.
+  export to CSV). Texts, lists, records and column names longer than 32,767 characters are cut,
+  with a warning.
 - Excel keeps 15 significant digits of a number: a longer whole number or exact decimal (an ID
   such as `9007199254740993`) is rounded there. It stays a number, and the step warns how many
   each column has. To keep all digits, change the column to text before the export
@@ -2874,7 +3012,7 @@ describes the format.
 |---|---|
 | 0 | Done. Tables that are turned off, or that skipped their rest ([chapter 11](#11-days-without-data-and-a-daily-inbox)), count as done. |
 | 1 | A step failed; the output shows which. Tables without errors still ran, with their exports. |
-| 2 | Nothing ran: the project file doesn't exist ("Error: There is no project file …"), `--table` or `--set` names no table or parameter of the project, or an option is wrong. |
+| 2 | Nothing ran: the project file doesn't exist ("Error: There is no project file …") or can't be opened (for example with two tables of one name), `--table` or `--set` names no table or parameter of the project, or an option is wrong. |
 | 3 | The run stopped before its end, usually because the computer ran out of memory. The output and the file `%LOCALAPPDATA%\Tafl\tafl.log` say at which step. What ran before it stays done; the steps after it did not run. |
 | 130 | Stopped with Ctrl+C, also right after the start. The output shows what ran before the stop. |
 
@@ -2926,6 +3064,12 @@ Double-click the batch file to test it, then open the log.
       such as `S:` don't exist then: use paths like `\\server\share\orders.csv` in the project and
       the batch file.
 8. Click **OK**.
+
+When a scheduled task or another program starts `tafl.exe run` without a console, the run shows no
+console window either: the programs that its steps start share a console without a window.
+Python's own `python.exe -m tafl` does the same in a source install. The `python.exe` of a virtual
+environment and the `tafl.exe` that pip installs are launchers: Windows gives them a console window
+before Tafl starts.
 
 To test it, right-click the task and choose **Run**. Then look at the log and at the column
 **Last Run Result**: `0x0` is exit code 0, `0x1` is 1, `0x2` is 2, `0x3` is 3. Windows may show its own words
@@ -3127,6 +3271,10 @@ On the command line, the failed step has a `✗` with the message below it, and 
 | "First row has the column names: "maybe" is not true or false" | A setting that is on or off (a check box) holds another value in the project file, e.g. written by hand or by a program. Tafl reads `true`, `false`, the texts "true", "yes", "1", "false", "no", "0" and the numbers 1 and 0; nothing or an empty text is the default. Write one of them in the file, or set the check box in the step's settings in the app. In the settings of a connection: "Connection 'Sales': Trust the server certificate: …", on each step that uses it; **Test connection** shows it too and doesn't connect. |
 | "Step is on: "maybe" is not true or false" | The project file says with another value than `true` or `false` whether a step is on (`"enabled"`), e.g. written by hand or by a program. Tafl reads it by the rule of a setting that is on or off (above) and runs nothing with a guess: the step stops, and the steps after it don't run. For a table, its first step says "Table is on: …", and the tables that use it have an error. Write `true` or `false` in the file, or turn the step or table on or off in the app. |
 | "Find: '2026-10-25 02:30' happens twice in the time zone of column 'Ordered' (Europe/Berlin): a clock change repeats it" | **Filter rows**, **Fill empty values** and **Replace** (*Whole cell value*) read a typed date-time in a column with a time zone as the local time of that zone, as the grid shows it. When the clock goes back, that time happens twice; when it goes forward, a time is skipped ("… doesn't happen …: a clock change skips it"). It is not one moment, so the step stops. Type another time, or find one of the two moments with **Filter rows by formula** and the offset: `[Ordered] = '2026-10-25 02:30:00+01:00'`. In **Filter rows** and **Fill empty values**, the message starts with the time. |
+| "'2025-01-01 08:30' has a time of day, but column 'Day' holds dates: use the date alone, or make the column date-times first (Change type / format)" | **Filter rows**, **Fill empty values** and **Replace** don't drop the time of a typed date-time. Type the date alone, or change the column to date-times before the step. |
+| "Column “Due”: 1 value is outside the dates that Tafl takes in, the years 1 to 9999: e.g. 10000-01-01. …" | The value is outside the ranges that Tafl takes in ([chapter 15](#15-tafls-ranges-and-known-limits)). Correct it where it comes from. At an import of Parquet files or from a database, **Cut them to the limit** under the message cuts such dates and exact decimals instead, with a warning in each run. |
+| "When: the format 'TT.MM.JJJJ' has letters that are no codes: T, J. …" | Use Excel's codes, such as `dd.mm.yyyy`, and put other text in quotes (`"Uhr"`) ([Change type / format](#columns-names-order-types-pivot-and-unpivot)). |
+| "The project file two.tafl can't be opened: the tables “Orders” (t1) and “Orders” (t2) have the same name. …" | The file was written by hand or by a program. Open it in a text editor, rename one of the tables (its `"name"`), and open it again. |
 | "“report.tafl” has changed since it was opened or saved here, for example in another window." (when you save) | **Save anyway** replaces the other changes. To keep both, click **Cancel** and use **File → Save as**. |
 | "Windows protected your PC" (when Tafl starts) | Click **More info**, then **Run anyway** ([chapter 1](#1-getting-started)). |
 | "The clipboard holds no text. Copy some data, then press Ctrl+V here." (in a data sheet) | The clipboard is empty, or it holds something else, such as a picture. Copy the data again. |
@@ -3170,6 +3318,205 @@ error messages.
 
 Report security problems privately: the [Security](https://github.com/xv8mna/tafl/security) tab
 of the repository → **Report a vulnerability**.
+
+## 15. Tafl's ranges and known limits
+
+Tafl takes in only values that it knows, has tested and handles right. Where a value is outside,
+a step stops with a message that says so: no value changes without a message. This chapter lists
+what Tafl takes in, what happens with a value outside, and the limits that are known.
+
+### What Tafl takes in
+
+| Values | What Tafl takes in |
+|---|---|
+| Dates and date-times | The years 1 to 9999. A date-time with a time zone is inside when its moment in UTC and its local time are: 9999-12-31 20:00 in UTC is 10000-01-01 05:00 in Tokyo, so it is outside in a column in Tokyo. |
+| Date-times in nanoseconds (9 digits after the seconds) | 1677-09-22 to 2262-04-10. Where a step makes a value beyond them, the column holds microseconds (6 digits) instead, when no value has digits below a microsecond; else the step stops. |
+| Time spans | Up to 10,000 years either way (3,652,425 days). |
+| Decimal numbers | Up to 1.7976931348623157e308, and other than 0 at least 2.2250738585072014e-308. A decimal number keeps about 15 significant digits: a typed value with more, which would find other rows or fill in another value, stops the step. |
+| Exact decimals | Up to 38 digits, decimal places included. |
+| Whole numbers in formulas | Within the type of the result: up to 9,223,372,036,854,775,807, or 38 digits with `CAST(… AS HUGEINT)`. |
+| Numbers you type into the settings of a step, and fixed parameters | At most 1,000 digits before the decimal separator and 1,000 after it, written out (`1e400` has 401). |
+| Column names | At most 1,000 characters, without control characters other than tabs and line breaks. |
+| Names and ids in a project file | Names of the project, tables, groups, parameters and connections of at most 1,000 characters; ids of at most 64 characters, and table ids of `t` and at most 18 digits. |
+| Formulas | At most 1,000,000 characters, nested at most 800 levels deep (about 800 additions in a row, or functions inside each other), and numbers of at most 38 digits. |
+| Steps | At most 1,000 formulas in one **Calculate columns**, and 4,000 conditions in one **Filter rows**. |
+| Excel files | 32,767 characters in a cell: longer texts and column names are cut, with a warning. |
+
+Tafl checks values where they come in and where a step makes new ones: in the imports, in the
+values you type into the settings of a step, in parameters, in formulas, and in **Change type /
+format**, **Fill empty values**, **Replace**, **Aggregate**, **Pivot** and the steps that name new
+columns.
+
+### Values outside the ranges
+
+A value outside these ranges stops the step that brings it in or makes it. The message names the
+column, an example and how many values are outside, for example "Column “Due”: 1 value is outside
+the dates that Tafl takes in, the years 1 to 9999: e.g. 10000-01-01". Correct such values where
+they come from, or change the step: a shorter name, a formula written in another way, several steps
+instead of one that is too big ("split it into several steps").
+
+In a few places, such values come in as text, with a warning, so that none of them changes: the
+type detection of CSV files and of database text columns keeps a column with a date outside the
+years 1 to 9999, or with a number of more than 38 digits, as text ("Day stays text: its dates are
+outside the years 1 to 9999 that Tafl takes in, e.g. '0000-12-31'"), and **Import Excel files**
+keeps a column with a date after 9999 as text, such as a column of IDs with a date format.
+
+**Cut them to the limit.** At **Import Parquet files** and **Import from database**, you can decide
+that dates and exact decimals outside the ranges are cut to the limit instead. Choose it in the
+step's setting **Values outside Tafl's ranges**, or click **Cut them to the limit** under the step's
+error (one step of **Undo** takes it back):
+
+- *Stop the step* (the default, also for steps saved by earlier versions): the step stops, as above.
+- *Cut them to the limit, with a warning*: dates before the year 1 become 0001-01-01, dates after
+  9999 become 9999-12-31, date-times 9999-12-31 23:59:59.999999. With a time zone, a date-time
+  becomes the first or the last moment that is inside both in UTC and in the local time, such as
+  9999-12-31 18:59:59.999999 in America/New_York. Exact decimals are rounded, half away from zero,
+  to as many decimal places as fit into 38 digits. A whole part of more than 38 digits can't be
+  cut: the step stops.
+
+The choice is stored in the step. The step warns in each calculation and in each run (in Run results,
+and with `!` on the command line), for example "3 values of [Due] were cut: 1 to 0001-01-01 and 2 to
+9999-12-31" or "1 value of [Amount] was rounded to 8 decimal places, to fit into the 38 digits of an
+exact decimal". Values that Tafl makes itself, in a formula or another step, are never cut: change
+the formula or the step.
+
+Anything outside these ranges is a wish for a later version: [Reporting a problem](#reporting-a-problem)
+says where to send it.
+
+### Known limits
+
+These limits are known. Each one says what happens, and what to do where there is a way.
+
+**Dates and times**
+
+- Polars, which works out the local times that the grid shows, knows the clock changes of a time
+  zone only up to the year 2099. From 2100 on, a local time in summer is one hour off: 12:00 in UTC
+  on 1 July 2100 shows as 13:00 in Berlin, not 14:00. Formulas know the summer time of those years.
+  No check can find such values.
+- A date-time typed in quotes in a formula is read in this PC's time zone
+  ([Writing a formula](#writing-a-formula)). The warning about it doesn't come for a text after `DATE`
+  or `TIMESTAMP`, and it can come for a text that is meant for another column of the formula.
+- In the hour that a clock change repeats, a date-time parameter in a formula, such as `[At] <
+  {Now}`, is the second of its two moments, as a date-time typed there is. Alone in **Filter rows**,
+  **Fill empty values** or **Replace**, it is the moment that it holds.
+- **Merge with another table**: a key with a time zone in nanoseconds whose local time nanoseconds
+  can't hold (within a day of 1677-09-21 or 2262-04-11) matches no key of a table without a time
+  zone, and a full join with such a table's keys from before 1677-09-21 00:12:43 stops. Such values
+  come only from Parquet files and plugins.
+- **Add as step** from a card with more than 1,000 picked time periods: the quarter of date-times in
+  nanoseconds that ends with the last nanosecond of 1969 can keep other rows in the step than on the
+  card.
+- **Import Parquet files**: a column whose time zone is an offset of minutes (`+05:30`) stops the
+  step with a plain message, but a console that runs the project shows a technical crash text above
+  it.
+- With Python 3.12 (a source install), a date-time written with a fraction of a minute,
+  `2026-10-25T02:30.5`, is read as 02:30:00.5; with Python 3.14, which the download has, it stays
+  text.
+
+**Numbers**
+
+- A formula compares and calculates in its own types: `[Rate] = 12345678901234567` on a column of
+  decimal numbers matches 12345678901234568 without a message, and so does a fixed parameter with
+  that many digits in a formula. **Filter rows** stops for such a typed value. Keep such long numbers
+  in a column of text, and compare them as texts.
+- A window sum of whole numbers of 128 bits or of exact decimals of 38 digits, such as
+  `SUM([Big]) OVER ()`, can wrap around beyond 10^38 without a message (a fault of DuckDB).
+- A `CAST` beyond the range of its type keeps DuckDB's words, such as "Type INT64 with value …
+  out of range for the destination type INT32". Some other formula messages keep DuckDB's words
+  too, where Tafl can't tell for sure which value fails.
+- **Replace** (*Whole cell value*) with a number with decimal places, such as `1,5`, in a column of
+  whole numbers makes the column text, with a warning, while **Fill empty values** makes it decimal
+  numbers. Change the column's type first where you want numbers.
+- In a column of binary values, a typed value without `0x` is the bytes of its text for *equals*,
+  *is one of* and **Fill empty values**, but *contains*, *starts with* and *ends with* look for it in
+  the hex digits. Write binary values with `0x`.
+- Columns of categories from a plugin: **Append** and **Unpivot** can warn although no value
+  changes, and **Pivot** can order their new columns other than those of a text column.
+
+**Files**
+
+- CSV files: a quote out of place inside one line is left out without a message (`"end"a"b"`
+  becomes `endab`); a value whose quote is never closed, but which a quote on a later line seems to
+  close, is read as one value of several lines, as the rules of CSV say; at the end of the file, an
+  unclosed quote loses its quote character; and values that hold the character `�` (U+FFFD) are not
+  looked at. Have such files written again where they come from.
+- A small, unusual or damaged Excel or Parquet file can end the program: see
+  [An unsaved sheet is a draft](#an-unsaved-sheet-is-a-draft).
+- Decimal numbers of 32 bits inside lists and records of a Parquet file keep the digits of their
+  binary form.
+- **Import Parquet files** of all files in a folder, with the cut: when a column becomes text because
+  its type differs between the files, it holds the rounded digits.
+- Wide files take their time: one CSV file of 5,000 columns about 30 seconds, a folder of two CSV
+  files of 4,000 columns in two formats about 30 seconds, and **Change type / format** of 4,000
+  columns of texts about 10 seconds, more for numbers with an exponent.
+
+**Databases**
+
+- SQL Server's driver passes fractions of a second to the microsecond: a 7th digit is cut, with a
+  warning ([Read a table or a query](#read-a-table-or-a-query)).
+- On SQL Server, an import query that commits by itself keeps its changes
+  ([Projects from other people](#projects-from-other-people)).
+- **Export to database** (SQL Server) by keys with 7 digits of a second (`datetime2(7)`, `time(7)`,
+  `datetimeoffset(7)`) can't use the table's index: 1,000 rows into a table of 2 million rows take
+  1.4 to 2 seconds.
+- A decimal number one or two last digits away from the limit of a `decimal`, `money` or `smallmoney`
+  column passes Tafl's check and stops the export with SQL Server's message, which names no column.
+- A binary value that is no `hierarchyid` is written into such a column without a message, and the
+  next import of that table stops. Binary values for an `image` column stop **Add the rows** with a
+  message of the driver about memory; **Update the rows with the same key values, add the others**
+  writes them.
+- **Run SQL command**: when a statement fails after a `ROLLBACK` in the same batch, the step stops
+  with SQL Server's message, and what the statements between the `ROLLBACK` and the error changed
+  stays stored. On SQL Server before 2016, a `RETURN` in a batch skips the check of the step's
+  transaction.
+- SQL Server parameters: a procedure's default value and an ODBC `{call …}` take no parameter in its
+  typed form; write the value in quotes there ([Parameters](../README.md#parameters) in the README).
+- SQLite, keys of decimal numbers in a column of text: **Update the rows with the same key values**
+  and **Delete the rows with the same key values** look for the number of a key, so they don't find
+  rows whose key text is `Inf`, `-Inf`, or a number beyond 10^100 or below 10^-30, which SQLite can
+  read as the number next to it. Most rows that 0.7.0 wrote for keys of 32-bit decimal numbers, with
+  the digits of their binary form, are no longer found by such keys: **Update the rows with the same
+  key values, add the others** adds them again, with the digits they show.
+
+**The window**
+
+- Time spans and binary values inside lists and records show as Python writes them, in the grid and
+  with Ctrl+C.
+- A pattern of the filter pane with letters that are new in Unicode 16, with `\w` or `\pL`, can keep
+  other rows in a step than on the card: the regular expressions of formulas know Unicode 15.
+- **Run results**: a double-click on the line of a table deleted since the run selects a new table
+  that got its id and its name.
+- A right-to-left mark or a NUL character in a table name stays in the one-line message about two
+  tables of one name; a right-to-left mark turns the rest of the line around.
+- In a source install, upper and lower case of table names follow the Python version: Python 3.14
+  knows case pairs that 3.12 doesn't, such as `Ɤ` and `ɤ`. A project file with two such names opens
+  with one version and not with the other.
+- Two names or keys that differ only in a lone surrogate half, a broken character that only a
+  program writes, count as one, and a file whose name has one doesn't open.
+- Copying the text of a message box turns no-break spaces into spaces.
+- **Stop** waits for a step that can't stop in its middle, such as a read from a network share that
+  stalls.
+- A formula has no limit of time or memory: **Stop**, or Ctrl+C in `tafl.exe run`, ends it.
+
+**The command line**
+
+- In `tafl.exe run`, tables share the results of their first steps only when the steps that run are
+  stored the same. A table named instead of its id, or a parameter instead of its value, parts them,
+  and `NOW()` and `RANDOM()` can then give such tables other values than the window does.
+- A Ctrl+C in the first hundredths of a second, while Python itself starts, can still end with a
+  traceback.
+- Started without a console, the `python.exe` of a virtual environment and the `tafl.exe` that pip
+  installs get a console window ([Set up the Windows Task Scheduler](#set-up-the-windows-task-scheduler)).
+
+**Plugins**
+
+These limits concern only plugins: a column of unsigned 128-bit numbers beyond 2^127 − 1 stops a
+subtraction in a formula; a choice whose options hold a whole number beyond 2^63 stops the settings
+form; a program that a plugin starts loses its error output after the run; bytes of a plugin's error
+output that are no UTF-8 change on their way through `tafl.exe run`; a thread of a plugin that writes
+to the error output while Python ends can end the program with an error code; `tafl.exe catalog
+--json` can lose or garble what a plugin writes after the JSON; and the summary of a step can show
+the ids of tables in a plugin's list rows instead of their names.
 
 ## Keyboard shortcuts
 
