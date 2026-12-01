@@ -2694,8 +2694,8 @@ def test_sqlserver_a_command_stopped_after_a_commit_leaves_no_table_of_its_own(r
         (f"{delete}; COMMIT; BEGIN TRAN; BEGIN TRAN;", [2, 3]),  # a transaction left open at the end
         (f"{delete}; SELECT 1/0;", [1, 2, 3]),  # no COMMIT: the step's rollback drops it, as before
     ]
-    with ctx.database("server") as watch:  # a session of its own: the step's connection isn't used again
-        try:
+    try:
+        with ctx.database("server") as watch:  # a session of its own: the step's connection isn't used again
             for sql, kept in cases:
                 watch.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
                 watch.execute(f"CREATE TABLE {name} (N int)")
@@ -2707,8 +2707,9 @@ def test_sqlserver_a_command_stopped_after_a_commit_leaves_no_table_of_its_own(r
                 assert watch.read(f"SELECT COUNT(*) AS n FROM tempdb.sys.tables WHERE name LIKE '{marker}'").item() == 0, sql
                 assert sorted(watch.read(f"SELECT N FROM {name}")["N"].to_list()) == kept, sql
                 watch.commit()
-        finally:
-            watch.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+    finally:  # in a session of its own: a failed test rolls back the watching one, and its DROP with it
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
 
 
 @_SQLSERVER
