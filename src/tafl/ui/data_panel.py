@@ -341,12 +341,13 @@ class DataPanel(QWidget):
         # No filter for a column of a plugin's own values (Object): they can't be compared or stored
         if index.isValid() and frame is not None and frame.dtypes[index.column()] != pl.Object:
             column = frame.columns[index.column()]
-            value = self.model.value(index.row(), index.column())
-            text = "(empty)" if value is None else self.model.text(index.row(), index.column())
-            text = text if len(text) <= 40 else text[:40] + "…"
-            stored = stored_values(frame.get_column(column).slice(index.row(), 1))[0]  # with its nanoseconds
             menu.addSeparator()
-            menu.addAction(f"Show only rows where {column} is “{text}”", lambda: self.filter_by(column, [stored]))
+            if not frame.dtypes[index.column()].is_nested():  # lists and records can't be filtered: all rows stayed
+                value = self.model.value(index.row(), index.column())
+                text = "(empty)" if value is None else self.model.text(index.row(), index.column())
+                text = text if len(text) <= 40 else text[:40] + "…"
+                stored = stored_values(frame.get_column(column).slice(index.row(), 1))[0]  # with its nanoseconds
+                menu.addAction(f"Show only rows where {column} is “{text}”", lambda: self.filter_by(column, [stored]))
             menu.addAction(f"Filter by {column}", lambda: self.filter_by(column))
         menu.exec(self.view.viewport().mapToGlobal(pos))
 

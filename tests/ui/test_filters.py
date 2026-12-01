@@ -1876,6 +1876,23 @@ def test_a_cell_with_nanoseconds_from_the_grid_is_stored_with_them(window, settl
     panel.filter_button.setChecked(False)
 
 
+def test_a_list_or_record_cell_offers_no_value_to_show_only(window, settle, session, registry, tmp_path, monkeypatch):
+    """Lists and records can't be filtered: "Show only rows where L is …" kept all rows. A filter
+    for the column stays possible (it is used where a step makes the column filterable)."""
+    texts = []
+
+    class Menu(QMenu):
+        def exec(self, *args):  # instead of showing it
+            texts.append([action.text() for action in self.actions() if action.text()])
+
+    monkeypatch.setattr(data_panel, "QMenu", Menu)
+    df = pl.DataFrame({"L": [[1, 2], [3]], "R": [{"x": 1}, {"x": 2}], "T": ["a", "b"]})
+    panel = saved_project_of(window, settle, session, registry, tmp_path, df)
+    for column in range(3):
+        panel._cell_menu(panel.view.visualRect(panel.model.index(0, column)).center())
+    assert texts == [["Copy", "Filter by L"], ["Copy", "Filter by R"], ["Copy", "Show only rows where T is “a”", "Filter by T"]]
+
+
 def test_the_cards_show_binary_values_and_time_spans_as_the_grid_does(session, qtbot):
     """As Change type writes them as text: 0x00FF and 2d 3h 4m. They showed Python's texts:
     b'\\x00\\xff' and -1 day, 23:59:59.980000, and 1 ns and 2 ns were two entries 0:00:00."""
