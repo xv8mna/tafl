@@ -659,8 +659,8 @@ def test_sqlite_decimal_numbers_in_a_column_of_text_keep_their_digits(tmp_path, 
     own = ["1.0e+15", "2.5e+15", "9.5e-05", "1.0e-05", "1.0e-07", "1.0e+300", "0.0", "0.5", "2.0", "123.25", "-2.5e-300",
            "4.94065645841247e-324", "8.03084438754759e-318"]  # below 2^-1022 SQLite's own last digit  # fmt: skip
     assert stored("TEXT", pl.DataFrame({"K": range(len(exact)), "V": exact})) == own
-    long = [1 / 3 * 1e-5, 2.0**60 + 2**10]  # 16 and 19 digits: their shortest text, SQLite's would be another number
-    assert [float(text) for text in stored("TEXT", pl.DataFrame({"K": [0, 1], "V": long}))] == long
+    long = [1 / 3 * 1e-5, 2.0**60 + 2**10, 1.6602095061097625e-308]  # 16, 19 and 17 digits (the last below 2^-1022):
+    assert [float(text) for text in stored("TEXT", pl.DataFrame({"K": [0, 1, 2], "V": long}))] == long  # their shortest text
     assert stored("TEXT", pl.DataFrame({"K": [0, 1], "V": pl.Series([0.1, 1.5994353e14], dtype=pl.Float32)})) == ["0.1", "159943530000000.0"]
     with sqlite3.connect(path) as con:  # rows that SQLite wrote with its own text
         con.executescript("DROP TABLE IF EXISTS t; CREATE TABLE t (K INTEGER, V TEXT)")
