@@ -2139,12 +2139,13 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
     SQLite INTEGER", "int too big to convert"): SQLite holds none of them; in SQL Server, a text
     column gets their digits as text (its length is checked as for other texts), a decimal column
     with enough digits gets them exactly, and other columns stop the export with a plain message:
-    float and real (they would round them), a decimal with fewer digits, money, sql_variant (it takes
-    them as text) and columns of other things than numbers, such as dates (no advice to change them).
-    Within 64 bits, the driver's text named no column either for some SQL Server columns
-    (``_held_within_64_bits``): a decimal with fewer digits, money and smallmoney beyond their range,
-    float beyond 2^53 and real beyond 2^24 (which would round them), and columns of other things than
-    numbers."""
+    a decimal with fewer digits, money, sql_variant (it takes them as text) and columns of other
+    things than numbers, such as dates (no advice to change them). Within 64 bits, the driver's text
+    named no column either for some SQL Server columns (``_held_within_64_bits``): a decimal with
+    fewer digits, money and smallmoney beyond their range, and columns of other things than numbers.
+    A float or real column holds some whole numbers of any size exactly (10^18 and 2^62 in a float,
+    2^31 in a real) and rounds others (2^53 + 1, 2^24 + 1): a value it would round stops the export
+    (``_rounded_by``), and those beyond 64 bits that it holds go as decimal numbers."""
     kinds = {name.lower(): kind for name, kind in types.items()}
     changes = []
     for source in df.columns:
@@ -2153,8 +2154,20 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
             continue
         kind = kinds.get(target.lower(), "")
         base, size, scale = _kind(kind)
-        whole = connector_id == "sqlserver" and base in _WHOLE_RANGES  # a column of whole numbers: its own range
         wide = column.dtype in (pl.UInt64, pl.Int128, pl.UInt128)
+        if connector_id == "sqlserver" and base in _FLOAT_KINDS:  # by each value, of any size
+            rounded = _rounded_by(column, base)
+            if rounded.len():
+                low, high = column.min(), column.max()
+                raise ActionError(
+                    f"The column {target} of {table} holds decimal numbers ({kind}), which keep about "
+                    f"{15 if base == 'float' else 7} digits, but {source} has whole numbers with more (e.g. {rounded[0]}), "
+                    f"which it would round. {_whole_number_type(max(len(str(abs(low))), len(str(abs(high)))), source)}"
+                )
+            if wide and column.max() is not None and not _BIGINT[0] <= column.min() <= column.max() <= _BIGINT[1]:
+                changes.append(column.cast(pl.Float64).alias(source))  # the driver can't pass them as whole numbers
+            continue
+        whole = connector_id == "sqlserver" and base in _WHOLE_RANGES  # a column of whole numbers: its own range
         held = _held_within_64_bits(base, size, scale) if connector_id == "sqlserver" and not (whole or wide) else None
         if not (whole or wide or held):
             continue  # within 64 bits: the driver passes them, and the database converts them
@@ -2197,12 +2210,6 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
                 f"The column {target} of {table} holds numbers of up to {size - scale} digits before the decimal point "
                 f"({kind}), but {source} has longer ones (e.g. {example}). {_wider_decimal(digits, scale)}"
             )
-        if base in ("float", "real"):
-            raise ActionError(
-                f"The column {target} of {table} holds decimal numbers ({kind}), which keep about {15 if base == 'float' else 7} "
-                f"digits, but {source} has whole numbers with more (e.g. {example}), which it would round. Change the "
-                "column's type in the database, e.g. to decimal(38, 0)."
-            )
         if held:  # money and smallmoney: their own range
             raise ActionError(_money_message(target, table, kind, source, str(example)))
         raise ActionError(
@@ -2215,22 +2222,39 @@ def _fit_whole_numbers(df: pl.DataFrame, names: dict[str, str], types: dict[str,
 def _held_within_64_bits(base: str, size: int, scale: int) -> tuple[int, int] | None:
     """The whole numbers within 64 bits that a SQL Server column of this type (``_kind``) takes as
     they are, for those it doesn't: the driver's text named no column (a text about the TDS protocol,
-    or a driver text in the language of Windows). None for a column that takes them all, or
-    converts them (text, sql_variant)."""
+    or a driver text in the language of Windows). None for a column that takes them all, converts
+    them (text, sql_variant) or holds some of any size (float and real: ``_rounded_by``)."""
     if base in ("decimal", "numeric"):
         most = 10 ** (size - scale) - 1
         return -most, most
     if base in _MONEY_RANGES:
         least, most = _MONEY_RANGES[base]
         return int(least), int(most)
-    if base in _FLOAT_EXACT:  # it would round those beyond
-        return -_FLOAT_EXACT[base], _FLOAT_EXACT[base]
     if base in _NO_NUMBER_KINDS:
         return 1, 0  # none
     return None
 
 
-_FLOAT_EXACT = {"float": 2**53, "real": 2**24}  # the whole numbers up to these, a float and a real hold all
+_FLOAT_KINDS = {"float": pl.Float64, "real": pl.Float32}  # the binary numbers that SQL Server's float and real columns hold
+
+
+def _rounded_by(column: pl.Series, base: str) -> pl.Series:
+    """The whole numbers of ``column`` that a float or real column would round (2^53 + 1 in a float,
+    16777217 in a real): those that change on their way to its kind of number and back (one that
+    doesn't fit the column's type on its way back, as 2^63 for 2^63 - 1, changes too)."""
+    back = column.cast(_FLOAT_KINDS[base]).cast(column.dtype, strict=False)
+    return column.filter(back.ne_missing(column))
+
+
+def _whole_number_type(digits: int, source: str) -> str:
+    """The advice for an existing column that can't hold whole numbers of up to ``digits`` digits:
+    a decimal, or a column of text beyond the digits of every decimal."""
+    if digits <= _MOST_DIGITS:
+        return "Change the column's type in the database, e.g. to decimal(38, 0)."
+    return (
+        f"SQL Server's decimals hold at most {_MOST_DIGITS} digits: change the column's type in the database to text, e.g. "
+        f"varchar(40), and {source} to text before this step (Change type / format)."
+    )
 
 
 def _wider_decimal(needed: int, scale: int) -> str:

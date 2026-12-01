@@ -749,6 +749,75 @@ def test_sqlserver_numbers_beyond_a_columns_range_stop_with_its_name(registry):
             db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
 
 
+_MODES = {
+    "insert": {}, "replace": {}, "replace_where": {"condition": "K >= 0"},
+    "replace_keys": {"key_columns": ["K"]}, "update": {"key_columns": ["K"]}, "upsert": {"key_columns": ["K"]},
+}  # fmt: skip
+_HELD_EXACTLY = [  # the column's type, whole numbers that it holds exactly
+    ("float", pl.Series([10**18, 2**62, -(2**63), -(2**53), None], dtype=pl.Int64)),
+    ("real", pl.Series([2**31, 2**62, -(2**53), 16_777_216, None], dtype=pl.Int64)),
+    ("float", pl.Series([2**63, 2**64 - 2**11, 1], dtype=pl.UInt64)),  # beyond 64 bits
+    ("real", pl.Series([2**63, 2**64 - 2**40, 0], dtype=pl.UInt64)),
+    ("float", pl.Series([2**127 - 2**74, -(2**127), 10**22], dtype=pl.Int128)),
+    ("real", pl.Series([2**127, 2**128 - 2**104], dtype=pl.UInt128)),  # the largest real
+]
+_TO_DECIMAL = r"Change the column's type in the database, e\.g\. to decimal\(38, 0\)\.$"
+_TO_TEXT = (
+    r"SQL Server's decimals hold at most 38 digits: change the column's type in the database to text, e\.g\. varchar\(40\), "
+    r"and V to text before this step \(Change type / format\)\.$"
+)
+_ROUNDED = [  # the column's type, whole numbers, the first one that it would round, the advice
+    ("float", pl.Series([2**53, 2**53 + 1], dtype=pl.Int64), 2**53 + 1, _TO_DECIMAL),
+    ("float", pl.Series([2**62, 2**63 - 1], dtype=pl.Int64), 2**63 - 1, _TO_DECIMAL),
+    ("real", pl.Series([2**31, 2**31 - 1, 16_777_217], dtype=pl.Int64), 2**31 - 1, _TO_DECIMAL),
+    ("float", pl.Series([2**63, 2**64 - 1], dtype=pl.UInt64), 2**64 - 1, _TO_DECIMAL),
+    ("real", pl.Series([2**128 - 1], dtype=pl.UInt128), 2**128 - 1, _TO_TEXT),  # beyond the largest real
+    ("float", pl.Series([10**22, 10**38 + 1], dtype=pl.Int128), 10**38 + 1, _TO_TEXT),
+    ("float", pl.Series([10**37 + 1], dtype=pl.Int128), 10**37 + 1, _TO_DECIMAL),  # 38 digits
+    ("float", pl.Series([2**53 + 1, -(2**127)], dtype=pl.Int128), 2**53 + 1, _TO_TEXT),  # it holds -2^127, a decimal doesn't
+]
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_whole_numbers_that_a_float_or_real_column_holds_exactly_are_written(registry):
+    """A float column refused all whole numbers beyond 2^53, and a real column those beyond 2^24,
+    also 10^18 or 2^31, which they hold exactly. Whole numbers that the column holds exactly are
+    written exactly, in every mode, also beyond 64 bits; a value that it would round stops the
+    export with a message that names it, and the advice holds all values of the column."""
+    ctx, name = _sqlserver()
+    try:
+        for kind, values in _HELD_EXACTLY:
+            for mode, params in _MODES.items():
+                with ctx.database("server") as db:
+                    db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                    db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V {kind})")
+                    if mode != "insert":
+                        db.execute(f"INSERT INTO {name} (K) VALUES " + ", ".join(f"({k})" for k in range(len(values))))
+                data = pl.DataFrame({"K": range(len(values)), "V": values})
+                registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | params, ctx)
+                with ctx.database("server") as db:
+                    stored = db.read(f"SELECT CAST(V AS float) AS V FROM {name} ORDER BY K")["V"].to_list()
+                assert [None if v is None else int(v) for v in stored] == values.to_list(), (kind, values.dtype, mode)
+        for kind, values, example, advice in _ROUNDED:
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V {kind})")
+            digits = 15 if kind == "float" else 7
+            message = (
+                rf"^The column V of {name} holds decimal numbers \({kind}\), which keep about {digits} digits, but V has whole "
+                rf"numbers with more \(e\.g\. {example}\), which it would round\. {advice}"
+            )
+            for mode in ("insert", "update", "upsert"):
+                data = pl.DataFrame({"K": range(len(values)), "V": values})
+                with pytest.raises(ActionError, match=message):
+                    registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | _MODES[mode], ctx)
+            with ctx.database("server") as db:
+                assert db.read(f"SELECT COUNT(*) AS n FROM {name}").item() == 0, (kind, values.dtype)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
 @pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
 def test_sqlserver_numbers_into_columns_of_other_things_stop_with_its_name(registry):
     """Numbers and true/false values for a column of dates, times, ids, binary values or a type such
@@ -1489,7 +1558,7 @@ def test_sqlserver_decimal_columns_name_the_longest_number_and_a_way_that_works(
 def test_sqlserver_every_column_type_gets_the_text_advice_beyond_38_digits(registry):
     """An int, bigint, float, real or money column was told "e.g. to decimal(38, 0)" for numbers of
     more than 38 digits, which failed on the next run. Every type gets the advice of a text column,
-    and that works."""
+    and that works (a float or real column also says that it would round them)."""
     ctx, name = _sqlserver()
     data = pl.DataFrame({"Id": pl.Series([-(10**38), 10**19], dtype=pl.Int128)})
     try:
@@ -1502,6 +1571,13 @@ def test_sqlserver_every_column_type_gets_the_text_advice_beyond_38_digits(regis
                 r"numbers with more \(e\.g\. -100000000000000000000000000000000000000\)\. Keep them in a text column: change the "
                 r"column's type in the database to text, e\.g\. varchar\(40\), and Id to text before this step"
             )
+            if kind in ("float", "real"):  # they hold some whole numbers of any size, and round others, as this one
+                message = (
+                    rf"^The column Id of {name} holds decimal numbers \({kind}\), which keep about \d+ digits, but Id has whole "
+                    r"numbers with more \(e\.g\. -100000000000000000000000000000000000000\), which it would round\. SQL Server's "
+                    r"decimals hold at most 38 digits: change the column's type in the database to text, e\.g\. varchar\(40\), and "
+                    r"Id to text before this step"
+                )
             with pytest.raises(ActionError, match=message):
                 registry.actions["db.export"](data, {"connection": "server", "table": name}, ctx)
             with ctx.database("server") as db:
