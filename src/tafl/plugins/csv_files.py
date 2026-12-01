@@ -164,7 +164,8 @@ def _read_text_file(path: Path, p, warn: Callable[[str], None]) -> tuple[pl.Data
         data = re.sub(rb"(?<!\r)\r+\n", b"\r\n", data)  # only from the start of a run: from each \r would take long
     sample = data[:_SAMPLE].decode("utf-8", errors="ignore")
     separator = files.detect_delimiter(sample, p.skip_lines) if p.delimiter == "auto" else _separator(p.delimiter)
-    options = dict(separator=separator, has_header=False, skip_lines=p.skip_lines, raise_if_empty=False, encoding="utf8-lossy")
+    skip = p.skip_lines + _blank_lines(data, separator, p.skip_lines)
+    options = dict(separator=separator, has_header=False, skip_lines=skip, raise_if_empty=False, encoding="utf8-lossy")
     try:
         try:
             out = pl.read_csv(io.BytesIO(data), infer_schema=False, **options)
@@ -174,7 +175,7 @@ def _read_text_file(path: Path, p, warn: Callable[[str], None]) -> tuple[pl.Data
                 rows = "1 row has" if cut == 1 else f"{cut:,} rows have" if cut > 1 else "some rows have"
                 warn(f"In {path.name}, {rows} more values than the first row: the extra values were left out")
     except pl.exceptions.PolarsError as e:
-        reason = _stray_quote(data, separator, p.skip_lines) or str(e).splitlines()[0]
+        reason = _stray_quote(data, separator, skip) or str(e).splitlines()[0]
         raise ActionError(f"Could not read {path.name}: {reason}") from None
 
     names: list[str] = []
@@ -184,6 +185,24 @@ def _read_text_file(path: Path, p, warn: Callable[[str], None]) -> tuple[pl.Data
     names += [""] * (out.width - len(names))
     names = unique_names([name or f"Column {i}" for i, name in enumerate(names, 1)])
     return out.rename(dict(zip(out.columns, names))), separator, encoding
+
+
+def _blank_lines(data: bytes, separator: str, skip_lines: int) -> int:
+    """How many lines at the top hold no value, after the lines skipped: empty lines, and lines of
+    only spaces, tabs and delimiters (the empty first row of a sheet saved as CSV, ;;;). The first
+    line read sets the number of columns and, with the header, gives the column names: such a line
+    gave one column, and the values of the others were cut. 0 when no line holds a value: such a
+    file is read as before."""
+    start = 0
+    for _ in range(skip_lines):  # as Polars skips them
+        start = data.find(b"\n", start) + 1
+        if not start:
+            return 0
+    blank = rb"[ \t\r" + re.escape(separator.encode()) + rb"]*"
+    end = re.compile(rb"(?:" + blank + rb"\n)*").match(data, start).end()
+    if re.compile(blank + rb"\Z").match(data, end):  # nothing but blank lines
+        return 0
+    return data.count(b"\n", start, end)
 
 
 def _converted_twice(data: bytes, skip_lines: int) -> bool:

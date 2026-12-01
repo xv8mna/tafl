@@ -633,6 +633,55 @@ def test_rows_with_more_values_than_the_header(act, tmp_path):
     assert not ctx.warnings
 
 
+@pytest.mark.parametrize(
+    "top",
+    ["\n", "\n\n", "\r\n\r\n", "   \n\t\n", ";;\n;;\n", ";\n", " ; ;\r\n\n"],
+    ids=["one empty line", "two empty lines", "CRLF", "spaces and a tab", "delimiters", "fewer delimiters", "mixed"],
+)
+def test_blank_lines_at_the_top_are_skipped(act, tmp_path, top):
+    """A file that starts with blank lines was read as one column: the first line set the number of
+    columns (and gave the column names), and the values of the other columns were cut, with only a
+    warning. Lines without a value at the top are skipped: empty ones, and lines of spaces, tabs or
+    delimiters only (a sheet's empty first row, saved as CSV)."""
+    end = "\r\n" if "\r\n" in top else "\n"
+    body = end.join(["Name;City;Amount", "Anna;Berlin;1,5", "Ben;Köln;2", ""])
+    (tmp_path / "b.csv").write_bytes((top + body).encode())
+    ctx = StubContext()
+    df = act("csv.import", None, {"file": str(tmp_path / "b.csv")}, ctx)
+    assert df.rows() == [("Anna", "Berlin", 1.5), ("Ben", "Köln", 2.0)]
+    assert df.columns == ["Name", "City", "Amount"]
+    assert ctx.warnings == []
+    assert act("csv.import", None, {"file": str(tmp_path / "b.csv"), "delimiter": ";"}).rows() == df.rows()
+    without_header = act("csv.import", None, {"file": str(tmp_path / "b.csv"), "header": False, "detect_types": False})
+    assert without_header.rows() == [("Name", "City", "Amount"), ("Anna", "Berlin", "1,5"), ("Ben", "Köln", "2")]
+    titled = act("csv.import", None, {"file": str(tmp_path / "b.csv"), "skip_lines": 1})  # the lines after a skipped one too
+    assert titled.columns == ["Name", "City", "Amount"]
+    (tmp_path / "t.csv").write_bytes(("Report 2025" + end + top + body).encode())
+    assert act("csv.import", None, {"file": str(tmp_path / "t.csv"), "skip_lines": 1}).rows() == df.rows()
+
+
+@pytest.mark.parametrize("delimiter", [",", "\t", "|"])
+def test_blank_lines_at_the_top_of_files_with_other_delimiters(act, tmp_path, delimiter):
+    top = f"\n{delimiter}{delimiter}\n \n"
+    (tmp_path / "b.csv").write_text(top + delimiter.join(["Name", "City"]) + "\n" + delimiter.join(["Anna", "Berlin"]) + "\n", encoding="utf-8")
+    for chosen in ("auto", "tab" if delimiter == "\t" else delimiter):
+        df = act("csv.import", None, {"file": str(tmp_path / "b.csv"), "delimiter": chosen})
+        assert df.to_dict(as_series=False) == {"Name": ["Anna"], "City": ["Berlin"]}, chosen
+
+
+def test_blank_lines_below_the_top_stay_as_they_were(act, tmp_path):
+    """Only the lines at the top are skipped: a blank line between the rows is a row of empty values,
+    as before, and a file of blank lines only is read as before."""
+    (tmp_path / "b.csv").write_text("Name;City\nAnna;Berlin\n\n;\nBen;Köln\n", encoding="utf-8")
+    df = act("csv.import", None, {"file": str(tmp_path / "b.csv")})
+    assert df.rows() == [("Anna", "Berlin"), (None, None), (None, None), ("Ben", "Köln")]
+    (tmp_path / "b.csv").write_text("\nName;City\nAnna;Berlin\n\n;\nBen;Köln\n", encoding="utf-8")
+    assert act("csv.import", None, {"file": str(tmp_path / "b.csv")}).rows() == df.rows()
+    (tmp_path / "e.csv").write_text("\n\n  \n", encoding="utf-8")
+    df = act("csv.import", None, {"file": str(tmp_path / "e.csv"), "detect_types": False})
+    assert df.columns == ["Column 1"] and df.rows() == [(None,), ("  ",)]
+
+
 def test_date_times_with_nanoseconds_keep_them(act, tmp_path):
     """2025-01-01 08:30:00.000000001 was read as 08:30:00: the detection kept microseconds only. A
     column with a date-time beyond the years of nanoseconds keeps microseconds, with a warning."""
