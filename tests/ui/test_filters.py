@@ -2046,3 +2046,21 @@ def test_apply_and_revert_follow_a_search_that_hides_the_applied_values(session,
     assert card.pending() == ["x1"] and not card.apply_button.isEnabled() and as_the_rule_says(card)
     card.view.horizontalHeader().setSortIndicator(1, Qt.SortOrder.DescendingOrder)  # a sort keeps the selection
     assert as_the_rule_says(card) and not card.apply_button.isEnabled()
+
+
+@pytest.mark.parametrize("first", [0.0, -0.0])
+def test_0_and_minus_0_are_one_value_in_the_card_and_in_the_step(act, session, qtbot, first):
+    """One entry "0" with both rows (as Polars 2.0 counts them), and the step keeps both, whichever
+    comes first in the data."""
+    other = 0.0 if math.copysign(1, first) < 0 else -0.0
+    df = pl.DataFrame({"id": range(4), "N": pl.Series([first, other, 1.5, None], dtype=pl.Float64)})
+    table = session.project.add_table("T")
+    session.set_filters(table.id, [{"column": "N", "values": []}])
+    pane = FilterPane(session)
+    qtbot.addWidget(pane)
+    pane.show_data(table.id, df)
+    (card,) = pane.cards
+    assert listed(card) == {"(empty)": 1, "0": 2, "1.5": 1}
+    zero = next(item[2] for item in card.model.all if item[0] == 0)
+    assert same_rows(act, df, Filter("N", [zero])) == [0, 1]
+    assert same_rows(act, df, Filter("N", [-zero])) == [0, 1]  # as a project file can hold it
