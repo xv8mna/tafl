@@ -541,12 +541,14 @@ def _replace_whole(
                 condition = column.is_null()
             elif isinstance(dtype, pl.Datetime) and _between(find_value, dtype):  # no value of the column equals it
                 condition = pl.lit(False)
-            elif isinstance(find_value, _Moment):  # a date-time parameter: the moment it holds
-                condition = column == pl.lit(find_value.micros, dtype=pl.Datetime("us", dtype.time_zone))
+            elif isinstance(find_value, _Moment):  # a date-time parameter: the moment it holds, in the column's unit (as below)
+                condition = column == pl.lit(find_value.micros, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype, strict=False)
             elif isinstance(find_value, _Typed):  # digits below a microsecond, or a time zone typed with it
                 condition = column == _exact(find_value, dtype)
-            elif isinstance(dtype, pl.Datetime) and dtype.time_zone:  # the local time of the zone, as the grid shows it
-                condition = column == pl.lit(find_value, dtype=pl.Datetime("us", dtype.time_zone))
+            elif isinstance(dtype, pl.Datetime):  # the local time of the zone, as the grid shows it, in the column's unit:
+                # Polars compares nanoseconds with microseconds in microseconds (08:30 would find 08:30:00.000000001);
+                # beyond the unit (nanoseconds before 1677 or after 2262) it is empty, and finds no cell
+                condition = column == pl.lit(find_value, dtype=pl.Datetime("us", dtype.time_zone)).cast(dtype, strict=False)
             else:
                 condition = column == find_value
             if isinstance(new_value, _Moment):

@@ -958,3 +958,23 @@ def test_replace_near_the_ends_of_nanoseconds_reads_the_moment_in_the_columns_zo
     assert out.schema["D"] == pl.Datetime(unit, zone)
     moment = dtypes.parse_datetimes(pl.Series([new])).dt.replace_time_zone(zone).dt.epoch("us")[0]  # Polars' local time
     assert out["D"].dt.epoch("us")[1] == moment  # (the local time itself in nanoseconds would be beyond them)
+
+
+@pytest.mark.parametrize("zone", [None, "UTC", "Europe/Berlin"])
+def test_replace_in_nanoseconds_finds_only_the_cells_that_equal_the_value(act, zone):
+    """A Find without digits below a microsecond is compared in the column's unit. Before, Polars
+    compared a column of nanoseconds with it in microseconds: Find 2025-12-31 08:30 also found
+    08:30:00.000000001, Find 2025-12-31 found 00:00:00.000000001, and so did a date-time parameter."""
+    texts = ["2025-12-31 08:30:00", "2025-12-31 08:30:00.000000001", "2025-12-31 00:00:00.000000001", "2025-12-31 00:00:00"]
+    df = pl.DataFrame({"At": pl.Series(texts).str.to_datetime(time_unit="ns").dt.replace_time_zone(zone)})
+    out = replace(act, df, ["At"], [("2025-12-31 08:30", "2000-01-01"), ("2025-12-31", "2001-01-01")], match="whole")
+    assert out["At"].dt.year().to_list() == [2000, 2025, 2025, 2001]
+    local = dt.datetime(2025, 12, 31, 8, 30)
+    now = DateTimeText(local.isoformat(sep=" "), local)  # a date-time parameter alone
+    if zone is not None:
+        df = pl.DataFrame({"At": pl.concat([expressions.moment(local), expressions.moment(local)]).cast(pl.Datetime("ns", "UTC")).dt.convert_time_zone(zone)})
+        df = df.with_columns(pl.col("At") + pl.Series([0, 1], dtype=pl.Duration("ns")))
+    out = replace(act, df, ["At"], [(now, "2000-01-01")], match="whole")
+    assert out["At"].dt.year().to_list()[:2] == [2000, 2025]
+    far = replace(act, df, ["At"], [("2300-01-01", "2000-01-01")], match="whole")  # beyond nanoseconds: finds no cell
+    assert far.equals(df)
