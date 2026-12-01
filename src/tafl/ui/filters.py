@@ -399,12 +399,13 @@ def _zoned_texts(column: pl.Series) -> list[str | None]:
     """Date-times with a time zone as ISO text with their offset, as Python writes them
     (2025-02-01T00:30:00+01:00), from Polars' own local time and offset. Python's rules of a zone can
     differ from Polars' (America/Vancouver from 2026-11-01): its offset for Polars' local time would
-    make the text another moment."""
-    factor = _UNIT_NS[_unit(column.dtype)]
-    local = column.dt.replace_time_zone(None)  # the local time, by Polars' rules
-    frame = pl.DataFrame({"local": local, "offset": (local.cast(pl.Int64) - column.cast(pl.Int64)) * factor // 10**9})
-    wall, offset = pl.col("local"), pl.col("offset")
-    nanoseconds = wall.dt.nanosecond()
+    make the text another moment. The local time in microseconds (the local time of nanoseconds near
+    1677 or 2262 can be beyond them, see dtypes.local_datetimes), with the digits of its second."""
+    values = column.alias("value")  # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
+    local = dtypes.local_datetimes_series(values, "us")  # the local time, by Polars' rules
+    offset = (local.cast(pl.Int64) - values.dt.cast_time_unit("us").cast(pl.Int64)) // 10**6  # whole seconds
+    frame = pl.DataFrame({"local": local, "offset": offset, "nanoseconds": values.dt.nanosecond()})
+    wall, offset, nanoseconds = pl.col("local"), pl.col("offset"), pl.col("nanoseconds")
     fraction = (  # as Python writes it: 6 digits when there are microseconds; here 9 with nanoseconds
         pl.when(nanoseconds % 1000 != 0).then(pl.lit(".") + nanoseconds.cast(pl.String).str.zfill(9))
         .when(nanoseconds != 0).then(pl.lit(".") + (nanoseconds // 1000).cast(pl.String).str.zfill(6))
@@ -759,7 +760,9 @@ def _card_rows(f: Filter, frame: pl.DataFrame) -> pl.Series:
     texts of a million date-times take 0.25 seconds)."""
     column = frame.get_column(f.column)
     if f.facet == "period" and column.dtype == pl.Datetime:
-        dates = column.alias("value").dt.date()  # Polars' Series methods would read a name like ^a.*$ as a pattern
+        # in microseconds: the date of a local time of nanoseconds near 1677 or 2262 can be beyond them (see
+        # dtypes.local_datetimes), where Polars' own dt.date() gives one of the other end
+        dates = dtypes.local_datetimes_series(column, "us").alias("value").dt.date()
         unique = dates.unique()
         kept = condition(f, pl.Schema({f.column: pl.Date}))
         if kept is not None:

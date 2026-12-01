@@ -2936,3 +2936,31 @@ def test_sqlserver_date_texts_have_one_rule_for_offsets_and_for_time_columns():
     expected = [dt.time(8), dt.time(8, 30, 15), dt.time(8, 30, 15, 500000), dt.time(0), dt.time(8, 30), dt.time(8, 45)]
     assert read("time(3)", texts) == expected
     assert read("time(7)", texts[:3]) == ["08:00:00.0000000", "08:30:15.0000000", "08:30:15.5000000"]
+
+
+def _last_nanosecond_in(zone: str) -> pl.Series:
+    """pandas' last date-time (2262-04-11 23:47:16.854775807 in UTC) as a value of ``zone``: its
+    local time east of UTC is beyond nanoseconds."""
+    return pl.Series([2**63 - 1], dtype=pl.Int64).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
+
+
+def test_sqlserver_takes_the_local_time_of_nanoseconds_beyond_them(registry):
+    """In Berlin the last nanosecond is 2262-04-12 00:47:16.854775807, beyond nanoseconds: SQL Server
+    gets that local time to the microsecond (its driver passes no more), its date for a date column,
+    and its local time with the offset for a datetimeoffset column. Before, Polars made it
+    1677-09-21 01:12:43.145224 (also in 0.7.0)."""
+    connector = registry.connectors["sqlserver"]
+    df = pl.DataFrame({"At": _last_nanosecond_in("Europe/Berlin")})
+    local = dt.datetime(2262, 4, 12, 0, 47, 16, 854775)
+    for types, value in (
+        ({"At": "datetime2(7)"}, local),
+        ({"At": "datetime2(3)"}, local.replace(microsecond=854000)),
+        ({"At": "date"}, local.date()),
+        ({"At": "datetimeoffset(7)"}, "2262-04-12 00:47:16.854775 +01:00"),
+        ({}, local),  # a column whose type isn't known
+    ):
+        assert connector.prepare_frame(connector.fit_frame(df, types))["At"].to_list() == [value], types
+    assert databases._cut_seconds(df, {"At": "datetime2(3)"}, table="T") == [
+        "At: 1 value was cut to milliseconds (e.g. 2262-04-12 00:47:16.854775807 is 2262-04-12 00:47:16.854): the column "
+        "At of T holds 3 digits of a second (datetime2(3))"
+    ]

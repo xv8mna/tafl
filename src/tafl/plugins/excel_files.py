@@ -445,14 +445,20 @@ def _rounded_message(rounded: dict[str, tuple[int, object]]) -> str:
 
 def _excel_values(df: pl.DataFrame) -> pl.DataFrame:
     """Not-a-number and infinite values become empty cells (in Excel they would be errors that
-    break every sum). Date-times lose their time zone (Excel has none) and keep the local time.
+    break every sum). Date-times lose their time zone (Excel has none) and keep the local time,
+    in microseconds for a column of nanoseconds (Excel holds less than that anyway): a local time
+    near 1677 or 2262 that nanoseconds don't hold is right there (see dtypes.local_datetimes).
     Binary values become hex text (0x0102FF). Lists, records and values of a plugin's own type
     become their text here (['red', 'blue']), as Polars' write_excel would write them: it takes
     such a column by a name that it reads as a pattern (^a.*$ would get the values of abc), and
     it stops at values of a plugin's own type."""
     return df.with_columns(
         *(pl.when(col(c).is_finite()).then(col(c)).alias(c) for c, t in df.schema.items() if t.is_float()),
-        *(col(c).dt.replace_time_zone(None) for c, t in df.schema.items() if isinstance(t, pl.Datetime) and t.time_zone),
+        *(
+            dtypes.local_datetimes(col(c), t, "us" if t.time_unit == "ns" else None)
+            for c, t in df.schema.items()
+            if isinstance(t, pl.Datetime) and t.time_zone
+        ),
         *((pl.lit("0x") + col(c).bin.encode("hex").str.to_uppercase()).alias(c) for c, t in df.schema.items() if t == pl.Binary),
         *(_as_texts(df[c]) for c, t in df.schema.items() if t.is_nested() or t.is_object()),
     )

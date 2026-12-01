@@ -2317,3 +2317,26 @@ def test_0_and_minus_0_are_one_value_in_the_card_and_in_the_step(act, session, q
     zero = next(item[2] for item in card.model.all if item[0] == 0)
     assert same_rows(act, df, Filter("N", [zero])) == [0, 1]
     assert same_rows(act, df, Filter("N", [-zero])) == [0, 1]  # as a project file can hold it
+
+
+@pytest.mark.parametrize(
+    ("zone", "text", "day"),
+    [
+        ("Europe/Berlin", "2262-04-12T00:47:16.854775807+01:00", "2262-04-12"),
+        ("Asia/Tokyo", "2262-04-12T08:47:16.854775807+09:00", "2262-04-12"),
+    ],
+)
+def test_a_value_whose_local_time_is_beyond_nanoseconds_keeps_its_text_and_date(zone, text, day):
+    """The last date-time of nanoseconds (pandas' open end) in a zone east of UTC: its local time is
+    beyond nanoseconds. The card stores its own text and finds its row again, and its day is its
+    date. Before, Polars made its local time and its date ones of 1677 (also in 0.7.0)."""
+    end = pl.Series([2**63 - 1, 0], dtype=pl.Int64).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
+    df = pl.DataFrame({"id": [0, 1], "When": end})
+    stored = stored_values(df["When"])
+    assert stored[0] == text
+    assert apply(df, [Filter("When", [stored[0]])])["id"].to_list() == [0]
+    assert apply(df, [Filter("When", [day], "period", {"by": "date"})])["id"].to_list() == [0]
+    assert apply(df, [Filter("When", ["1677-09-21"], "period", {"by": "date"})])["id"].to_list() == []
+    from tafl.ui import filters  # the rows of the card that the check of a step compares (its periods by date)
+
+    assert filters._card_rows(Filter("When", [day], "period", {"by": "date"}), df).to_list() == [True, False]

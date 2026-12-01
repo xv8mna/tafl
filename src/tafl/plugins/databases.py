@@ -498,6 +498,10 @@ class SqlServer(Connector):
             kind, size, scale = _kind(types.get(name, ""))
             column = col(name)
             moment = isinstance(dtype, pl.Datetime)
+            if moment and dtype.time_zone and dtype.time_unit == "ns" and kind != "datetimeoffset":
+                # its local time in microseconds, which the driver takes: cut and turned into a date there, the
+                # local time of nanoseconds near 1677 or 2262 would be one of the other end (see dtypes.local_datetimes)
+                column, dtype = dtypes.local_datetimes(column, dtype, "us").alias(name), pl.Datetime("us")
             if moment and dtype.time_zone and kind == "datetimeoffset":
                 changes.append(_offset_text(column, size))
             elif moment and kind in ("datetime2", "datetimeoffset") and size < 6:
@@ -530,8 +534,9 @@ class SqlServer(Connector):
                     f"The column {name} has an infinite value (e.g. from a division by zero), which SQL Server can't store. "
                     f"Replace it first, e.g. with IIF(ISINF([{name}]), NULL, [{name}])."
                 )
-        zoned = [c for c, t in df.schema.items() if isinstance(t, pl.Datetime) and t.time_zone]
-        return df.with_columns(col(c).dt.replace_time_zone(None) for c in zoned)
+        zoned = {c: t for c, t in df.schema.items() if isinstance(t, pl.Datetime) and t.time_zone}
+        # the driver takes microseconds: those of nanoseconds, whose local time near 1677 or 2262 may be beyond them
+        return df.with_columns(dtypes.local_datetimes(col(c), t, "us" if t.time_unit == "ns" else None) for c, t in zoned.items())
 
     def matching(self, keys, left=None, right=None, kinds=None):
         """The table's and the stage's names in the statement are ``_aliases`` of the key columns
@@ -1063,6 +1068,8 @@ def _digits_of_a_second(values: pl.Series, digits: int) -> pl.Series:
     step = 10 ** (9 - digits)  # nanoseconds
     if values.dtype == pl.Time:
         return (values.cast(pl.Int64) // step * step).cast(pl.Time)
+    if values.dtype.time_zone is not None and values.dtype.time_unit == "ns" and digits <= 6:  # the local time, cut
+        values = dtypes.local_datetimes_series(values, "us")  # in microseconds: never one of the other end of nanoseconds
     return values.dt.truncate(f"{step}ns") if values.dtype.time_unit == "ns" else values.dt.truncate(f"{max(step // 1000, 1)}us")
 
 

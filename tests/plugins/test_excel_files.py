@@ -178,6 +178,18 @@ def test_export_binary_values_decimals_and_long_texts(act, tmp_path):
     assert ctx.warnings == ["1 text was cut to 32,767 characters, the most an Excel cell holds"]
 
 
+@pytest.mark.parametrize(("zone", "local"), [("Europe/Berlin", "2262-04-12 00:47:16.855"), ("Asia/Tokyo", "2262-04-12 08:47:16.855")])
+def test_export_of_a_local_time_beyond_nanoseconds(act, tmp_path, zone, local):
+    """The last date-time of nanoseconds (pandas' open end) in a column with a time zone east of UTC:
+    its local time is beyond nanoseconds; the cell has it. Before, Polars made it one of 1677 (also in
+    0.7.0)."""
+    end = pl.Series([2**63 - 1, None], dtype=pl.Int64).cast(pl.Datetime("ns")).dt.replace_time_zone("UTC")
+    path = tmp_path / "out.xlsx"
+    act("excel.export", pl.DataFrame({"At": end.dt.convert_time_zone(zone)}), {"file": str(path)}, StubContext())
+    cell = openpyxl.load_workbook(path).active["A2"].value
+    assert cell.isoformat(sep=" ", timespec="milliseconds") == local
+
+
 @pytest.mark.parametrize("existing", ["file", "sheet"])
 def test_exact_decimals_without_decimal_places_get_the_whole_number_format(act, tmp_path, existing):
     """Every exact decimal got the decimal number format, so an ID of a decimal(30, 0) from a
