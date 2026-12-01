@@ -547,7 +547,7 @@ def _check_numbers(formula: str) -> None:
             shown = text if len(text) <= 60 else text[:59] + "…"
             raise ranges.OutsideRange(
                 f"Formula error: the number {shown} has {digits:,} digits, more than the 38 of an exact number that Tafl takes "
-                f"in. For a decimal number (about 15 digits) write it with an exponent, e.g. 1.2E36\nFormula: {formula}"
+                f"in. For a decimal number write it with at most 15 digits and an exponent, e.g. 1.2E36\nFormula: {formula}"
             )
 
 

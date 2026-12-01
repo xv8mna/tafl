@@ -146,7 +146,15 @@ def _read(text: str) -> Any:
     if _INTEGER.fullmatch(value):
         return int(value)
     if _DECIMAL.fullmatch(value):
-        return decimal.Decimal(value) if len(_significant(value)) > _FLOAT_DIGITS else float(value)
+        if len(_significant(value)) <= _FLOAT_DIGITS:
+            return float(value)
+        exact = decimal.Decimal(value)
+        _, digits, exponent = exact.as_tuple()
+        if max(len(digits) + exponent, 0) + max(-exponent, 0) > ranges.DECIMAL_DIGITS and decimal.Decimal(repr(float(value))) == exact:
+            # beyond the 38 digits of an exact decimal written out (1.2345678901234567e-30), which no formula
+            # and no SQL takes: the decimal number, which keeps these digits, as up to 0.7.0
+            return float(value)
+        return exact
     try:
         return dt.date.fromisoformat(value)
     except ValueError:

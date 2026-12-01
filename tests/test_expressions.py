@@ -2413,7 +2413,7 @@ def test_a_number_of_more_than_38_digits_stops_the_formula():
         expressions.filter_rows(df, "[v] < 1200000000000000000000000000000000003.02")
     assert str(stop.value).startswith(
         "Formula error: the number 1200000000000000000000000000000000003.02 has 39 digits, more than the 38 of an exact number "
-        "that Tafl takes in. For a decimal number (about 15 digits) write it with an exponent, e.g. 1.2E36"
+        "that Tafl takes in. For a decimal number write it with at most 15 digits and an exponent, e.g. 1.2E36"
     )
     assert expressions.filter_rows(df, "[v] = 120000000000000000000000000000000002.02").height == 1  # 38 digits
     assert expressions.filter_rows(df, "[v] = 120000000000000000000000000000000002.03").height == 0

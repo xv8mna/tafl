@@ -1406,3 +1406,20 @@ def test_the_local_times_of_many_moments_go_to_the_query_as_one_text(monkeypatch
     assert found[0] == dt.datetime(2026, 10, 25, 0, 53, 20) and found[0].fold == 1  # 22:53:20 UTC, summer time: once
     assert found[4399] == dt.datetime(2026, 10, 25, 2, 6, 39) and found[4399].fold == 0  # 00:06:39 UTC: the first of two
     assert found[-1] == dt.datetime(2026, 10, 25, 2, 6, 39) and found[-1].fold == 1  # 01:06:39 UTC: the second
+
+
+@pytest.mark.parametrize("text", ["1.2345678901234567e-30", "1.234567890123456e-30", "2.2250738585072014e-308", "-9.876543210987654e40"])
+def test_a_fixed_number_beyond_38_digits_written_out_that_a_decimal_number_keeps_stays_one(text):
+    """More than 15 significant digits made a fixed number an exact decimal; one of more than 38
+    digits written out (with an exponent) then stopped every formula, and gave SQL a literal of up
+    to 326 digits. A decimal number keeps these digits: it is one, as in 0.7.0."""
+    value = typed(text)
+    assert isinstance(value, float) and value == float(text) and len(sql_literal(value)) < 30
+    found = parameters.values(_project(("P", text), ("Use", "={P} * 1")))
+    assert found["Use"] == float(text)
+
+
+def test_a_fixed_number_that_a_decimal_number_doesnt_keep_stays_exact():
+    assert isinstance(typed("12345678901234567.25"), Decimal) and isinstance(typed("1.2345678901234567e40"), Decimal)
+    found = parameters.values(_project(("P", "1.2345678901234567e40"), ("Use", "={P} * 1")))
+    assert found["Use"].message.endswith("For a decimal number write it with at most 15 digits and an exponent, e.g. 1.2E36")
