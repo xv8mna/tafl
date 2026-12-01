@@ -69,6 +69,8 @@ CUT_BUTTON = "Cut them to the limit"
 SPLIT = "split it into several steps"
 
 _EPOCH_DAYS = 719_162  # days from 0001-01-01 to 1970-01-01
+_INFINITY = 2**63 - 1  # DuckDB's infinity of date-times (and -infinity, its negative), in their unit
+_DATE_INFINITY = 2**31 - 1  # and of dates, in days
 _FIRST_DAY = -_EPOCH_DAYS  # 0001-01-01, in days since 1970
 _LAST_DAY = 2_932_896  # 9999-12-31
 _DAY_SECONDS = 86_400
@@ -256,7 +258,7 @@ def _dates_message(name: str | None, dtype: pl.DataType, example: int, count: in
     kind = "dates" if dtype == pl.Date else "date-times"
     zone = dtype.time_zone if isinstance(dtype, pl.Datetime) else None
     shown = text_of(example, dtype)
-    if zone:
+    if zone and shown not in ("infinity", "-infinity"):
         local = _local_text(example, dtype)
         shown = f"{local} in {zone} ({shown} in UTC)" if local else f"{shown} in UTC"
     values = f"{count:,} value{'s are' if count != 1 else ' is'}"
@@ -312,6 +314,9 @@ def _nanoseconds(values: pl.Series, name: str | None, low: int, high: int) -> pl
     if NANOSECONDS[0] <= low and high <= NANOSECONDS[1]:
         return None
     physical = values.alias("value").to_physical()
+    infinite = physical.filter(physical.abs() == _INFINITY)  # DuckDB's: no date-time at all
+    if infinite.len():
+        raise OutsideRange(_dates_message(name, values.dtype, infinite[0], infinite.len(), cuttable=False))
     finer = physical.filter((physical % 1000) != 0)
     if finer.len():
         beyond = physical.filter((physical < NANOSECONDS[0]) | (physical > NANOSECONDS[1]))
@@ -352,7 +357,10 @@ def check_spans(values: pl.Series, name: str | None, low: int | None = None, hig
 
 def text_of(physical: int, dtype: pl.DataType) -> str:
     """A date or a date-time (its physical value, in UTC for a column with a time zone) as text,
-    also far beyond the years that Python and Polars write: 10000-01-01, -0001-12-31 08:30:00."""
+    also far beyond the years that Python and Polars write: 10000-01-01, -0001-12-31 08:30:00;
+    DuckDB's infinity (the highest value of the type, and its negative) as infinity."""
+    if abs(physical) == (_DATE_INFINITY if dtype == pl.Date else _INFINITY):
+        return "infinity" if physical > 0 else "-infinity"
     if dtype == pl.Date:
         return _civil(physical)
     per_second = _PER_SECOND[dtype.time_unit] if isinstance(dtype, pl.Datetime) else 1_000_000

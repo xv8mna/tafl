@@ -459,6 +459,37 @@ def test_calculate_columns_takes_up_to_1000_formulas_and_names_tafl_takes_in(act
         act("calc.columns", df, {"columns": [{"name": "a\x1fb", "formula": "[x]"}]})
 
 
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("TIME '24:00:00'", "the formula's time 24:00:00 is beyond the times of a day, which end at 23:59:59.999999999"),
+        ("MAKE_TIME(24, 0, 0)", "the formula's time 24:00:00 is beyond the times of a day"),
+        ("CAST('infinity' AS TIMESTAMP_S)", "1 value is outside the date-times that Tafl takes in, the years 1 to 9999: e.g. infinity"),
+        ("CAST('-infinity' AS TIMESTAMP_S)", "1 value is outside the date-times that Tafl takes in, the years 1 to 9999: e.g. -infinity"),
+        ("CAST('infinity' AS TIMESTAMP_NS)", "1 value is outside the date-times that Tafl takes in, the years 1 to 9999: e.g. infinity"),
+        ("CAST('infinity' AS TIMESTAMP_MS)", "1 value is outside the date-times that Tafl takes in, the years 1 to 9999: e.g. infinity"),
+        ("CAST('infinity' AS DATE)", "1 value is outside the dates that Tafl takes in, the years 1 to 9999: e.g. infinity"),
+        ("CAST('infinity' AS TIMESTAMPTZ)", "1 value is outside the date-times that Tafl takes in, the years 1 to 9999: e.g. infinity"),
+    ],
+)
+def test_a_formula_result_beyond_times_and_dates_stops(act, formula, message):
+    """DuckDB's 24:00:00 became an empty cell without a word, the infinity of date-times in seconds
+    1969-12-31 23:59:59, and that of nanoseconds 2262-04-11 23:47:16.854775807; the others made the
+    grid's text and the Excel export end with a crash. At the ends of a day and of the years the
+    values stay, in their units (seconds as milliseconds, as before)."""
+    df = pl.DataFrame({"x": [1]})
+    with pytest.raises(ActionError) as stop:
+        act("calc.columns", df, {"columns": [{"name": "F", "formula": formula}]})
+    assert str(stop.value).startswith(f"Formula error in [F]: {message}"), str(stop.value)
+    edges = {
+        "T": ("TIME '23:59:59.999999'", pl.Time, dt.time(23, 59, 59, 999999)),
+        "S": ("TIMESTAMP_S '9999-12-31 23:59:59'", pl.Datetime("ms"), dt.datetime(9999, 12, 31, 23, 59, 59)),
+        "M": ("TIMESTAMP_MS '9999-12-31 23:59:59.999'", pl.Datetime("ms"), dt.datetime(9999, 12, 31, 23, 59, 59, 999000)),
+    }
+    out = act("calc.columns", df, {"columns": [{"name": name, "formula": f} for name, (f, _, _) in edges.items()]})
+    assert {name: (out.schema[name], out[name][0]) for name in edges} == {name: (kind, value) for name, (_, kind, value) in edges.items()}
+
+
 def test_a_sum_of_time_spans_beyond_10000_years_stops_aggregate_and_pivot(act):
     most = 3_652_425 * 86_400_000
     df = pl.DataFrame({"g": ["a", "a", "b"], "s": pl.Series([most, 0, most], dtype=pl.Int64).cast(pl.Duration("ms"))})

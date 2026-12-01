@@ -104,6 +104,18 @@ def test_a_time_zone_counts_by_its_moment_in_utc_too():
         ranges.check_frame(early)
 
 
+@pytest.mark.parametrize("dtype", [pl.Date, pl.Datetime("ms"), pl.Datetime("us"), pl.Datetime("ns"), pl.Datetime("us", "UTC")])
+def test_duckdbs_infinity_is_named_in_the_message(dtype):
+    """Its physical value is the highest of the type (and -infinity its negative): 5881580-07-11 or
+    294247-01-10 04:00:54.775807 as a date told nothing."""
+    end = 2**31 - 1 if dtype == pl.Date else 2**63 - 1
+    for physical, word in ((end, "infinity"), (-end, "-infinity")):
+        values = pl.Series("At", [physical, None], dtype=pl.Int32 if dtype == pl.Date else pl.Int64).cast(dtype)
+        with pytest.raises(OutsideRange) as stop:
+            ranges.check_values(values, "At")
+        assert str(stop.value).endswith(f": e.g. {word}"), str(stop.value)
+
+
 def test_nanoseconds_beyond_their_days_become_microseconds_unless_digits_would_go():
     first, last = ranges.NANOSECONDS
     inside = _times([first, last], "ns")

@@ -2375,7 +2375,7 @@ def test_results_beyond_tafls_ranges_stop_the_formula():
     )
     with pytest.raises(ActionError, match="outside the date-times that Tafl takes in, the years 1 to 9999: e.g. 0000-12-31 23:59:59"):
         expressions.evaluate(df, "TIMESTAMP '0001-01-01 00:00:00' - INTERVAL 1 SECOND")
-    with pytest.raises(ActionError, match=r"2 values are outside the date-times .* e\.g\. 294247-01-10 04:00:54\.775807"):
+    with pytest.raises(ActionError, match=r"2 values are outside the date-times .* e\.g\. infinity\n"):  # DuckDB's
         expressions.evaluate(df, "CAST('infinity' AS TIMESTAMP)")
     out = expressions.evaluate(df, "TIMESTAMP_NS '2262-04-11 00:00:00'")  # beyond the days of nanoseconds: microseconds
     assert out.dtype == pl.Datetime("us") and out.to_list() == [dt.datetime(2262, 4, 11)] * 2

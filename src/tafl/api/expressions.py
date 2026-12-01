@@ -715,7 +715,8 @@ def _calculate(
     errors, and _TooLong, are passed on: the caller may try again (see _wider)."""
     order = "rowid" if table else _ROW
     moments = False  # a result with a time zone that stays one: its moments as numbers (see below)
-    day_times = False  # times of a date-time parameter's formula: nanoseconds after midnight (see below)
+    day_times = False  # times: nanoseconds after midnight (see below)
+    seconds = False  # date-times in seconds: through microseconds (see below)
     columns = _selected(frame.columns, kinds)
     view = not table and columns != "*"  # a view that gives columns their own types back
     # On lines of its own: an error on the line after the formula means it ends too early
@@ -737,7 +738,10 @@ def _calculate(
             # milliseconds, which turns infinity into 1969-12-31 23:59:59 (a cast keeps it infinity)
             relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
             result_type = "TIMESTAMP"
-        elif zoned and result_type in ("TIME", "TIME_NS"):  # as numbers: DuckDB's 24:00:00 is no time of Polars' (empty)
+        elif result_type == "TIMESTAMP_S":  # the same for any formula: in milliseconds after all, as Polars made them
+            relation = _query(con, f"SELECT CAST((\n{body}\n) AS TIMESTAMP) AS value FROM {_VIEW} ORDER BY {order}", formula)
+            result_type, seconds = "TIMESTAMP", True
+        elif result_type in ("TIME", "TIME_NS"):  # as numbers: DuckDB's 24:00:00 is no time of Polars' (empty, without a word)
             relation = _query(con, f"SELECT epoch_ns((\n{body}\n)) AS value FROM {_VIEW} ORDER BY {order}", formula)
             day_times = True
         elif result_type.startswith("TIMESTAMP WITH TIME ZONE"):  # local time: the grid shows no zones
@@ -779,6 +783,8 @@ def _calculate(
                 f"\nFormula: {formula}"
             )
         return values.cast(pl.Time)
+    if seconds and not (values.to_physical().abs() == 2**63 - 1).any():  # DuckDB's infinity stays one: it stops later
+        return values.dt.cast_time_unit("ms")
     if result_type.startswith("DECIMAL(") and _beyond_its_digits(values, result_type):
         raise _TooLong
     return values
