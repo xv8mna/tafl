@@ -169,7 +169,12 @@ def aggregate(df, p, ctx):
     group_by = list(dict.fromkeys(p.group_by))  # a column named twice (in a project file) groups once
     for number, calc in enumerate(p.calculations, start=1):  # names that Tafl takes in
         if (problem := ranges.name_problem(_result_name(calc))) is not None:
-            raise ranges.OutsideRange(f"Row {number}: the name “{ranges.shown_name(_result_name(calc))}” can't be used: {problem}")
+            shown = ranges.shown_name(_result_name(calc))
+            if calc.name.strip():
+                raise ranges.OutsideRange(f"Row {number}: the name “{shown}” can't be used: {problem}")
+            raise ranges.OutsideRange(  # "Sum of" and a column name of 995 characters: say how to go on
+                f"Row {number}: the automatic name “{shown}” can't be used: {problem}. Type a shorter name in “Result name”"
+            )
     aggregations = []
     wide = []  # sums that might be beyond the type of their values: added up wider, checked below
     for calc in p.calculations:

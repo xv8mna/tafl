@@ -506,3 +506,18 @@ def test_split_takes_only_names_that_tafl_takes_in(act):
     parts = [{"name": "First"}, {"name": "n" * 1001}]
     with pytest.raises(ActionError, match="^New columns, row 2: the name .* can't be used: it has 1,001 characters"):
         act("text.split", df, {"column": "t", "separator": ",", "parts": parts})
+
+
+def test_an_automatic_part_name_that_cant_be_used_says_how_to_go_on(act):
+    """A column name of 999 characters and " 1" has 1,001: the step stops, and says to type a shorter
+    name for the row, which works."""
+    long = "S" * 999
+    df = pl.DataFrame({long: ["a,b"]})
+    with pytest.raises(ActionError) as stop:
+        act("text.split", df, {"column": long, "separator": ",", "parts": [{"name": ""}, {"name": "Second"}]})
+    assert str(stop.value) == (
+        f"New columns, row 1: the automatic name “{'S' * 59}…” can't be used: it has 1,001 characters, and a column's name "
+        "can have at most 1,000. Type a shorter name for this row in “New columns”"
+    )
+    out = act("text.split", df, {"column": long, "separator": ",", "parts": [{"name": "First"}, {"name": "Second"}]})
+    assert out.rows() == [("a", "b")]

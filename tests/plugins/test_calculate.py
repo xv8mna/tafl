@@ -530,3 +530,19 @@ def test_number_rows_takes_only_a_name_that_tafl_takes_in(act, name, problem, mo
         act("calc.enumerate", df, {"name": name, "mode": mode, "group_by": ["g"]})
     out = act("calc.enumerate", df, {"name": "n" * 1000, "mode": mode, "group_by": ["g"]})
     assert out.columns == ["g", "n" * 1000] and out["n" * 1000].to_list() == ([1, 1, 2] if mode == "rows" else [1, 2, 1])
+
+
+def test_an_automatic_result_name_that_cant_be_used_says_how_to_go_on(act):
+    """"Sum of" and a column name of 995 characters has 1,002: the step stops, and says to type a
+    shorter result name, which works."""
+    long = "N" * 995
+    df = pl.DataFrame({"g": [1, 1], long: [2, 3]})
+    calculations = [{"function": "sum", "column": long}]
+    with pytest.raises(ActionError) as stop:
+        act("calc.aggregate", df, {"group_by": ["g"], "calculations": calculations})
+    assert str(stop.value) == (
+        f"Row 1: the automatic name “Sum of {'N' * 52}…” can't be used: it has 1,002 characters, and a column's name can "
+        "have at most 1,000. Type a shorter name in “Result name”"
+    )
+    out = act("calc.aggregate", df, {"group_by": ["g"], "calculations": [{**calculations[0], "name": "Total"}]})
+    assert out.rows() == [(1, 5)]

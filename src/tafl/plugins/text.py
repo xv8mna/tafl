@@ -1104,7 +1104,7 @@ def split(df, p, ctx):
         parts = prepared.str.split(separator).list.eval(kept)
         return df.with_columns(parts.alias(p.column)).explode(col(p.column), empty_as_null=True, keep_nulls=True)
     names = _part_names(p)
-    _check_part_names(names, [c for c in df.columns if p.keep or c != p.column])
+    _check_part_names(names, [c for c in df.columns if p.keep or c != p.column], [not row["name"].strip() for row in p.parts])
     # each part in a column of its own, split once (an expression would split again for each use)
     pieces = df.select(prepared.str.splitn(separator, len(names)).alias("pieces")).unnest("pieces")
     rest = pieces.columns[-1]  # what is left after the other parts
@@ -1142,12 +1142,18 @@ def _part_names(p) -> list[str]:
     return [row["name"].strip() or f"{p.column} {number}" for number, row in enumerate(p.parts, start=1)]
 
 
-def _check_part_names(names: list[str], existing: list[str]) -> None:
+def _check_part_names(names: list[str], existing: list[str], automatic: list[bool]) -> None:
+    """``automatic``: for each row, whether its name is the automatic one (the row has none)."""
     if len(names) < 2:
         raise ActionError("New columns (one per part): add at least 2 rows")
-    for number, name in enumerate(names, start=1):  # names that Tafl takes in
+    for number, (name, made) in enumerate(zip(names, automatic, strict=True), start=1):  # names that Tafl takes in
         if (problem := ranges.name_problem(name)) is not None:
-            raise ranges.OutsideRange(f"New columns, row {number}: the name “{ranges.shown_name(name)}” can't be used: {problem}")
+            if not made:
+                raise ranges.OutsideRange(f"New columns, row {number}: the name “{ranges.shown_name(name)}” can't be used: {problem}")
+            raise ranges.OutsideRange(  # a column name of 999 characters and " 1": say how to go on
+                f"New columns, row {number}: the automatic name “{ranges.shown_name(name)}” can't be used: {problem}. "
+                "Type a shorter name for this row in “New columns”"
+            )
     for number, name in enumerate(names, start=1):
         first = names.index(name) + 1
         if first != number:
