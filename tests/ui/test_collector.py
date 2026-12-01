@@ -3,7 +3,10 @@
 import gc
 import threading
 
+import pytest
+
 from tafl.ui import app as app_module
+from tafl.ui import collector as collector_module
 from tafl.ui.collector import Collector
 
 
@@ -42,7 +45,38 @@ def test_a_thread_at_work_leaves_the_collecting_to_the_window_thread(qtbot):
     assert {entry["thread"] for entry in seen} == {threading.get_ident()}
 
 
-def test_it_collects_by_python_s_limits(qapp):
+def generations(collector: Collector, rounds: int, until_full: bool = False) -> list[int]:
+    """The collections of up to ``rounds`` ticks of the timer, each after new objects; or up to the
+    first full collection."""
+    seen = []
+    for _ in range(rounds):
+        cycles(2 * gc.get_threshold()[0])
+        seen += [entry["generation"] for entry in collections(collector.collect)]
+        if until_full and 2 in seen:
+            break
+    return seen
+
+
+def enough() -> int:
+    """Ticks after which Python's counts allow a full collection, from any counts."""
+    _, older, oldest = gc.get_threshold()
+    return (older + 1) * (oldest + 1) + 1
+
+
+@pytest.fixture
+def blocks(monkeypatch):
+    """Python's memory blocks in use, as the collector sees them: [count]."""
+    count = [1000]
+    monkeypatch.setattr(collector_module, "_blocks", lambda: count[0])
+    return count
+
+
+def test_it_collects_by_python_s_limits(qapp, blocks):
+    """The new objects when there are enough of them, the older ones after some collections of the
+    new ones, and all objects only after some collections of the older ones, and only when the
+    memory has grown by a quarter since the last full collection, as Python's own rule. Before, a
+    full collection came every tenth time: with big lists of the filter pane, a pause of 0.2-0.7 s
+    about every 10 s while the window worked."""
     collector = Collector()
     try:
         gc.collect()
@@ -50,11 +84,33 @@ def test_it_collects_by_python_s_limits(qapp):
         cycles(gc.get_threshold()[0] + 10)
         assert [entry["generation"] for entry in collections(collector.collect)] == [0]
         assert gc.get_count()[0] < 100
-        seen = []
-        for _ in range(gc.get_threshold()[1] + 1):
-            cycles(2 * gc.get_threshold()[0])
-            seen += [entry["generation"] for entry in collections(collector.collect)]
-        assert seen.count(2) == 1  # the older objects from time to time
+        seen = generations(collector, 2 * enough())
+        assert seen.count(1) > gc.get_threshold()[2] and 2 not in seen  # the memory didn't grow: no full collection
+        blocks[0] = 1250  # a quarter more: not yet
+        assert 2 not in generations(collector, enough())
+        blocks[0] = 1251
+        assert generations(collector, enough(), until_full=True).count(2) == 1
+    finally:
+        collector.stop()
+
+
+def test_a_full_collection_waits_for_growth_from_the_lowest_count(qapp, blocks):
+    """The growth counts from the lowest count of blocks since the last full collection (a closed
+    project gives memory back), also seen on a tick without a collection; the share is a quarter
+    of the count after that full collection."""
+    collector = Collector()
+    try:
+        gc.collect()
+        blocks[0] = 300
+        assert collections(collector.collect) == []  # nothing new to collect, but the count is noted
+        blocks[0] = 300 + 1000 // 4
+        assert 2 not in generations(collector, 2 * enough())
+        blocks[0] += 1
+        assert generations(collector, enough(), until_full=True).count(2) == 1
+        after = blocks[0]
+        assert 2 not in generations(collector, 2 * enough())  # a full collection starts the count anew
+        blocks[0] = after + after // 4 + 1
+        assert generations(collector, enough(), until_full=True).count(2) == 1
     finally:
         collector.stop()
 
