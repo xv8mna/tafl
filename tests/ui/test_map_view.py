@@ -1,6 +1,8 @@
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QContextMenuEvent, QTransform, QWheelEvent
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QScrollBar
 
 from tafl.core import Engine, Link, Project
 from tafl.ui.map import HEADER, NODE_WIDTH, ROW, Arc, Unit, auto_layout, node_rows
@@ -244,6 +246,82 @@ def test_a_move_with_a_scroll_bar_or_a_key_ends_show_all(window, settle, session
     view.rebuild()
     qapp.processEvents()
     assert bar.value() == moved
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_scroll_here_in_the_menu_of_a_scroll_bar_ends_show_all(window, settle, session, registry, tmp_path, qapp, monkeypatch, moves):
+    """Its "Scroll here" moves the bar without an action of the bar: Show all stayed, and the next
+    change of the window's size took the map back to all of it. A choice that moves nothing (or no
+    choice) keeps Show all."""
+    view = open_map(window, session, grouped_chains(registry, tmp_path), settle)
+    window.show()
+    window.resize(1366, 728)
+    qapp.processEvents()
+    view.fit()
+    qapp.processEvents()
+    canvas = view.canvas
+    across, down = canvas.horizontalScrollBar(), canvas.verticalScrollBar()
+    bar = down if down.maximum() > down.value() else across
+    assert view.auto_fit == "all" and bar.maximum() > bar.value()
+    # The menu would wait for a click: what Qt does for "Scroll here" at the end of the bar, instead
+    chosen = (lambda self, event: self.setValue(self.maximum())) if moves else (lambda self, event: None)
+    monkeypatch.setattr(QScrollBar, "contextMenuEvent", chosen)
+    bar.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(5, 5), QPoint(5, 5), Qt.KeyboardModifier.NoModifier))
+    assert (bar.value() == bar.maximum()) == moves
+    assert view.auto_fit == (False if moves else "all")
+    scale = canvas.transform().m11()
+    window.resize(1000, 600)
+    qapp.processEvents()
+    assert (canvas.transform().m11() == scale) == moves  # Show all fits the smaller window
+
+
+def wheel(canvas, steps, control=False, sideways=False):
+    """A turn of the mouse wheel over the map (up, or to the left, for steps > 0)."""
+    point = QPointF(canvas.viewport().rect().center())
+    turn = QPoint(120 * steps, 0) if sideways else QPoint(0, 120 * steps)
+    event = QWheelEvent(
+        point, canvas.viewport().mapToGlobal(point), QPoint(), turn, Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.ControlModifier if control else Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+    )  # fmt: skip
+    QApplication.sendEvent(canvas.viewport(), event)
+
+
+def test_a_wheel_that_moves_nothing_keeps_show_all(window, settle, session, registry, tmp_path, qapp):
+    """At the end of a bar, or with no bar, the wheel moves nothing: it ended Show all, and the map
+    kept its scale in a smaller window. A turn that moves the map ends it, as a drag does."""
+    view = open_map(window, session, grouped_chains(registry, tmp_path), settle)
+    window.show()
+    window.resize(1366, 728)
+    qapp.processEvents()
+    view.fit()
+    qapp.processEvents()
+    canvas = view.canvas
+    across, down = canvas.horizontalScrollBar(), canvas.verticalScrollBar()
+    for bar in (across, down):
+        bar.setValue(bar.maximum())  # not by the user: Show all stays
+    assert view.auto_fit == "all" and max(across.maximum(), down.maximum()) > 0
+    wheel(canvas, -2)  # down
+    wheel(canvas, -2, sideways=True)  # to the right
+    assert (across.value(), down.value()) == (across.maximum(), down.maximum()) and view.auto_fit == "all"
+    window.resize(1000, 600)
+    qapp.processEvents()
+    assert all_in_view(view) and view.auto_fit == "all"
+    bar = across if across.maximum() > 0 else down
+    wheel(canvas, 2, sideways=bar is across)  # back: it moves
+    assert bar.value() < bar.maximum() and not view.auto_fit
+
+
+def test_ctrl_and_the_wheel_at_the_biggest_scale_keep_the_fit(window, settle, session, registry, tmp_path, qapp):
+    """A zoom ends the fit, one at the end of the scale changes nothing and keeps it."""
+    view = open_map(window, session, chain_of_tables(registry, tmp_path, 3), settle)
+    window.show()
+    canvas = view.canvas
+    canvas.setTransform(QTransform.fromScale(2.5, 2.5))  # the biggest
+    view.auto_fit = True
+    wheel(canvas, 1, control=True)
+    assert canvas.transform().m11() == 2.5 and view.auto_fit is True
+    wheel(canvas, -1, control=True)
+    assert canvas.transform().m11() < 2.5 and view.auto_fit is False
 
 
 def test_a_key_that_cannot_move_the_map_keeps_show_all(window, settle, session, registry, tmp_path, qapp):

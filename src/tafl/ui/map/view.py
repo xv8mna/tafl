@@ -158,6 +158,21 @@ def lineage_text(name: str, uses: set[str], used_by: set[str]) -> str:
     return text + " · H or Esc ends the highlight"
 
 
+class _ScrollBar(QScrollBar):
+    """A scroll bar of the map: its menu's "Scroll here" moves it without an action of the bar,
+    so the map kept its fit (Show all) and went back to it at the next change of the window's size."""
+
+    def __init__(self, orientation: Qt.Orientation, canvas: _Canvas) -> None:
+        super().__init__(orientation, canvas)
+        self.canvas = canvas
+
+    def contextMenuEvent(self, event: Any) -> None:
+        before = self.value()
+        super().contextMenuEvent(event)  # the menu, and what was chosen in it
+        if self.value() != before:
+            self.canvas.map_view.auto_fit = False
+
+
 class _Canvas(QGraphicsView):
     def __init__(self, scene: QGraphicsScene, view: MapView) -> None:
         super().__init__(scene, view)
@@ -171,8 +186,10 @@ class _Canvas(QGraphicsView):
         font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
         self.setFont(font)
         self.viewport().setFont(font)
+        self.setHorizontalScrollBar(_ScrollBar(Qt.Orientation.Horizontal, self))
+        self.setVerticalScrollBar(_ScrollBar(Qt.Orientation.Vertical, self))
         for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
-            # By the user only (a drag, a click, a key), before the bar takes the new position
+            # By the user only (a drag, a click, a key, the wheel), before the bar takes the new position
             bar.actionTriggered.connect(lambda _action, bar=bar: self._scrolled(bar))
 
     def _scrolled(self, bar: QScrollBar) -> None:
@@ -185,9 +202,15 @@ class _Canvas(QGraphicsView):
         self.scale(target / current, target / current)
 
     def wheelEvent(self, event: Any) -> None:
-        self.map_view.auto_fit = False
+        """Ctrl + wheel zooms; the wheel alone scrolls, and ends the fit only when it moves the map
+        (see _scrolled): where the whole map is in sight, it ended the fit without a move."""
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            # Off before the zoom: the scroll bars that a zoom brings would fit the map again
+            fitted, self.map_view.auto_fit = self.map_view.auto_fit, False
+            before = self.transform().m11()
             self.zoom(1.15 ** (event.angleDelta().y() / 120))
+            if self.transform().m11() == before:  # at the smallest or biggest zoom: nothing moved
+                self.map_view.auto_fit = fitted
             return
         super().wheelEvent(event)
 
