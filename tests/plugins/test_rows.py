@@ -1441,6 +1441,8 @@ def test_binary_data_with_bytes_that_are_no_text_is_searched_in_its_hex_digits(a
         ("starts", "0x6162", ["a"]),
         ("ends", "0xff", ["b"]),  # it found no row
         ("ends", "0x", ["a", "b", "d", "e"]),  # no bytes: as an empty text, at the end of every value
+        ("contains", " 0xFF ", ["b"]),  # spaces around it, as equals reads them
+        ("not_contains", " 0x3431", ["a", "b", "c", "d"]),
     ],
 )
 def test_binary_data_is_searched_for_the_bytes_of_hex_digits_after_0x(act, operator, value, expected):
