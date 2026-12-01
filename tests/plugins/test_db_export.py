@@ -716,6 +716,34 @@ def test_sqlite_keys_of_decimal_numbers_in_a_column_of_text_are_matched_as_numbe
     assert stored == [("Inf", 1), ("-Inf", 2), (None, 3), ("0.0", 4), ("0.3", 0), ("0.30000000000000004", 5)]
 
 
+def test_sqlite_decimal_numbers_that_are_no_keys_keep_their_digits_in_keyed_modes(tmp_path, registry):
+    """Update and Update and add write a decimal number that is no key into a column of text with all
+    its digits (0.1 + 0.2: 0.30000000000000004, not SQLite's 0.3): only keys are numbers in the
+    stage. A column of the data named tafl_text keeps its values next to a key of decimal numbers:
+    the stage's copy of the key's texts gets another name."""
+    path = tmp_path / "values.db"
+    ctx = StubContext(mode="run", connections={"lite": (registry.connectors["sqlite"], {"file": str(path)})})
+
+    def export(create, rows, data, mode, keys):
+        with sqlite3.connect(path) as con:
+            con.executescript(f"DROP TABLE IF EXISTS t; {create}")
+            con.executemany(f"INSERT INTO t VALUES ({', '.join('?' for _ in rows[0])})", rows)
+        con.close()
+        registry.actions["db.export"](data, {"connection": "lite", "table": "t", "mode": mode, "key_columns": keys}, ctx)
+        with sqlite3.connect(path) as con:
+            stored = con.execute("SELECT * FROM t ORDER BY rowid").fetchall()
+        con.close()
+        return stored
+
+    values = pl.DataFrame({"K": [1, 2], "V": [0.1 + 0.2, 1 / 3]})
+    create = "CREATE TABLE t (K INTEGER, V TEXT)"
+    assert export(create, [(1, "old")], values, "update", ["K"]) == [(1, "0.30000000000000004")]
+    assert export(create, [(1, "old")], values, "upsert", ["K"]) == [(1, "0.30000000000000004"), (2, "0.3333333333333333")]
+    named = pl.DataFrame({"V": [0.1 + 0.2, 2.0], "tafl_text": ["mine", "also mine"]})
+    create = "CREATE TABLE t (V TEXT, tafl_text TEXT)"
+    assert export(create, [("2", "old")], named, "upsert", ["V"]) == [("2", "also mine"), ("0.30000000000000004", "mine")]
+
+
 def test_rows_are_written_with_every_digit_of_their_decimals():
     """pyodbc's fast_executemany converts decimals in the thread's decimal context, whose 28 digits
     would round a numeric(38,0) ID (…789012345678 would end in …790000000000)."""
