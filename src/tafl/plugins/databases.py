@@ -419,7 +419,9 @@ class SqlServer(Connector):
         if dtype == pl.Time:
             return "TIME"
         if dtype == pl.Binary:
-            return "VARBINARY(MAX)"
+            # in a stage, as long as the longest value: a sql_variant column takes no varbinary(max)
+            longest = series.alias("value").bin.size().max() or 1  # a fixed name, as in _round_half_away
+            return f"VARBINARY({longest})" if temporary and longest <= _MOST_BYTES else "VARBINARY(MAX)"
         text = f"NVARCHAR({text_length(series) or 'MAX'})"
         # tempdb may have another collation than the database: compare with the database's own
         return f"{text} COLLATE DATABASE_DEFAULT" if temporary else text
@@ -448,6 +450,10 @@ class SqlServer(Connector):
                 # categories, and numbers or dates whose first value is empty, took 2 GB per value)
                 if (text and kind in _CODE_PAGE_TYPES) or kind in _LONG_TEXT_TYPES:
                     texts[index] = _binding(types[name])
+                elif types.get(name) == "sql_variant":  # values of their own type, as the keyed modes' stage has them
+                    texts[index] = self._variant_binding(df[name])
+                elif text and kind in _CLR_KINDS:  # texts, which the server reads, as from the stage
+                    texts[index] = _data_binding(df[name])
             return texts if any(texts) else None
         # The driver can't look up the columns of a #temporary table: it would send texts as 255
         # characters in the Windows code page and date-times without fractions of a second.
@@ -464,6 +470,14 @@ class SqlServer(Connector):
                 binding = _data_binding(df[name])
             sizes.append(binding)
         return sizes
+
+    def _variant_binding(self, series):
+        """The type and size of the values of ``series`` for a sql_variant column, as the keyed modes'
+        stage holds them (a column of ``sql_type``): a sql_variant keeps the type of its value, and
+        the driver can't send decimals, dates and times to it as it describes such a column
+        ("Converting decimal loses precision"), and sent date-times without their fractions of a
+        second."""
+        return _binding(self.sql_type(series, temporary=True)) or _data_binding(series)
 
     def fit_frame(self, df, types):
         """Values as their columns hold them, the same in every mode: date-times and times cut to
@@ -810,6 +824,8 @@ class _Column(NamedTuple):
 
 
 _LENGTH_TYPES = ("char", "varchar", "nchar", "nvarchar", "binary", "varbinary")
+_CLR_KINDS = ("geography", "geometry", "hierarchyid")  # the server reads texts for them (POINT (8.5 47.4), /1/2/)
+_MOST_BYTES = 8000  # of a binary, varbinary or sql_variant value that isn't max
 _FRACTION_TYPES = ("datetime2", "time", "datetimeoffset")
 _DECIMAL_TYPES = ("decimal", "numeric", "money", "smallmoney")
 _PLAIN_TYPES = (
@@ -1181,6 +1197,11 @@ _RECORDS = re.compile(r";\s*(?=\[[0-9A-Z]{5}\])")
 _PREFIX = re.compile(r"^\s*\[[0-9A-Z]{5}\]\s*\[[^\]]*\]\[[^\]]*\](?:\[SQL Server\])?")
 _NUMBER = re.compile(r"\s*\((-?\d+)\)(?:\s*\(SQL\w+\))?\s*$")
 _TERMINATED = 3621  # "The statement has been terminated."
+# An error in a .NET routine of SQL Server, e.g. a text that is no geography or hierarchyid: the name
+# of the type in quotes, then a line with the exception, its number and its message, then the call
+# stack (in the language of Windows)
+_CLR_ERROR = 6522
+_CLR_MESSAGE = re.compile(r'"(?P<kind>[^"]+)":\s*\r?\n\s*[\w.]+:\s*(?:\d+:\s*)?(?P<text>[^\r\n]+)')
 # How SQL Server names a #temporary table in tempdb: its name, underscores and a number
 _TEMPORARY_NAME = re.compile(r"(#[^\s'\"\]]*?)_{8,}[0-9A-F]{12}(?![0-9A-Za-z_])")
 
@@ -1199,6 +1220,9 @@ def _diagnostics(text: str) -> str:
         record = record[prefix.end() :] if prefix else record
         number = _NUMBER.search(record)
         native = int(number[1]) if number else 0
+        if native == _CLR_ERROR and (clr := _CLR_MESSAGE.search(record)) and clr["kind"] in _CLR_KINDS:
+            record = f"SQL Server can't read a value as {clr['kind']}: {clr['text'].strip()}"  # without the call stack
+            number = None
         record = re.sub(r"\s+", " ", record[: number.start()] if number else record).strip()
         if not record or native == _TERMINATED or record in shown:
             continue
@@ -1915,6 +1939,7 @@ def export_database(df, p, ctx):
         data, hexed = _binary_texts(data, names, types, db.connector.id)
         finding = keys if p.mode in ("update", "delete") else []  # key values that only find rows
         data = _fit_lengths(data, names, types, p.table, finding, hexed)
+        _check_variant_sizes(data, names, types, p.table)
         # After the rows that _fit_lengths leaves out: the cut digits of a second are counted, with
         # their rows, in the rows that are written
         data, read = _read_date_texts(data, names, types, p.table, db.connector.id)
@@ -2503,6 +2528,38 @@ def _fit_lengths(
             "or make the column longer in the database."
         )
     return df.with_columns(changes).filter(~unmatched)
+
+
+def _check_variant_sizes(df: pl.DataFrame, names: dict[str, str], types: dict[str, str], table: str) -> None:
+    """A SQL Server sql_variant column holds values of up to 8,000 bytes: texts of up to 4,000
+    characters, binary values of up to 8,000 bytes. Longer ones stopped the export with SQL Server's
+    "Operand type clash: nvarchar(max) is incompatible with sql_variant", which names no column."""
+    kinds = {name.lower(): kind for name, kind in types.items()}
+    for source, dtype in df.schema.items():
+        target = names[source]
+        if kinds.get(target.lower()) != "sql_variant" or not (dtype in (pl.String, pl.Binary) or isinstance(dtype, (pl.Categorical, pl.Enum))):
+            continue
+        column = df[source].alias("value")  # a fixed name, as in _round_half_away
+        if dtype == pl.Binary:
+            too_long = (column.bin.size() > _MOST_BYTES).fill_null(False)
+            if too_long.any():
+                example = column.filter(too_long)[0]
+                raise ActionError(
+                    f"The column {target} of {table} (sql_variant) holds values of up to {_MOST_BYTES:,} bytes, but {source} has "
+                    f"longer ones (e.g. 0x{example[:20].hex().upper()}…, {len(example):,} bytes). Change the column's type in the "
+                    "database, e.g. to varbinary(max)."
+                )
+            continue
+        texts = column.cast(pl.String)
+        lengths = _text_lengths(texts, wide=True, utf8=False)
+        too_long = (lengths > _UNICODE_LIMIT).fill_null(False)
+        if too_long.any():
+            example, length = texts.filter(too_long)[0], lengths.filter(too_long)[0]
+            raise ActionError(
+                f"The column {target} of {table} (sql_variant) holds texts of up to {_UNICODE_LIMIT:,} characters, but {source} has "
+                f"longer ones (e.g. “{example[:40]}…”, {length:,} characters). Shorten them first, e.g. LEFT([{source}], "
+                f"{_UNICODE_LIMIT}), or change the column's type in the database, e.g. to nvarchar(max)."
+            )
 
 
 def _text_lengths(texts: pl.Series, wide: bool, utf8: bool) -> pl.Series:

@@ -704,6 +704,110 @@ def test_sqlserver_writes_the_sparse_columns_of_a_column_set(registry, mode):
 
 _KEYED_MODES = ("replace_keys", "update", "upsert", "delete")
 
+_VARIANTS = [  # values, then what a sql_variant column holds: type, precision, scale, value
+    (pl.Series([7, None]), ("int", 10, 0, "7")),
+    (pl.Series([2**40, None]), ("bigint", 19, 0, "1099511627776")),
+    (pl.Series([1.5, None]), ("float", 53, 0, "1.5")),
+    (pl.Series([decimal.Decimal("1.50"), None], dtype=pl.Decimal(10, 2)), ("decimal", 10, 2, "1.50")),
+    (pl.Series([decimal.Decimal("1234567890123456789012345678901234.5678"), None], dtype=pl.Decimal(38, 4)), ("decimal", 38, 4, "1234567890123456789012345678901234.5678")),
+    (pl.Series([True, None]), ("bit", 1, 0, "1")),
+    (pl.Series([dt.date(2026, 1, 2), None]), ("date", 10, 0, "2026-01-02")),
+    (pl.Series([dt.datetime(2026, 1, 2, 8, 30, 15, 123456), None]), ("datetime2", 27, 7, "2026-01-02 08:30:15.1234560")),
+    (pl.Series([dt.datetime(2026, 1, 2, 8, 30, 15, 123456), None], dtype=pl.Datetime("ns")), ("datetime2", 27, 7, "2026-01-02 08:30:15.1234560")),
+    (pl.Series([dt.time(8, 30, 15, 500000), None]), ("time", 16, 7, "08:30:15.5000000")),
+    (pl.Series(["Łódź", None]), ("nvarchar", 0, 0, "Łódź")),
+    (pl.Series(["x" * 4000, None]), ("nvarchar", 0, 0, "x" * 4000)),  # the longest text a sql_variant holds
+    (pl.Series([b"\x01\x02", None]), ("varbinary", 0, 0, "0x0102")),
+    (pl.Series([b"\x01" * 8000, None]), ("varbinary", 0, 0, "0x" + "01" * 8000)),
+]
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_every_mode_writes_values_of_each_type_into_a_sql_variant_column(registry):
+    """A sql_variant column keeps the type of each value. Add the rows (and the modes that add rows
+    as it does) stopped with the driver's words for exact decimals ("Converting decimal loses
+    precision"), dates and times (in the language of Windows), wrote date-times without their
+    fractions of a second, and whole numbers as bigint; Update and Upsert wrote them all, as values
+    of their own type. Every mode writes them as Update and Upsert did, and binary values too (which
+    Upsert refused: "Operand type clash: varbinary(max) is incompatible with sql_variant")."""
+    ctx, name = _sqlserver()
+    query = (
+        f"SELECT CAST(SQL_VARIANT_PROPERTY(V, 'BaseType') AS nvarchar(30)) AS t, CAST(SQL_VARIANT_PROPERTY(V, 'Precision') AS int) "
+        f"AS p, CAST(SQL_VARIANT_PROPERTY(V, 'Scale') AS int) AS s, CASE WHEN SQL_VARIANT_PROPERTY(V, 'BaseType') IN ('date', "
+        "'datetime2', 'time') THEN CONVERT(nvarchar(40), V, 121) WHEN SQL_VARIANT_PROPERTY(V, 'BaseType') = 'varbinary' THEN "
+        f"CONVERT(nvarchar(max), CAST(V AS varbinary(8000)), 1) ELSE CONVERT(nvarchar(4000), V) END AS v FROM {name} WHERE K = 1"
+    )
+    try:
+        for values, held in _VARIANTS:
+            for mode in ("insert", "upsert", "replace"):
+                with ctx.database("server") as db:
+                    db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                    db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V sql_variant)")
+                keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+                data = pl.DataFrame({"K": [1, 2], "V": values})
+                registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+                with ctx.database("server") as db:
+                    assert db.read(query).row(0) == held, (values.dtype, mode)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_values_too_long_for_a_sql_variant_column_stop_with_its_name(registry):
+    """A text of more than 4,000 characters, or a binary value of more than 8,000 bytes, stopped the
+    export with SQL Server's words, which name no column: "Operand type clash: nvarchar(max) is
+    incompatible with sql_variant"."""
+    ctx, name = _sqlserver()
+    cases = {
+        "x" * 4001: rf"^The column V of {name} \(sql_variant\) holds texts of up to 4,000 characters, but V has longer ones \(e\.g\. “x{{40}}…”, 4,001 characters\)\. Shorten them first",
+        b"\x01" * 8001: rf"^The column V of {name} \(sql_variant\) holds values of up to 8,000 bytes, but V has longer ones \(e\.g\. 0x(01){{20}}…, 8,001 bytes\)\. Change the column's type",
+    }
+    try:
+        with ctx.database("server") as db:
+            db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, V sql_variant)")
+        for value, message in cases.items():
+            for mode in ("insert", "upsert"):
+                keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+                with pytest.raises(ActionError, match=message):
+                    registry.actions["db.export"](pl.DataFrame({"K": [1], "V": [value]}), {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
+
+@pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
+def test_sqlserver_every_mode_writes_texts_into_geography_geometry_and_hierarchyid_columns(registry):
+    """Add the rows refused texts for such columns ("a value can't be turned into the column's type"),
+    and wrote '/' for a text that is no hierarchyid, without a message; Update and Upsert wrote them,
+    as SQL Server reads them. Every mode writes them so, and a text that SQL Server can't read stops
+    with its message, without the call stack of SQL Server's .NET routine."""
+    ctx, name = _sqlserver()
+    data = pl.DataFrame({"K": [1, 2], "g": ["POINT(8.5 47.4)", None], "m": ["LINESTRING(1 1, 2 2)", None], "h": ["/1/2/", None]})
+    bad = {
+        "h": "^SQL Server can't read a value as hierarchyid: SqlHierarchyId.Parse failed because the input string 'x' is not a valid "
+        "string representation of a SqlHierarchyId node.$",
+        "g": r"^SQL Server can't read a value as geography: The label nonsense in the input well-known text \(WKT\) is not valid\. "
+        r"Valid labels are POINT, .* \(geography Data Type only\)\.$",
+    }
+    try:
+        for mode in ("insert", "upsert", "replace"):
+            with ctx.database("server") as db:
+                db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+                db.execute(f"CREATE TABLE {name} (K int PRIMARY KEY, g geography, m geometry, h hierarchyid)")
+            keys = {"key_columns": ["K"]} if mode == "upsert" else {}
+            registry.actions["db.export"](data, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+            with ctx.database("server") as db:
+                stored = db.read(f"SELECT g.ToString() AS g, m.ToString() AS m, h.ToString() AS h FROM {name} ORDER BY K").rows()
+            assert stored == [("POINT (8.5 47.4)", "LINESTRING (1 1, 2 2)", "/1/2/"), (None, None, None)], mode
+            for column, message in bad.items():
+                wrong = data.with_columns(pl.lit("x" if column == "h" else "nonsense").alias(column))
+                with pytest.raises(ActionError, match=message):
+                    registry.actions["db.export"](wrong, {"connection": "server", "table": name, "mode": mode} | keys, ctx)
+    finally:
+        with ctx.database("server") as db:
+            db.execute(f"IF OBJECT_ID('{name}') IS NOT NULL DROP TABLE {name}")
+
 
 @pytest.mark.skipif(not os.environ.get("TAFL_TEST_SQLSERVER"), reason="set TAFL_TEST_SQLSERVER (e.g. .\\SQLEXPRESS)")
 @pytest.mark.parametrize("mode", ["update", "upsert", "replace_keys", "delete"])
