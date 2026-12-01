@@ -1101,18 +1101,22 @@ MIXED = pl.DataFrame(
 @pytest.mark.parametrize(
     ("formula", "message"),
     [
-        ("COALESCE([Day], 1)", "COALESCE gets a date and an integer, which can't be mixed"),
-        ("COALESCE([n], [Day])", "COALESCE gets an integer and a date, which can't be mixed"),
+        ("COALESCE([Day], 1)", "COALESCE gets a date and a whole number, which can't be mixed"),
+        ("COALESCE([n], [Day])", "COALESCE gets a whole number and a date, which can't be mixed"),
         ("COALESCE([Day], 1.5)", "COALESCE gets a date and a number, which can't be mixed"),
         ("COALESCE([Day], true)", "COALESCE gets a date and true or false, which can't be mixed"),
-        ("[n] BETWEEN [Day] AND [Day]", "BETWEEN gets an integer and a date, which can't be mixed"),
-        ("CASE WHEN [n] > 1 THEN [Day] ELSE 1 END", "CASE gets an integer and a date, which can't be mixed"),
-        ("IIF([n] > 1, [Day], 1)", "IIF gets an integer and a date, which can't be mixed"),
+        ("[n] BETWEEN [Day] AND [Day]", "BETWEEN gets a whole number and a date, which can't be mixed"),
+        ("CASE WHEN [n] > 1 THEN [Day] ELSE 1 END", "CASE gets a whole number and a date, which can't be mixed"),
+        ("IIF([n] > 1, [Day], 1)", "IIF gets a whole number and a date, which can't be mixed"),
+        ("GREATEST([Day], 5)", "GREATEST gets a date and a whole number, which can't be mixed"),
+        ("least([n], [Day])", "LEAST gets a whole number and a date, which can't be mixed"),
+        ("GREATEST([n], 1) + LEAST([Day], 5)", "the formula gets a date and a whole number, which can't be mixed"),
     ],
 )
 def test_values_of_two_types_that_cant_be_mixed_say_which_they_are(formula, message):
     """COALESCE([Day], 1) stopped with DuckDB's words: "Cannot mix values of type DATE and
-    INTEGER_LITERAL in COALESCE operator - an explicit cast is required"."""
+    INTEGER_LITERAL in COALESCE operator - an explicit cast is required"; GREATEST and LEAST with
+    "Cannot combine types of DATE and INTEGER_LITERAL", which doesn't name the function."""
     with pytest.raises(ActionError) as raised:
         expressions.evaluate(MIXED, formula)
     assert str(raised.value) == (
@@ -1193,18 +1197,146 @@ def test_sums_and_averages_of_text_say_how_to_change_the_column(formula, functio
     assert expressions.evaluate(MIXED, "SUM(CAST([Code] AS DOUBLE)) OVER ()").to_list() == [15.0, 15.0]
 
 
-def test_messages_of_duckdb_that_stay_as_they_are():
-    """Types that have no words of their own, or the same ones, keep DuckDB's message: a time with
-    nanoseconds against one with a time zone (see the nanosecond hint), the sum of dates."""
-    ns = pl.Series([8 * 3600 * 10**9 + 1], dtype=pl.Int64).cast(pl.Time)
-    df = pl.DataFrame({"N": ns, "Day": [dt.date(2025, 1, 1)]})
-    for formula, start in (
-        ("[N] > TIMETZ '12:00:00+01'", "Formula error: Cannot compare values of type TIME_NS and type TIME WITH TIME ZONE"),
-        ("SUM([Day]) OVER ()", "Formula error: No function matches the given name and argument types 'sum(DATE)'"),
-    ):
-        with pytest.raises(ActionError) as raised:
-            expressions.evaluate(df, formula)
-        assert str(raised.value).startswith(start), str(raised.value)
+OTHER_TYPES = pl.DataFrame(
+    {
+        "Day": [dt.date(2025, 1, 1), None],
+        "n": [1, 2],
+        "b": [True, False],
+        "f": [1.5, 2.5],
+        "When": [dt.datetime(2025, 1, 1, 8), None],
+        "T": [dt.time(8), None],
+        "Span": [dt.timedelta(hours=1), None],
+        "Raw": [b"\x00", None],
+        "L": [[1, 2], None],
+        "S": [{"a": 1}, None],
+        "a]b": [dt.date(2025, 1, 1), None],
+        "Zoned": pl.Series([dt.datetime(2025, 1, 1, 8), None]).dt.replace_time_zone("UTC"),
+        "Name": ["x", None],
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("SUM([Day]) OVER ()", "SUM needs numbers, but [Day] holds dates"),
+        ("ROUND([Day], 2)", "ROUND needs numbers, but [Day] holds dates"),
+        ("ROUND([a]]b], 2)", "ROUND needs numbers, but [a]]b] holds dates"),
+        ("ABS([Day])", "ABS needs numbers, but [Day] holds dates"),
+        ("ROUND([Day], 2) + ROUND([n], 2)", "ROUND needs numbers, but [Day] holds dates"),  # the call that gets the date
+        ("LEFT([n], 2)", "LEFT needs text, but [n] holds whole numbers: write CAST([n] AS VARCHAR)"),
+        ("UPPER([n])", "UPPER needs text, but [n] holds whole numbers: write CAST([n] AS VARCHAR)"),
+        ("CONTAINS([n], 'a')", "CONTAINS needs text, but [n] holds whole numbers: write CAST([n] AS VARCHAR)"),
+        ("RIGHT([f], 1)", "RIGHT needs text, but [f] holds numbers: write CAST([f] AS VARCHAR)"),
+        ("LTRIM([Day])", "LTRIM needs text, but [Day] holds dates: write CAST([Day] AS VARCHAR)"),
+        ("LOWER([b])", "LOWER needs text, but [b] holds true or false values: write CAST([b] AS VARCHAR)"),
+        ("[Day] * 2", "* needs numbers or time spans, but [Day] holds dates"),
+        ("Day * 2", "* needs numbers or time spans, but [Day] holds dates"),  # a column without brackets
+        ("-[Day]", "- needs numbers or time spans, but [Day] holds dates"),
+        ("[n] % [Day]", "% needs numbers, but [Day] holds dates"),
+        ("[Span] * [Day]", "* needs numbers, but [Day] holds dates"),
+        ("[b] + 1", "+ needs numbers or dates, but [b] holds true or false values: write CAST([b] AS INTEGER), which makes true 1 "
+         "and false 0"),
+        ("SQRT([b])", "SQRT needs numbers, but [b] holds true or false values: write CAST([b] AS INTEGER), which makes true 1 and "
+         "false 0"),
+        ("AVG([b]) OVER ()", "AVG needs numbers, dates, times or time spans, but [b] holds true or false values: write "
+         "CAST([b] AS INTEGER), which makes true 1 and false 0"),
+        ("YEAR([n])", "YEAR needs dates or time spans, but [n] holds whole numbers"),
+        ("STRFTIME([n], '%Y')", "STRFTIME needs dates, but [n] holds whole numbers"),
+        ("STRUCT_EXTRACT([n], 'a')", "STRUCT_EXTRACT needs records, but [n] holds whole numbers"),
+        ("DATE_DIFF('day', [Day], 5)", "DATE_DIFF gets a whole number where it needs dates"),
+        ("datediff('day', [Day], 5)", "datediff gets a whole number where it needs dates"),
+        ("EXTRACT(YEAR FROM [n])", "EXTRACT gets a whole number where it needs dates, times or time spans"),
+        ("MAX([Day]) OVER () * 2", "* gets a date where it needs numbers or time spans"),
+        ("ABS([Day] + 1)", "ABS gets a date where it needs numbers"),
+    ],
+)
+def test_a_function_or_operator_that_gets_a_value_of_another_type_says_which(formula, message):
+    """A value of a type that is not text where a function or an operator doesn't take it gave
+    DuckDB's words: "No function matches the given name and argument types 'sum(DATE)'. You might
+    need to add explicit type casts.", or "... '*(DATE, INTEGER_LITERAL)' ...". The message names the
+    function, the column and what it holds, and what to write where there is one way."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(OTHER_TYPES, formula)
+    assert str(raised.value) == f"Formula error: {message}\nFormula: {formula}"
+
+
+@pytest.mark.parametrize(
+    ("formula", "message"),
+    [
+        ("[Day] > 5", "[Day] holds dates, which can't be compared with a whole number: compare it with a date, such as DATE "
+         "'2025-12-31'"),
+        ("[Day] > 5 AND [Day] < 9", "[Day] holds dates, which can't be compared with a whole number: compare it with a date"),
+        ("[When] > 5", "[When] holds date-times, which can't be compared with a whole number: compare it with a date-time, such "
+         "as TIMESTAMP '2025-12-31 08:30:00'"),
+        ("[T] < 5", "[T] holds times, which can't be compared with a whole number: compare it with a time, such as TIME "
+         "'08:30:00'"),
+        ("[Span] > 5", "[Span] holds time spans, which can't be compared with a whole number: compare it with a time span, such "
+         "as INTERVAL 1 HOUR"),
+        ("[Raw] > 5", "[Raw] holds binary values, which can't be compared with a whole number"),
+        ("[L] > 5", "[L] holds lists, which can't be compared with a whole number"),
+        ("[n] > [Day]", "[n] holds whole numbers and [Day] holds dates, which can't be compared"),
+        ("[Day] > 5 OR [a]]b] > 5", "a date and a whole number can't be compared"),  # two columns of dates
+        ("CAST([Day] AS INTEGER)", "[Day] holds dates, which can't become whole numbers"),
+        ("CAST([b] AS DATE)", "[b] holds true or false values, which can't become dates"),
+        ("CAST([Span] AS INTEGER)", "[Span] holds time spans, which can't become whole numbers"),
+        ("CAST([Raw] AS INTEGER)", "[Raw] holds binary values, which can't become whole numbers"),
+        ("[n] IN ([Day])", "[n] holds whole numbers, which can't become dates"),
+        ("[Day] IN (1, 2)", "[Day] holds dates, and a whole number can't become a date: compare it with a date, such as DATE "
+         "'2025-12-31'"),
+        ("[Day] NOT IN (1, 2)", "[Day] holds dates, and a whole number can't become a date: compare it with a date"),
+        ("CAST(5 AS DATE)", "a whole number can't become a date"),
+    ],
+)
+def test_comparisons_and_casts_of_values_of_other_types_say_which(formula, message):
+    """[Day] > 5 gave "Cannot compare values of type DATE and type INTEGER_LITERAL - an explicit cast
+    is required", CAST([Day] AS INTEGER) "Unimplemented type for cast (DATE -> INTEGER) when casting
+    from source column Day", and [Day] IN (1, 2) "Unimplemented type for cast (INTEGER -> DATE)"."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(OTHER_TYPES, formula)
+    assert str(raised.value).startswith(f"Formula error: {message}"), str(raised.value)
+    assert str(raised.value).endswith(f"\nFormula: {formula}")
+
+
+def test_the_message_of_a_function_names_a_value_only_when_it_is_sure():
+    """By the variants of the function that DuckDB lists: none when one of them takes all the
+    values by their kinds (DuckDB refuses them for another reason, as DECIMAL for INTEGER), when two
+    values could be the wrong one, or when the formula doesn't call the function itself."""
+    schema = {"Day": pl.Date, "n": pl.Int64}
+    one = [["INTEGER", "INTEGER"]]
+    assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], one, "f([Day], 1)", schema) == (
+        "f needs numbers, but [Day] holds dates"
+    )
+    assert expressions._wrong_argument("f", ["DATE", "DECIMAL(2,1)"], [["DATE", "INTEGER"], *one], "f([Day], 1.5)", schema) is None
+    assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], [*one, ["DATE", "INTERVAL"]], "f([Day], 1)", schema) is None
+    assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], one, "g([Day], 1)", schema) is None
+    assert expressions._wrong_argument("f", ["DATE", "DATE"], one, "f([Day], [Day])", schema) is None  # both wrong
+    assert expressions._wrong_argument("f", ["DATE", "INTEGER_LITERAL"], one, "f([Day] + 1, 1)", schema) == (
+        "f gets a date where it needs numbers"
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "start"),
+    [
+        ("[Zoned] > 5", "Cannot compare values of type TIMESTAMP WITH TIME ZONE and type INTEGER_LITERAL"),  # zones: their own rules
+        ("[T] + 1", "No function matches the given name and argument types '+(TIME, INTEGER_LITERAL)'"),  # the time or the 1?
+        ("[Day] - 1.5", "No function matches the given name and argument types '-(DATE, DECIMAL(2,1))'"),  # [Day] - 1 works
+        ("CHARINDEX(1, [n])", "No function matches the given name and argument types 'instr(BIGINT, INTEGER_LITERAL)'"),  # a helper
+        ("UCASE([n])", "No function matches the given name and argument types 'upper(BIGINT)'"),  # a helper too
+    ],
+)
+def test_messages_of_duckdb_that_stay_as_they_are(formula, start):
+    """Where the words of a message can't be sure, DuckDB's message stays: date-times with a time
+    zone, a function that two values could be wrong for, one that takes the values by their kinds
+    (DuckDB refuses it for another reason), and a function that a helper of Tafl calls (its places
+    are not those of the formula)."""
+    with pytest.raises(ActionError) as raised:
+        expressions.evaluate(OTHER_TYPES, formula)
+    assert str(raised.value).startswith(f"Formula error: {start}"), str(raised.value)
+    ns = pl.DataFrame({"N": pl.Series([8 * 3600 * 10**9 + 1], dtype=pl.Int64).cast(pl.Time)})  # see the nanosecond hint
+    with pytest.raises(ActionError, match="^Formula error: Cannot compare values of type TIME_NS and type TIME WITH TIME ZONE"):
+        expressions.evaluate(ns, "[N] > TIMETZ '12:00:00+01'")
 
 
 def test_a_formula_is_split_into_tokens_once(monkeypatch):
@@ -1292,8 +1424,8 @@ def test_the_nanosecond_hint_is_for_times_against_times_and_names_their_columns(
     ns = pl.Series([8 * 3600 * 10**9 + 1, 9 * 3600 * 10**9], dtype=pl.Int64).cast(pl.Time)
     df = pl.DataFrame({"N": ns, "When": [dt.datetime(2025, 1, 1, 8)] * 2, "T": [dt.time(8), dt.time(13)], "S": [{"t": dt.time(8)}, {"t": dt.time(14)}]})
     for formula, start in (
-        ("QUARTER(TIME_NS '12:00:00')", "Formula error: No function matches the given name and argument types 'quarter(TIME_NS)'"),
-        ("[N] = [When]", "Formula error: Unimplemented type for cast (TIME_NS -> TIMESTAMP)"),
+        ("QUARTER(TIME_NS '12:00:00')", "Formula error: QUARTER gets a time where it needs dates or time spans\n"),
+        ("[N] = [When]", "Formula error: [N] holds times, which can't become date-times\n"),
         ("[N] > TIME '12:00:00'", "Formula error: [N] holds times with nanoseconds, which a formula compares with a time only by = and IN"),
         ("[T] > TIME '12:00:00' AND [N] IS NOT NULL", "Formula error: a time with nanoseconds is compared with a time only by"),
         ("[S].t > TIME '12:00:00' AND [N] IS NOT NULL", "Formula error: a time with nanoseconds is compared with a time only by"),
