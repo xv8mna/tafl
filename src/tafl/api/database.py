@@ -484,13 +484,13 @@ def frame_from_cursor(
             between()
     return pl.DataFrame(
         [
-            make_series(name, values, dtype_for(d) if dtype_for else None, type_fits=types_fit)
+            make_series(name, values, dtype_for(d) if dtype_for else None, types_fit=types_fit)
             for name, values, d in zip(names, columns, description)
         ]
     )
 
 
-def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, *, type_fits: bool = False) -> pl.Series:
+def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, *, types_fit: bool = False) -> pl.Series:
     """Build a Series from Python values as a database driver returns them.
 
     Decimals keep all their digits, so that different IDs never become equal: whole numbers
@@ -501,7 +501,7 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, 
     (Python's have no limit). Columns holding several kinds of values, also decimals beside
     text, become text instead of losing values, with a blob as hex digits. A value that is an
     ``ActionError`` (what a driver's output converter gives for a value it can't read) stops the
-    reading with its message, where ``{column}`` stands for the column's name. ``type_fits``:
+    reading with its message, where ``{column}`` stands for the column's name. ``types_fit``:
     every value fits ``dtype`` (the database's own type of the column, ``Connector.types_fit``),
     so the decimals are made without looking at each value; else a type too narrow for them
     can't cut a value (1.5 stays 1.5 with a Decimal type without decimal places).
@@ -511,7 +511,7 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, 
         problem = next(v for v in values if isinstance(v, ActionError))
         raise ActionError(str(problem).replace("{column}", name))
     if decimal.Decimal in kinds and kinds <= _NUMBERS:  # beside other kinds of values: text, below
-        return _decimals(name, values, dtype, checked=not type_fits)
+        return _decimals(name, values, dtype, checked=not types_fit)
     if isinstance(dtype, pl.Decimal) and kinds and kinds <= {int, float}:
         # A connector's Decimal type for the driver's whole and decimal numbers: one too narrow for them
         # empties or rounds them (123456789012 in a Decimal(10, 0), 1.5 there is 2)

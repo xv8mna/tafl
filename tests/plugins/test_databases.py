@@ -1038,7 +1038,7 @@ def test_decimals_beside_a_connectors_type_too_narrow_for_them_keep_their_places
 
     assert make_series("n", values, dtype).to_list() == kept and make_series("n", values, dtype).dtype == kind
     whole = [D(n) for n in range(20)]
-    assert make_series("n", whole, pl.Int64, type_fits=True).to_list() == make_series("n", whole, pl.Int64).to_list() == list(range(20))
+    assert make_series("n", whole, pl.Int64, types_fit=True).to_list() == make_series("n", whole, pl.Int64).to_list() == list(range(20))
 
 
 def test_a_connector_whose_types_fit_has_its_decimals_taken_as_they_are(monkeypatch):
