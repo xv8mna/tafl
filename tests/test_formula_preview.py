@@ -222,3 +222,12 @@ def test_parameters_in_the_names_of_new_columns(tmp_path, registry):
     assert above.message == "Row 1 ([Sales {Bad}]) has an error: The parameter {Bad} has an error: oops"
     named = preview(DATA, "[Amount]", creates=True, name="X {Bad}", parameters=values)
     assert not named.ok and named.message == "The parameter {Bad} has an error: oops" and named.columns
+
+
+def test_a_value_that_loses_digits_says_so_in_the_line():
+    """The line under a formula showed 12345678901234568 for 12345678901234567.25 without a word:
+    it says now what the step says (a decimal number keeps about 15 digits)."""
+    df = pl.DataFrame({"n": [1]})
+    shown = preview(df, "12345678901234567.25 + [n]")
+    assert shown.ok and shown.message.startswith("Result: number · no errors in all 1 rows · 1 value(s) were rounded, e.g. ")
+    assert preview(df, "1.25 + [n]").message == "Result: number · no errors in all 1 rows"

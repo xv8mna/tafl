@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -123,8 +123,9 @@ def preview(
         if _empty(formula):
             return Preview(False, problem or "The formula is empty: it has only comments.", columns=columns)
         used = used_columns(formula, sample.data.columns)
+        told: list[str] = []  # what the step would warn about, e.g. values that lose digits (shown, not hidden)
         try:
-            values = _evaluate(sample.data, used, formula, condition, cancel)
+            values = _evaluate(sample.data, used, formula, condition, cancel, told.append)
         except ActionError as e:
             _stop_if(cancel)
             if problem:
@@ -149,6 +150,8 @@ def preview(
     note = "window functions see only these rows here" if frame.height > rows and _has_word(formula, "over") else ""
     if note:
         message += f" ({note})"
+    if told:  # the line shows values: one that lost digits says so, as the step does
+        message += f" · {told[0]}"
     return Preview(problem is None, problem or message, shown, columns, values, scope, note)
 
 
@@ -327,20 +330,28 @@ def _two_names(name: str, first: int, second: int) -> str:
     return f"Two new columns are named “{name}” (rows {first} and {second}): give each one its own name."
 
 
-def _evaluate(sample: pl.DataFrame, used: list[str], formula: str, condition: bool, cancel: threading.Event | None) -> pl.Series:
+def _evaluate(
+    sample: pl.DataFrame,
+    used: list[str],
+    formula: str,
+    condition: bool,
+    cancel: threading.Event | None,
+    warn: Callable[[str], None] | None = None,
+) -> pl.Series:
     """Only the used columns go to DuckDB: registering hundreds of columns costs more than the
-    formula. If that isn't enough (e.g. a misspelled name), the whole sample is used."""
+    formula. If that isn't enough (e.g. a misspelled name), the whole sample is used. ``warn`` is
+    told what the step would warn about (see ``expressions.evaluate``)."""
     if expressions._needs_all_columns(formula):
-        return expressions.evaluate(sample, formula, condition=condition)
+        return expressions.evaluate(sample, formula, condition=condition, warn=warn)
     folded = {_fold(u) for u in used}  # with names that differ only in case: they must give the step's error
     subset = sample.select(cols([c for c in sample.columns if _fold(c) in folded] or sample.columns[:1]))
     try:
-        return expressions.evaluate(subset, formula, condition=condition)
+        return expressions.evaluate(subset, formula, condition=condition, warn=warn)
     except ActionError:
         _stop_if(cancel)
         if subset.width == sample.width:
             raise
-        return expressions.evaluate(sample, formula, condition=condition)
+        return expressions.evaluate(sample, formula, condition=condition, warn=warn)
 
 
 def _may_be_column(formula: str, tokens: list[expressions.Token], index: int) -> bool:
