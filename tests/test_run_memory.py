@@ -1,5 +1,6 @@
 """A run that lets go of finished steps and tables, as ``tafl run`` does: what it still holds."""
 
+import json
 import os
 import re
 import subprocess
@@ -189,6 +190,47 @@ def test_a_step_that_is_off_in_one_table_parts_the_shared_steps(registry, tmp_pa
     cached = {}
     engine.run(done=lambda table_id, result: cached.setdefault(project.table(table_id).name, len(engine.cache)), keep_results=False)
     assert cached == {"A": 1, "D": 1}
+    assert len(engine.cache) == 0
+
+
+def test_a_step_that_is_off_is_left_out_of_the_shared_steps_as_in_the_window(registry, tmp_path):
+    """D has a step that is off, E doesn't have it: the window passes the data on with the key of the
+    step before it, so their next steps are the same and get the same RANDOM() values; tafl run
+    too. Before, tafl run calculated them for each table: other values than in the window."""
+    (tmp_path / "data.csv").write_text("id\n1\n2\n3\n", encoding="utf-8")
+    project = Project(name="Off")
+    for name in "DE":
+        table = project.add_table(name)
+        project.add_step(table, "csv.import", {"file": "data.csv"})
+        if name == "D":
+            project.add_step(table, "rows.sort", {"by": [{"column": "id", "order": "desc"}]}).enabled = False
+        project.add_step(table, "calc.columns", {"columns": [{"name": "S", "formula": "RANDOM()"}]})
+    project = Project.load(project.save(tmp_path / "off.tafl"))
+    for keep in (True, False):  # the window's run, and that of tafl run
+        rows, engine = _rows_of_a_run(project, registry, keep_results=keep)
+        assert rows["D"] == rows["E"] and len({row[1] for row in rows["D"]}) == 3
+    assert len(engine.cache) == 0
+
+
+def test_a_step_stored_neither_on_nor_off_ends_the_shared_steps(registry, tmp_path):
+    """B stops at its step stored neither on nor off ("maybe" in a project file written by a
+    program): A's results of that step and of the steps after it don't stay in the cache for B."""
+    (tmp_path / "data.csv").write_text("id\n1\n2\n", encoding="utf-8")
+    project = Project(name="Odd")
+    for name in "AB":
+        table = project.add_table(name)
+        project.add_step(table, "csv.import", {"file": "data.csv"})
+        project.add_step(table, "rows.sort", {"by": [{"column": "id"}]})
+        project.add_step(table, "calc.columns", {"columns": [{"name": "S", "formula": "1"}]})
+    path = project.save(tmp_path / "odd.tafl")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["tables"][1]["steps"][1]["enabled"] = "maybe"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    project = Project.load(path)
+    engine = Engine(project, registry)
+    cached = {}
+    engine.run(done=lambda table_id, result: cached.setdefault(project.table(table_id).name, len(engine.cache)), keep_results=False)
+    assert cached == {"A": 1, "B": 1}  # the import only
     assert len(engine.cache) == 0
 
 

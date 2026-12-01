@@ -453,16 +453,21 @@ class Engine:
         0), and for each table the steps (ids) whose results go when it is done: those it was the
         last of these tables to read. A step that only one table has stays out of the cache: it
         would hold on to the data for the whole table; nor does a start from another table stay,
-        which is that table's data."""
-        same: dict[str, list[tuple[str, int]]] = {}  # the steps up to here, as they are stored -> (table, number)
+        which is that table's data. A step that is off is left out, as the window passes the data
+        on with the key of the step before it; the table's steps end at one stored neither on nor
+        off: the table stops there."""
+        same: dict[str, list[tuple[str, int]]] = {}  # the steps up to here that run -> (table, number)
         for table_id in order:
             table = self.project.table(table_id)
             if not table.enabled or table.enabled_problem is not None:  # it reads nothing
                 continue
             chain = hashlib.sha1()
             for index, step in enumerate(table.steps):
-                stored = step.enabled if step.stored_enabled is None else step.stored_enabled
-                chain.update(json.dumps([step.action, step.version, step.params, stored], sort_keys=True, default=str).encode())
+                if step.enabled_problem is not None:  # the table stops here
+                    break
+                if not step.enabled:
+                    continue
+                chain.update(json.dumps([step.action, step.version, step.params], sort_keys=True, default=str).encode())
                 chain.update(b"\x1f")
                 same.setdefault(chain.hexdigest(), []).append((table_id, index))
         starts = {link.target for link in self.links() if link.index == 0}  # tables that start from another table
