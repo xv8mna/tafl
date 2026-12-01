@@ -1548,6 +1548,8 @@ ADVISED = pl.DataFrame(
         # the values of BETWEEN, GREATEST, COALESCE and CASE
         ("[n] BETWEEN [Name] AND 20", "[Name] holds text, not numbers: change its type to a number before this step, or write "
          "CAST([Name] AS DOUBLE)", "[n] BETWEEN CAST([Name] AS DOUBLE) AND 20"),
+        ("[n] = 1 AND [Name] > 1", "[Name] holds text, not numbers: change its type to a number before this step, or write "
+         "CAST([Name] AS DOUBLE)", "[n] = 1 AND CAST([Name] AS DOUBLE) > 1"),  # a comparison of two numbers is not it
         ("GREATEST([n], [Name])", "[Name] holds text, not numbers: change its type to a number before this step, or write "
          "CAST([Name] AS DOUBLE)", "GREATEST([n], CAST([Name] AS DOUBLE))"),
         ("COALESCE([Day], [DayTxt])", "[DayTxt] holds text, not a date: change its type to a date before this step, or "
@@ -1660,6 +1662,7 @@ def test_a_time_with_nanoseconds_minus_a_date_gets_no_hint_that_fails():
         ("COALESCE([Day], LEFT([DayTxt], 10))", "a text is used where a date is needed: write CAST(... AS DATE)"),
         ("[n] > [Name] || '0'", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),
         ("[s] = UPPER([Name]) AND [n] > [Name]", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),  # 2 can be it
+        ("[n] > TRIM([Name]) OR [n] > [Name]", "a text is used where numbers are needed: write CAST(... AS DOUBLE)"),  # TRIM first
         # the part of a date: CAST([n] AS VARCHAR) gave "extract specifier "1" not recognized"
         ("DATE_DIFF([n], [Day], [Day])", "DATE_DIFF needs the part of a date as a text in quotes there, such as 'day', but [n] "
          "holds whole numbers"),

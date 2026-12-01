@@ -2050,31 +2050,21 @@ def _written_arguments(formula: str, name: str, place: int, count: int, operator
 
 def _operand(formula: str, tokens: list[Token], index: int, *, before: bool) -> list[int]:
     """The places of the tokens of the value right before (``before``) or after the operator at
-    ``index``: one token, a typed value (DATE '2025-01-01') or a group in parentheses; none for the )
-    of a call (UPPER([s]) // 5)."""
+    ``index``: one token, or a group in parentheses; none for the ) of a call (UPPER([s]) // 5)."""
     near = _previous(tokens, index) if before else _next_index(tokens, index)
     if near is None:
         return []
     first = last = near
-    kind = tokens[near].kind
-    if before and kind == "close":
+    if before and tokens[near].kind == "close":
         opening = _group_before(formula, tokens, near)
         if opening is None:
             return []
         first = opening
-    elif not before and kind == "open":
+    elif not before and tokens[near].kind == "open":
         closing = _matching_close(tokens, near)
         if closing is None:
             return []
         last = closing
-    elif before and kind == "string":  # DATE '2025-01-01' - [n]
-        word = _previous(tokens, near)
-        if word is not None and tokens[word].kind == "word" and _fold(formula[tokens[word].start : tokens[word].end]) in _TYPED_LITERALS:
-            first = word
-    elif not before and kind == "word":  # [n] * DATE '2025-01-01'
-        following = _next_index(tokens, near)
-        if following is not None and tokens[following].kind == "string":
-            last = following
     return [i for i in range(first, last + 1) if tokens[i].kind not in ("space", "comment")]
 
 
