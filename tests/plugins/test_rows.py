@@ -1246,14 +1246,15 @@ BINARY = pl.DataFrame({"Name": list("abcde"), "V": [b"abc", b"\x00\xff", None, b
     [
         ("=", "abc", ["a"]),
         ("=", "", ["d"]),
-        ("=", "0x41", ["e"]),  # the text itself, not the bytes it would be as hex digits
+        ("=", "0x41", []),  # the byte 0x41, the text A: no value
+        ("=", "0x30783431", ["e"]),  # the bytes of the text 0x41
         ("!=", "abc", ["b", "c", "d", "e"]),
         (">", "a", ["a"]),
         (">=", "abc", ["a"]),
         ("<", "a", ["b", "d", "e"]),
         ("<=", "", ["d"]),
-        ("in", "abc; 0x41", ["a", "e"]),
-        ("not_in", "abc; 0x41", ["b", "c", "d"]),
+        ("in", "abc; 0x41", ["a"]),
+        ("not_in", "abc; 0x41", ["b", "c", "d", "e"]),
         ("!=", "\ud800", ["a", "b", "c", "d", "e"]),  # half a character: a project file can hold it
     ],
 )
@@ -1261,10 +1262,47 @@ def test_binary_data_is_compared_with_the_bytes_of_a_typed_value(act, operator, 
     assert names(flt(act, BINARY, ("V", operator, value))) == expected
 
 
+@pytest.mark.parametrize(
+    "operator, value, expected",
+    [
+        ("=", "0x00FF", ["b"]),
+        ("=", " 0x00ff ", ["b"]),
+        ("=", "0X00Ff", ["b"]),
+        ("=", "0x616263", ["a"]),  # the text abc, as Change type to Text writes it
+        ("=", "0x", ["d"]),  # no bytes
+        ("!=", "0x00FF", ["a", "c", "d", "e"]),
+        (">", "0x00", ["a", "b", "e"]),
+        ("<", "0x0100", ["b", "d"]),
+        ("in", "0x00FF; abc", ["a", "b"]),
+        ("not_in", "0x00FF;0x", ["a", "c", "e"]),
+        ("=", "0xZZ", []),  # no hex digits: the bytes of its text
+        ("=", "00FF", []),  # without 0x: the bytes of its text
+    ],
+)
+def test_binary_data_is_compared_with_the_bytes_of_hex_digits_after_0x(act, operator, value, expected):
+    """As Change type to Text and Join texts write binary values (0x00FF), and as contains finds
+    them. Before, *equals* and *is one of* compared the bytes of the text "0x00FF" and found no
+    row."""
+    assert names(flt(act, BINARY, ("V", operator, value))) == expected
+
+
+@pytest.mark.parametrize("value", ["0x0FF", "0x0", " 0xABC "])
+def test_an_odd_number_of_hex_digits_stops_the_step(act, value):
+    message = rf"^'{value.strip()}' is not a binary value \(column 'V'\): write two hex digits for each byte, e\.g\. 0x00FF$"
+    with pytest.raises(ActionError, match=message):
+        flt(act, BINARY, ("V", "=", value))
+    with pytest.raises(ActionError, match=message):
+        flt(act, BINARY, ("V", "in", f"abc; {value}"))
+    with pytest.raises(ActionError, match=message):
+        act("rows.fill", BINARY, {"columns": ["V"], "method": "value", "value": value})
+
+
 def test_binary_data_can_be_filled_with_the_bytes_of_a_typed_value(act):
     filled = act("rows.fill", BINARY, {"columns": ["V"], "method": "value", "value": "x"})
     assert filled.schema["V"] == pl.Binary
     assert filled["V"].to_list() == [b"abc", b"\x00\xff", b"x", b"", b"0x41"]
+    filled = act("rows.fill", BINARY, {"columns": ["V"], "method": "value", "value": "0x00FF"})  # hex digits: those bytes
+    assert filled["V"].to_list() == [b"abc", b"\x00\xff", b"\x00\xff", b"", b"0x41"]
 
 
 @pytest.mark.parametrize(

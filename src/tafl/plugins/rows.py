@@ -659,8 +659,25 @@ def _literal(text: str, dtype: pl.DataType, column: str) -> Any:
     if dtype == pl.Duration:
         raise ActionError(_no_typed_value(column))
     if dtype == pl.Binary:
-        return pl.select(pl.lit(text).cast(pl.Binary)).item()
+        return _bytes(text, column)
     return text
+
+
+_HEX = re.compile(r"0[xX]([0-9A-Fa-f]*)")
+
+
+def _bytes(text: str, column: str) -> bytes:
+    """A value typed for a binary column: 0x and hex digits (0x00FF) are those bytes, as Change
+    type and Join texts write binary values (0x alone has none); any other text is the bytes of
+    its text. An odd number of hex digits is no binary value: it stops the step."""
+    written = _HEX.fullmatch(text.strip())
+    if written is None:
+        return pl.select(pl.lit(text).cast(pl.Binary)).item()
+    if len(written.group(1)) % 2:
+        raise ActionError(
+            f"'{text.strip()}' is not a binary value (column '{column}'): write two hex digits for each byte, e.g. 0x00FF"
+        )
+    return bytes.fromhex(written.group(1))
 
 
 def _now(dtype: pl.DataType) -> pl.Series:
