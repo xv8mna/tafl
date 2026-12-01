@@ -431,7 +431,8 @@ def evaluate(
     places becomes decimal numbers, which keep about 15 digits: ``warn`` is told when values lose
     digits that way, and when the formula has a date-time in quotes and reads a column with
     another time zone than this PC's (it reads the date-time in this PC's zone); with ``exact`` (for
-    a value that decides which rows match, as a parameter's) such a result stops the formula. A
+    a value that decides which rows match, as a parameter's) a result that a decimal number doesn't
+    keep stays exact decimals (Decimal), with all its digits. A
     formula or a result beyond Tafl's ranges stops too (``tafl.api.ranges``): a formula of more than
     a million characters or nested too deeply, a number written with more than 38 digits, whole
     numbers of more than 38 digits, dates beyond the years 1 to 9999."""
@@ -513,9 +514,9 @@ def _evaluate(
             "The formula must give one value per row. For totals use the Aggregate action, "
             "or a window function such as SUM([Amount]) OVER ()."
         )
-    if exact and isinstance(values.dtype, pl.Decimal) and values.dtype.scale:
-        _stop_rounded(values, formula)
-    elif warn is not None and isinstance(values.dtype, pl.Decimal) and values.dtype.scale:
+    scaled = isinstance(values.dtype, pl.Decimal) and values.dtype.scale
+    keep = bool(exact and scaled and float_loses_digits(values).any())  # all its digits (a decimal number keeps about 15)
+    if warn is not None and scaled and not keep:
         _warn_rounded(values, warn)
     elif warn is not None and values.dtype.is_float():  # DuckDB divides and averages exact decimals as decimal numbers
         for name, dtype in df.schema.items():
@@ -523,7 +524,7 @@ def _evaluate(
                 _warn_read_rounded(df[name], name, warn)
     if warn is not None:  # the frame has the columns that the formula names (all for COLUMNS(*) and such)
         _warn_zones(frame, formula, reads, warn)
-    result = normalize(values)
+    result = normalize(values, exact=keep)
     if result.dtype == pl.String and values.dtype != pl.String:  # whole numbers of more than 38 digits (Tafl's range)
         raise ranges.OutsideRange(f"Formula error: {_TOO_LONG}\nFormula: {formula}")
     if _zoned.get() and result.dtype in (pl.Date, pl.Datetime):  # a parameter's: its own check says it as a parameter's
@@ -532,20 +533,6 @@ def _evaluate(
         return ranges.check_values(result)  # dates of the years 1 to 9999, nanoseconds within their days
     except ranges.OutsideRange as e:
         raise ranges.OutsideRange(f"Formula error: {e}\nFormula: {formula}") from None
-
-
-def _stop_rounded(values: pl.Series, formula: str) -> None:
-    """For a value that decides which rows match (a parameter's): exact decimals that a decimal
-    number doesn't keep stop the formula, with one of them and what it would become."""
-    lost = float_loses_digits(values)
-    if lost.any():
-        exact = values.filter(lost).head(1)
-        rounded = pl.select(text_expr(pl.lit(exact.cast(pl.Float64)), pl.Float64)).item()
-        raise ranges.OutsideRange(
-            f"Formula error: the result {_exact_text(exact[0])} has more digits than a decimal number keeps (about 15), so it "
-            f"would be {rounded}. ROUND(..., 2) or fewer digits keeps it a decimal number, CAST(... AS VARCHAR) makes it text"
-            f"\nFormula: {formula}"
-        )
 
 
 def _check_numbers(formula: str) -> None:

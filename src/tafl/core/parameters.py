@@ -445,6 +445,8 @@ def _calculated(formula: str, limit: float) -> Any:
                 "which a date-time parameter has, outside the years 1 to 9999 that Tafl takes in"
             )
         return local
+    if isinstance(value, Decimal) and result.dtype.scale:  # one that a decimal number doesn't keep: all its digits,
+        return value  # as a fixed value of more than 15 significant digits
     return int(value) if isinstance(value, Decimal) else value  # a whole number beyond Int64: an int, as a typed one
 
 

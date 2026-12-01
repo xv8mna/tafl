@@ -458,11 +458,11 @@ def test_problems_with_names_and_overrides():
     ]
 
 
-def test_a_value_that_a_decimal_number_doesnt_keep_is_an_error():
-    """A parameter decides which rows match, in a formula or in SQL: a decimal number keeps about 15
-    digits, and =12345678901234567.25 became 1.2345678901234568e+16 without a word, and a formula
-    of 39 digits became text that the formulas using it stopped at. Both are errors now, also a
-    fixed value beyond decimal numbers (1.0e400 was infinite)."""
+def test_a_value_beyond_tafls_ranges_is_an_error():
+    """A parameter decides which rows match, in a formula or in SQL: a formula of 39 digits became
+    text that the formulas using it stopped at, and a fixed value beyond decimal numbers was
+    infinite (1.0e400). Both are errors now. A result that a decimal number doesn't keep
+    (=12345678901234567.25 was 1.2345678901234568e+16 without a word) keeps all its digits."""
     project = _project(
         ("Exact", "=12345678901234567.25"),
         ("Short", "=1234567890123.25"),
@@ -475,11 +475,8 @@ def test_a_value_that_a_decimal_number_doesnt_keep_is_an_error():
         ("Text", "='12345678901234567.25'"),
     )
     found = parameters.values(project)
-    assert found["Exact"] == Failed(
-        "the result 12345678901234567.25 has more digits than a decimal number keeps (about 15), so it would be "
-        "12345678901234568. ROUND(..., 2) or fewer digits keeps it a decimal number, CAST(... AS VARCHAR) makes it text"
-    )
-    assert found["Short"] == 1234567890123.25 and found["Plain"] == Fixed(0.1, "0.1")
+    assert found["Exact"] == Decimal("12345678901234567.25") and isinstance(found["Exact"], Decimal)
+    assert found["Short"] == 1234567890123.25 and isinstance(found["Short"], float) and found["Plain"] == Fixed(0.1, "0.1")
     assert found["Huge"] == Failed(
         "'1.0e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308. As text, write it "
         "with a formula: ='1.0e400'"
@@ -514,9 +511,32 @@ def test_a_fixed_number_of_more_than_15_digits_keeps_all_of_them():
     assert parameters.value_label(value) == "number" and as_text(Decimal("1E+3")) == "1000"
     found = parameters.values(_project(("Id", "12345678901234567.25"), ("Twice", "={Id} * 2"), ("Same", "={Id} = 12345678901234567.25")))
     assert found["Id"] == value and found["Same"] is True
-    assert found["Twice"].message.startswith("the result 24691357802469134.5 has more digits than a decimal number keeps")
+    assert found["Twice"] == Decimal("24691357802469134.50")  # a formula's result keeps its digits too
     exact = pl.DataFrame({"x": pl.Series([Decimal("12345678901234567.25"), Decimal("12345678901234567.24")], dtype=pl.Decimal(38, 2))})
     assert expressions.evaluate(exact, fill_formula("[x] = {Id}", values)).to_list() == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("formula", "value"),
+    [
+        ("12345678901234567.25 * 2", Decimal("24691357802469134.50")),  # 17 digits: as an exact decimal
+        ("CAST('0.3333333333333333333333333333333333333' AS DECIMAL(38, 37))", Decimal("0.3333333333333333333333333333333333333")),
+        ("0.1 + 0.2", 0.3),  # a decimal number keeps it: as before
+        ("1.5 * 2", 3.0),
+        ("CAST(99999999999999999999999999999999999999 AS DECIMAL(38, 0))", 99999999999999999999999999999999999999),  # whole
+    ],
+)
+def test_a_formulas_result_that_a_decimal_number_doesnt_keep_keeps_its_digits(formula, value):
+    """As a fixed value of more than 15 significant digits: the parameter is an exact decimal, with
+    all its digits in formulas, SQL and texts. Before, the formula stopped (it lost them in 0.7.0).
+    A result that a decimal number keeps is one, as before."""
+    found = parameters.values(_project(("P", f"={formula}"), ("Again", "={P}"), ("Same", f"={{P}} = {formula}")))
+    assert found["P"] == value and type(found["P"]) is type(value)
+    assert found["Again"] == value and found["Same"] is True  # through a formula again: the same digits
+    if isinstance(value, Decimal):
+        assert parameters.value_label(found["P"]) == "number"
+        written = format(value, "f")
+        assert fill_text("{P}", found) == written and fill_formula("{P}", found) == written and fill_sql("{P}", found) == written
 
 
 def test_a_long_fixed_number_in_steps(tmp_path, registry):
