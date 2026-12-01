@@ -1771,7 +1771,7 @@ def test_a_repetition_with_spaces_as_a_step(act):
     for pattern, rows in (("^a{1, 2}$", [0, 1]), ("^a{1 ,2}$", [0, 1]), ("^a{ 2 }$", [1]), ("^a{1,}$", [0, 1, 2]), ("^a{ 2 }?$", [1])):
         assert same_rows(act, texts, Filter("T", ["match"], "regex", {"pattern": pattern})) == rows, pattern
         same_rows(act, texts, Filter("T", ["no match"], "regex", {"pattern": pattern}))
-    assert "'^a{1,2}$'" in formula(Filter("T", ["match"], "regex", {"pattern": "^a{1, 2}$"}), pl.String)
+    assert "'(^a{1,2}$)'" in formula(Filter("T", ["match"], "regex", {"pattern": "^a{1, 2}$"}), pl.String)
 
 
 def test_a_step_that_would_keep_other_rows_here_is_not_made():
@@ -1954,3 +1954,29 @@ def test_reading_many_stored_quarters_takes_little_time():
         times.append(time.perf_counter() - started)
     assert len(values) == 4_000 and values[0] == "0001 Q1" and values[-1] == "2000 Q4"
     assert sorted(times)[1] < 0.05
+
+
+TRICKY_PATTERNS = [
+    "^^", "$$", "^^^", "a^", "$a", "^a^", "a$a", "$^", "^$", "^^$", "^$$", r"\A\A", r"\z\z", r"(?:)a", r"a(?:)", r"(?i:)a",
+    r"a{0}b", r"(?s)$.", r"(?s).^", r".*^a", r"(?m)a^", r"(?m)^a", "^abc", "abc$", "^abc$", r"(?s)a.*b", r"(?i)^ab", "GmbH", "",
+    r"\^", r"\$$", r"^\$", r"(?s)^.$", r"a|^", r"(^)",
+]  # fmt: skip
+
+
+def test_a_pattern_of_text_and_anchors_as_a_step_keeps_the_rows_of_the_card(act):
+    """DuckDB turns such a pattern into a LIKE, which reads ^ and $ anywhere as at its ends: ^^ and
+    $$ kept only empty texts, a^ the texts that end with a. Each row of the card, also without the
+    check of the rows at the step (it sees only the data there)."""
+    texts = ["", "a", "b", "ab", "ba", "^", "$", "a^", "^a", "a$", "$a", "^$", "aa", "A", "\n", "a\nb", "\na", "a\n", "abc", "xabc", "abcx", "GmbH", None]  # fmt: skip
+    df = pl.DataFrame({"id": range(len(texts)), "T": texts})
+    for pattern in TRICKY_PATTERNS:
+        for picked in ("match", "no match"):
+            chosen = Filter("T", [picked], "regex", {"pattern": pattern})
+            assert unusable(chosen, df.schema) is None, pattern
+            card = apply(df, [chosen])["id"].to_list()
+            condition = formula(chosen, pl.String)
+            step = act("rows.filter_formula", df, {"condition": condition, "keep": "keep"})["id"].to_list()
+            assert step == card, (pattern, picked, condition)
+    assert apply(df, [Filter("T", ["match"], "regex", {"pattern": "^^"})]).height == len(texts) - 1  # every text
+    assert formula(Filter("T", ["match"], "regex", {"pattern": "GmbH"}), pl.String) == "regexp_matches([T], 'GmbH')"  # plain text as it is
+    assert formula(Filter("T", ["match"], "regex", {"pattern": "^^"}), pl.String) == "regexp_matches([T], '(^^)')"

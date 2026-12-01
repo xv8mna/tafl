@@ -99,6 +99,7 @@ _CLASSES = {
 }
 _IN_CLASS = {"d": r"\p{Nd}", "D": r"\P{Nd}", "s": _SPACE_CHARS, "w": _WORD_CHARS}  # \S and \W can't be part of a [...]
 _REPEAT = re.compile(r"\{\s*\d+\s*(?:,\s*\d*\s*)?\}")  # a counted repetition as Polars reads it, also with spaces
+_PLAIN_TEXT = re.compile(r"[^\\.^$|?*+()\[\]{}]*")  # a pattern without the characters that make a pattern more than text
 _CODE_POINT = re.compile(r"\\[uU](?:\{([0-9A-Fa-f]+)\}|((?<=u)[0-9A-Fa-f]{4}|(?<=U)[0-9A-Fa-f]{8}))")  # \u{E4}, \u00E4
 
 
@@ -1190,8 +1191,15 @@ def _seconds(microseconds: int) -> str:
 def _step_pattern(pattern: str) -> str:
     """A filter's pattern (Polars: \\w, \\d and \\s are the letters, digits and spaces of Unicode)
     for the step's regexp_matches (RE2 in DuckDB: those of ASCII). Raises NotAStep where RE2 can't
-    say the same."""
+    say the same.
+
+    A pattern that is more than plain text is in a group: DuckDB turns a pattern of characters, dots
+    and the marks of the start and the end into a LIKE, which reads such a mark anywhere as one at
+    its end, and an empty group as one too: ^^ and $$ kept only empty texts, a^ the texts that end
+    with a. A group is never turned into a LIKE."""
     translated = _re2_pattern(pattern)
+    if not _PLAIN_TEXT.fullmatch(translated):
+        translated = f"({translated})"
     if (problem := _duckdb_problem(f"regexp_matches('', {_sql(translated)})")) is not None:
         if re.search(r"invalid perl operator: \(\?[-a-zA-Z]", problem):  # (?x), (?-u), (?R)
             raise NotAStep("a step knows only the flags i, m, s and U of a pattern, such as (?i)")
