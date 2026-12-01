@@ -1064,6 +1064,8 @@ def test_in_protected_view_no_formula_is_worked_out(monkeypatch):
         "2026-10-25T02:30:00.1234567+0200",
         "2026-10-25 02:30:00.1234567 +02:00",
         "2026-10-25T02:30:00.1234567-02",
+        "2026-10-25T02:30:00.1234567+05:30:15.5",  # an offset with seconds
+        "2026-10-25 02:30:00+02:00:30.1234567",
         "2026-W43-7T02:30:00.1234567",  # a week day
     ],
 )
@@ -1091,6 +1093,7 @@ def test_a_fixed_date_time_with_digits_below_a_microsecond_has_an_error(registry
         "2026-10-25 02:30:00,123456",
         "20261025T023000,1234560Z",
         "2026-10-25 02:30:00+02:00",
+        "2026-10-25 02:30:00.123456+05:30:15.5",
     ],
 )
 def test_a_fixed_date_time_with_zeros_below_a_microsecond_is_its_value(text):

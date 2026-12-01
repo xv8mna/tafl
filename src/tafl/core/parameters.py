@@ -37,8 +37,9 @@ TIME_LIMIT = 5.0  # seconds a parameter's formula may take
 NOT_WORKED_OUT = "not worked out in protected view"
 # A date-time parameter is a Python date-time, which keeps microseconds: in formulas, SQL and settings
 _KEEPS = "digits below a microsecond, which a date-time parameter doesn't keep"
-# The digits of a second, before an offset: 02:30:00.1234567, 02:30:00,1234567Z, 20261025T023000.1234567+0200
-_FRACTION = re.compile(r"[0-9]{2}[.,]([0-9]+)(?:\s*(?:[zZ]|[+-][0-9:]+))?$")
+# The digits of a second, before an offset: 02:30:00.1234567, 02:30:00,1234567Z, 20261025T023000.1234567+0200,
+# 02:30:00.1234567+05:30:15.5 (Python takes an offset with seconds too)
+_FRACTION = re.compile(r"[0-9]{2}[.,]([0-9]+)(?:\s*(?:[zZ]|[+-][0-9:.]+))?$")
 
 
 def _below_microseconds(text: str) -> bool:
