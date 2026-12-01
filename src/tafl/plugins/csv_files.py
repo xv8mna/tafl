@@ -395,15 +395,21 @@ def export_csv(df, p, ctx):
     separator = _separator(p.delimiter)
     if separator == "," and p.decimal == ",":
         raise ActionError("The delimiter and the decimal separator can't both be a comma")
-    if p.date_format and pl.Date in df.schema.dtypes() and not _writes_dates(dtypes.to_strftime(p.date_format)):
-        raise ActionError(
-            f"Date format '{p.date_format}' can't write a date: a date has no time of day and no fractions of a second "
-            "(the date-time format writes those). Use codes such as dd.mm.yyyy"
-        )
+    types = df.schema.dtypes()
+    if p.date_format and pl.Date in types:
+        if not _writes_dates(dtypes.to_strftime(p.date_format)):
+            raise ActionError(
+                f"Date format '{p.date_format}' can't write a date: a date has no time of day and no fractions of a second "
+                "(the date-time format writes those). Use codes such as dd.mm.yyyy"
+            )
+        if problem := dtypes.format_problem(p.date_format, dates=True):  # General, TT.MM.JJJJ (it wrote TT.12.JJJJ)
+            raise ActionError(_format_message("Date format", p.date_format, problem, "dd.mm.yyyy"))
     if any(digits not in "369" for digits in re.findall(r"%\.?([0-9])f", dtypes.to_strftime(p.datetime_format))):  # Polars stops
         raise ActionError(
             f"Date-time format '{p.datetime_format}': fractions of a second are written with .000, .000000 or .000000000 (or ,000 ...)"
         )
+    if p.datetime_format and any(t == pl.Datetime for t in types) and (problem := dtypes.format_problem(p.datetime_format)):
+        raise ActionError(_format_message("Date-time format", p.datetime_format, problem, "dd.mm.yyyy hh:mm:ss"))
     if p.skip_empty and df.height == 0:
         ctx.log("Not exported: the table is empty")
         return
@@ -584,6 +590,13 @@ def _writes_dates(code: str) -> bool:
     except pl.exceptions.ComputeError:
         return False
     return True
+
+
+def _format_message(label: str, fmt: str, problem: str, example: str) -> str:
+    """The message for a date format that would write wrong text (see ``dtypes.format_problem``):
+    General would be written as it is for every value, TT.MM.JJJJ as TT.12.JJJJ."""
+    quotes = ', and put other text in quotes ("Uhr")' if problem.startswith("has letters") else ""
+    return f"{label} '{fmt}' {problem}. Use codes such as {example}{quotes}"
 
 
 def _describe_separator(separator: str) -> str:

@@ -140,6 +140,54 @@ def _token_kind(token: str) -> str | None:
     return None
 
 
+def letters_without_codes(fmt: str) -> list[str]:
+    """The letters of a date format (Excel's codes, see ``to_strftime``) that are no codes, each
+    once: TT.MM.JJJJ (another language's codes) has T and J, which would be written as they are
+    (TT.01.JJJJ). Text in quotes ("Uhr") or after a backslash, and a T right between a date and a
+    time (yyyy-mm-ddThh:mm:ss, as ISO writes it), are no such letters; a format of strftime's
+    codes (with %) has none."""
+    if "%" in fmt:
+        return []
+    tokens = _DATE_TOKEN.findall(fmt)
+    kinds = [_token_kind(t) for t in tokens]
+    found: list[str] = []
+    for i, token in enumerate(tokens):
+        if kinds[i] is not None or len(token) != 1 or not token.isalpha() or token in found:
+            continue
+        if token == "T" and 0 < i < len(tokens) - 1 and kinds[i - 1] in ("y", "m", "d") and kinds[i + 1] == "h":
+            continue  # not the T of JJJJ-MM-TT hh:mm
+        found.append(token)
+    return found
+
+
+# Two date-times that differ in every part that a date format writes, also in AM/PM and the weekday
+_FORMAT_SAMPLES = pl.Series(["2001-02-03 04:05:06.789012", "2002-03-04 17:16:17.891234"]).str.to_datetime("%Y-%m-%d %H:%M:%S%.f")
+
+
+def format_problem(fmt: str, dates: bool = False) -> str | None:
+    """Why the date format ``fmt`` writes wrong text for date-times, or with ``dates`` for dates
+    (at midnight where it has a time): "writes no part of a date" for a format without a code for
+    a part of a date or time (General, 00000, 0.00), "has letters that are no codes: T, J" (see
+    ``letters_without_codes``), and "writes no part of a date" for one that writes the same text
+    for two different values (hh:mm for dates). None when it writes them, or when Polars can't
+    write them with it at all (the callers say that)."""
+    code = to_strftime(fmt)
+    parts = (part.lstrip("-_0^#")[:1] for part in code.replace("%%", "").split("%")[1:])  # %% is a % sign
+    if not any(letter.isalpha() and letter != "f" for letter in parts):  # %f and %.3f: a fraction of a second alone
+        return "writes no part of a date"
+    if letters := letters_without_codes(fmt):
+        return f"has letters that are no codes: {', '.join(letters)}"
+    samples = _FORMAT_SAMPLES.dt.date() if dates else _FORMAT_SAMPLES
+    try:
+        texts = samples.dt.strftime(code).to_list()
+    except pl.exceptions.ComputeError:
+        try:  # dates with a time: at midnight
+            texts = _FORMAT_SAMPLES.dt.truncate("1d").dt.strftime(code).to_list() if dates else None
+        except pl.exceptions.ComputeError:
+            texts = None
+    return "writes no part of a date" if texts is not None and texts[0] == texts[1] else None
+
+
 # --- parsing ---------------------------------------------------------------------------------
 
 

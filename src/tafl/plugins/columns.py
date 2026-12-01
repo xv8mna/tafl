@@ -421,15 +421,16 @@ def _dates_as_text(s: pl.Series, fmt: str) -> pl.Series:
 def _format_check(fmt: str, dates: bool, zone: str | None) -> tuple[str, bool]:
     """Whether dates (``dates``) or date-times (with the time ``zone``) can be written with the
     format ``fmt``: why not (a number format such as 0.00, or a format that writes no part of a
-    date: with 00000 each value would be 00000), and whether dates need a time of day for it
-    (they get midnight). It doesn't depend on the values: also a column without any stops the
-    step."""
+    date: with 00000 each value would be 00000; letters that are no codes: TT.MM.JJJJ would write
+    TT.12.JJJJ; see ``dtypes.format_problem``), and whether dates need a time of day for it (they
+    get midnight). It doesn't depend on the values: also a column without any stops the step."""
+    if problem := dtypes.format_problem(fmt, dates):
+        quotes = ', and put other text in quotes ("Uhr")' if problem.startswith("has letters") else ""
+        return f"the format '{fmt}' {problem}. Use codes such as dd.mm.yyyy hh:mm:ss{quotes}", False
     samples = _SAMPLES.dt.date() if dates else _SAMPLES
     if zone:  # for a format with the zone's name (%Z)
         samples = samples.dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
     code = dtypes.to_strftime(fmt)
-    if not _writes_date_parts(code):  # a number format such as 0.00, 0.000 or 00000 (.000 alone would be the milliseconds)
-        return f"the format '{fmt}' writes no part of a date. Use codes such as dd.mm.yyyy hh:mm:ss", False
     texts, at_midnight = None, False
     try:
         texts = samples.dt.strftime(code).to_list()
@@ -472,8 +473,13 @@ def _time_format_check(fmt: str) -> str:
     use = "Use codes such as hh:mm:ss, and .000 for fractions of a second"
     if any(part.lstrip("-_0^#")[:1] in _DATE_CODES for part in code.replace("%%", "").split("%")[1:]):
         return f"the format '{fmt}' writes a part of a date, but a time has none. {use}"
-    if not _writes_date_parts(code):  # a number format such as 0.00, or one without codes (00000)
+    if not _writes_date_parts(code):  # a number format such as 0.00, or one without codes (00000, General)
         return f"the format '{fmt}' writes no part of a time. {use}"
+    if letters := dtypes.letters_without_codes(fmt):  # hh:mm Uhr would write 08:30 U8r
+        return (
+            f"the format '{fmt}' has letters that are no codes: {', '.join(letters)}. "
+            'Use codes such as hh:mm:ss, and put other text in quotes ("Uhr")'
+        )
     if any(digits not in ("3", "6", "9") for digits in re.findall(r"%\.?([0-9])f", code)):  # Polars crashes on times
         return f"times can't be written with the format '{fmt}': use .000, .000000 or .000000000 for fractions of a second"
     try:

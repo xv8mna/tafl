@@ -31,6 +31,56 @@ def test_to_strftime(excel, strftime):
     assert dtypes.to_strftime(excel) == strftime
 
 
+@pytest.mark.parametrize(
+    ("fmt", "letters"),
+    [
+        ("TT.MM.JJJJ", ["T", "J"]),  # another language's codes: TT.12.JJJJ
+        ("JJJJ-MM-TT hh:mm", ["J", "T"]),  # TT isn't the T between a date and a time
+        ("dd.mm.yyyy hh:mm Uhr", ["U", "r"]),  # the h of Uhr is the hour
+        ('dd.mm.yyyy hh:mm "Uhr"', []),
+        ("dd.mm.yyyy hh:mm \\U\\h\\r", []),
+        ("yyyy-mm-ddThh:mm:ss", []),
+        ("yyyymmddThhmmss", []),
+        ("yyyy-mm-ddThh:mm:ssZ", ["Z"]),
+        ("yyyy-mm-dd Thh:mm", ["T"]),
+        ("h:mm AM/PM", []),
+        ("h:mm am/pm", []),
+        ("h:mm A/P", ["A", "P"]),
+        ("dddd, d. mmmm yyyy", []),
+        ("General", ["G", "e", "n", "r", "a", "l"]),
+        ("%d.%m.%Y Uhr", []),  # strftime's codes: the rest is text
+    ],
+)
+def test_letters_without_codes(fmt, letters):
+    assert dtypes.letters_without_codes(fmt) == letters
+
+
+@pytest.mark.parametrize(
+    ("fmt", "dates", "problem"),
+    [
+        ("General", False, "writes no part of a date"),  # no code: not its letters
+        ("General", True, "writes no part of a date"),
+        ("0.00", True, "writes no part of a date"),
+        ("00000", False, "writes no part of a date"),
+        ('"day"', False, "writes no part of a date"),
+        (".000", False, "writes no part of a date"),
+        ("%%", False, "writes no part of a date"),
+        ("TT.MM.JJJJ", False, "has letters that are no codes: T, J"),
+        ("TT.MM.JJJJ", True, "has letters that are no codes: T, J"),
+        ("hh:mm", True, "writes no part of a date"),  # 00:00 for each date
+        ("hh:mm", False, None),
+        ("dd.mm.yyyy", True, None),
+        ("dd.mm.yyyy hh:mm", True, None),  # dates at midnight
+        ("yyyy-mm-ddThh:mm:ss", False, None),
+        ("dddd", True, None),
+        ("hh:mm:ss.00", False, None),  # Polars can't write it: the callers say that
+        ("%Y-%m-%d", True, None),
+    ],
+)
+def test_format_problem(fmt, dates, problem):
+    assert dtypes.format_problem(fmt, dates) == problem
+
+
 def test_infer_types_german_values():
     df = pl.DataFrame(
         {

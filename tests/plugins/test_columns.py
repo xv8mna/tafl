@@ -616,6 +616,7 @@ def test_times_to_text_with_a_format(act, fmt, texts):
         ("dddd", "the format 'dddd' writes a part of a date, but a time has none"),
         ("0.00", "the format '0.00' writes no part of a time"),
         ("00000", "the format '00000' writes no part of a time"),
+        ("General", "the format 'General' writes no part of a time"),  # not its letters
     ],
 )
 def test_times_to_text_with_a_format_for_dates_stops_the_step(act, fmt, problem):
@@ -624,6 +625,22 @@ def test_times_to_text_with_a_format_for_dates_stops_the_step(act, fmt, problem)
         with pytest.raises(ActionError) as raised:
             change(act, pl.DataFrame({"T": values}, schema={"T": pl.Time}), "T", "text", fmt)
         assert str(raised.value) == f"T: {problem}. Use codes such as hh:mm:ss, and .000 for fractions of a second"
+
+
+@pytest.mark.parametrize(("fmt", "letters"), [("hh:mm Uhr", "U, r"), ("h:mm A/P", "A, P"), ("hh:mm:ssZ", "Z")])
+def test_times_to_text_with_letters_that_are_no_codes_stops_the_step(act, fmt, letters):
+    """hh:mm Uhr wrote 08:30 U8r (the h of Uhr is the hour), h:mm A/P wrote 8:30 A/P. In quotes,
+    text is written as it is. Also for a column without values."""
+    for values in ([dt.time(8, 30)], [None]):
+        with pytest.raises(ActionError) as raised:
+            change(act, pl.DataFrame({"T": values}, schema={"T": pl.Time}), "T", "text", fmt)
+        assert str(raised.value) == (
+            f"T: the format '{fmt}' has letters that are no codes: {letters}. Use codes such as hh:mm:ss, "
+            'and put other text in quotes ("Uhr")'
+        )
+    times = pl.DataFrame({"T": [dt.time(8, 30), None]})
+    assert change(act, times, "T", "text", 'hh:mm "Uhr"').to_list() == ["08:30 Uhr", None]
+    assert change(act, times, "T", "text", "h:mm AM/PM").to_list() == ["8:30 AM", None]
 
 
 @pytest.mark.parametrize(
@@ -653,6 +670,38 @@ def test_dates_to_text_with_a_number_format_stops_the_step(act, dtype, fmt):
         with pytest.raises(ActionError) as raised:
             change(act, values.to_frame(), "When", "text", fmt)
         assert str(raised.value) == message
+
+
+@pytest.mark.parametrize("dtype", [pl.Date, pl.Datetime("us"), pl.Datetime("ns", "Europe/Berlin")], ids=["date", "date-time", "zone"])
+@pytest.mark.parametrize(
+    ("fmt", "letters"),
+    [("TT.MM.JJJJ", "T, J"), ("JJJJ-MM-TT hh:mm", "J, T"), ("dd.mm.yyyy hh:mm Uhr", "U, r"), ("h:mm A/P", "A, P"), ("yyyy-mm-ddThh:mm:ssZ", "Z")],
+)
+def test_dates_to_text_with_letters_that_are_no_codes_stops_the_step(act, dtype, fmt, letters):
+    """Another language's codes and text without quotes were written as they are: TT.12.JJJJ for
+    TT.MM.JJJJ, 31.12.2025 08:30 U8r for dd.mm.yyyy hh:mm Uhr (the h of Uhr is the hour). Also when
+    the column has no values."""
+    days = pl.Series("When", [dt.datetime(2025, 12, 31, 8, 30), None]).cast(pl.Datetime(dtype.time_unit) if dtype != pl.Date else pl.Date)
+    if dtype != pl.Date and dtype.time_zone:
+        days = days.dt.replace_time_zone(dtype.time_zone)
+    message = (
+        f"When: the format '{fmt}' has letters that are no codes: {letters}. Use codes such as dd.mm.yyyy hh:mm:ss, "
+        'and put other text in quotes ("Uhr")'
+    )
+    for values in (days, days.clear()):
+        with pytest.raises(ActionError) as raised:
+            change(act, values.to_frame(), "When", "text", fmt)
+        assert str(raised.value) == message
+
+
+def test_dates_to_text_write_text_in_quotes_and_the_t_between_a_date_and_a_time(act):
+    moments = pl.DataFrame({"When": [dt.datetime(2025, 12, 31, 8, 30, 15), None]})
+    assert change(act, moments, "When", "text", 'dd.mm.yyyy hh:mm "Uhr"').to_list() == ["31.12.2025 08:30 Uhr", None]
+    assert change(act, moments, "When", "text", "dd.mm.yyyy hh:mm \\U\\h\\r").to_list() == ["31.12.2025 08:30 Uhr", None]
+    assert change(act, moments, "When", "text", "yyyy-mm-ddThh:mm:ss").to_list() == ["2025-12-31T08:30:15", None]
+    assert change(act, moments, "When", "text", 'yyyy-mm-ddThh:mm:ss"Z"').to_list() == ["2025-12-31T08:30:15Z", None]
+    days = pl.DataFrame({"When": [dt.date(2025, 12, 31)]})
+    assert change(act, days, "When", "text", "yyyymmddThhmm").to_list() == ["20251231T0000"]
 
 
 @pytest.mark.parametrize("dtype", [pl.Date, pl.Datetime("us")], ids=["date", "date-time"])

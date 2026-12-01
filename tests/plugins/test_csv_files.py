@@ -1160,3 +1160,42 @@ def test_export_with_a_date_format_that_writes_no_date_stops_plainly(act, tmp_pa
     )
     act("csv.export", pl.DataFrame({"N": [1]}), {"file": str(path), "date_format": fmt})
     assert path.read_text(encoding="utf-8-sig").splitlines() == ["N", "1"]
+
+
+@pytest.mark.parametrize(
+    ("key", "fmt", "problem"),
+    [
+        ("date_format", "General", "writes no part of a date"),
+        ("date_format", "TT.MM.JJJJ", "has letters that are no codes: T, J"),
+        ("datetime_format", "General", "writes no part of a date"),
+        ("datetime_format", "TT.MM.JJJJ hh:mm", "has letters that are no codes: T, J"),
+        ("datetime_format", "dd.mm.yyyy hh:mm Uhr", "has letters that are no codes: U, r"),
+    ],
+)
+def test_export_with_a_date_format_that_writes_wrong_text_stops_plainly(act, tmp_path, key, fmt, problem):
+    """General was written as it is for every value, TT.MM.JJJJ as TT.12.JJJJ (another language's
+    codes), and the h of Uhr as the hour. Also for a column without values, and for date-times in a
+    time zone. A table without such columns isn't stopped."""
+    path = tmp_path / "out.csv"
+    path.write_text("old\n", encoding="utf-8")
+    dates = key == "date_format"
+    df = pl.DataFrame({"D": [dt.date(2025, 12, 31) if dates else dt.datetime(2025, 12, 31, 8, 30)]})
+    frames = [df, df.clear()] + ([] if dates else [df.with_columns(pl.col("D").dt.replace_time_zone("Europe/Berlin"))])
+    label, example = ("Date format", "dd.mm.yyyy") if dates else ("Date-time format", "dd.mm.yyyy hh:mm:ss")
+    quotes = ', and put other text in quotes ("Uhr")' if problem.startswith("has letters") else ""
+    for frame in frames:
+        with pytest.raises(ActionError) as raised:
+            act("csv.export", frame, {"file": str(path), key: fmt})
+        assert str(raised.value) == f"{label} '{fmt}' {problem}. Use codes such as {example}{quotes}"
+    assert path.read_text(encoding="utf-8") == "old\n"
+    act("csv.export", pl.DataFrame({"N": [1]}), {"file": str(path), key: fmt})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["N", "1"]
+
+
+def test_export_writes_text_in_quotes_and_the_t_between_a_date_and_a_time(act, tmp_path):
+    df = pl.DataFrame({"Day": [dt.date(2025, 12, 31)], "At": [dt.datetime(2025, 12, 31, 8, 30, 15)]})
+    path = tmp_path / "out.csv"
+    act("csv.export", df, {"file": str(path), "date_format": '"Tag" dd.mm.yyyy', "datetime_format": "yyyy-mm-ddThh:mm:ss"})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["Day;At", "Tag 31.12.2025;2025-12-31T08:30:15"]
+    act("csv.export", df, {"file": str(path), "datetime_format": "dd.mm.yyyy hh:mm \\U\\h\\r"})
+    assert path.read_text(encoding="utf-8-sig").splitlines() == ["Day;At", "31.12.2025;31.12.2025 08:30 Uhr"]
