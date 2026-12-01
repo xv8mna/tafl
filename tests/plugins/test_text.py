@@ -1180,3 +1180,15 @@ def test_replace_keeps_the_unit_where_an_earlier_row_finds_the_cells(act):
     assert out.schema["D"] == pl.Datetime("us") and out["D"].to_list() == [dt.datetime(2026, 6, 1), dt.datetime(2031, 1, 1, 0, 0, 0, 500)]
     untouched = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 1, 1)], dtype=pl.Datetime("ms"))})
     assert replace(act, untouched, ["D"], [("", "2031-01-01 00:00:00.0005")], match="whole").schema["D"] == pl.Datetime("ms")
+
+
+@pytest.mark.parametrize("new", ["9999-12-31T00:00:00Z", "9999-12-31T00:00:00+00:00", "1500-01-01T00:00:00Z"])
+@pytest.mark.parametrize("find", ["", "2026-01-01"])
+def test_replace_with_a_moment_beyond_nanoseconds_never_empties_a_cell(act, find, new):
+    """In a column of nanoseconds a moment they don't reach is held in microseconds: the cell it
+    replaces has it, and no other cell becomes empty."""
+    at = pl.Series([dt.datetime(2026, 1, 1), None], dtype=pl.Datetime("ns")).dt.replace_time_zone("UTC")
+    out = replace(act, pl.DataFrame({"D": at}), ["D"], [(find, new)], match="whole")
+    replaced = 0 if find else 1  # the row that gets the new value
+    assert out["D"].null_count() == (1 if find else 0)
+    assert out["D"].dt.year()[replaced] == int(new[:4])
