@@ -1000,20 +1000,25 @@ def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values,
         ([0.1, 2.675, -0.0], pl.Decimal(10, 3), [D("0.100"), D("2.675"), D("0.000")]),
         ([123.45, 7], pl.Decimal(5, 2), [D("123.45"), D("7.00")]),  # at the limit
         ([-(2**53 + 1), 0.5], pl.Decimal(20, 2), [D("-9007199254740993.00"), D("0.50")]),  # beyond -2^53: also its own text
+        ([1e16, 0.5], pl.Decimal(20, 2), [D("10000000000000000.00"), D("0.50")]),  # written with an exponent: was Float64
+        ([-1.5e-6, 2.25, None], pl.Decimal(38, 10), [D("-0.0000015000"), D("2.2500000000"), None]),  # also 1e-6 and below
     ],
 )
 def test_whole_and_decimal_numbers_keep_their_digits_in_a_connectors_decimal_type(values, dtype, kept):
     """Polars made decimals of a driver's decimal numbers from their binary values, cut at the type's
     places (1234.56 was 1234.5599999999 with 10 places), and of whole numbers beside them through
     decimal numbers (1000000000000001 was 1000000000000000.96). The decimals come from the digits that
-    each value shows; values that the type can't hold are kept as before (a decimal number, text)."""
+    each value shows, also for one written with an exponent (1e16, -1.5e-06); values that the type
+    can't hold are kept as before (a decimal number, text)."""
     from tafl.api import make_series
 
     series = make_series("n", values, dtype)
     assert series.dtype == dtype and series.to_list() == kept
     assert make_series("n", [123.456, 7], pl.Decimal(5, 2)).to_list() == [123.456, 7.0]  # just beyond: a decimal number, as before
     assert make_series("n", [123456.5, 1], pl.Decimal(5, 1)).to_list() == [123456.5, 1.0]  # too long for the type: also
-    assert make_series("n", [1.5e-7, 2.5], pl.Decimal(10, 3)).to_list() == [1.5e-7, 2.5]  # written with an exponent: also
+    assert make_series("n", [1.5e-7, 2.5], pl.Decimal(10, 3)).to_list() == [1.5e-7, 2.5]  # with an exponent, beyond the places: also
+    assert make_series("n", [1e37, 0.5], pl.Decimal(38, 2)).to_list() == [1e37, 0.5]  # with an exponent, too long: also
+    assert make_series("n", [float("nan"), 1.5], pl.Decimal(20, 2)).dtype == pl.Float64  # a Decimal has no NaN
 
 
 @pytest.mark.parametrize(

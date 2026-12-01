@@ -605,13 +605,19 @@ def _as_decimals(name: str, values: list[Any], dtype: pl.Decimal, floats: bool) 
     doesn't fit, and rounds one with more decimal places (or one too close to 0). Of decimal numbers
     it makes decimals from their binary values, cut at the type's places (1234.56 is 1234.5599999999
     with 10), and of whole numbers beside them through decimal numbers (1000000000000001 is
-    1000000000000000.96): so with decimal numbers, from the digits that each value shows."""
+    1000000000000000.96): so with decimal numbers, from the digits that each value shows, also for
+    the few that Polars writes with an exponent (1e16, 1e-6)."""
     if floats:
         series, texts = _from_texts(values, dtype)
         plain = texts.str.contains(r"^-?[0-9]+(\.[0-9]+)?$").fill_null(True)  # not 1e+16, NaN, inf
         places = texts.str.extract(r"\.([0-9]*?)0*$", 1).str.len_chars().fill_null(0)  # 2.0 has none
-        if series.null_count() == values.count(None) and bool(plain.all()) and bool((places <= dtype.scale).all()):
-            return series.alias(name)
+        if series.filter(plain).null_count() == values.count(None) and bool((places.filter(plain) <= dtype.scale).all()):
+            if bool(plain.all()):
+                return series.alias(name)
+            where = (~plain).arg_true()  # the digits of their own text, when the type holds each of them
+            exact = [decimal.Decimal(repr(values[i])) for i in where.to_list()]
+            if all(_held(value, dtype) for value in exact):  # not NaN or infinity
+                return series.scatter(where, pl.Series(exact, dtype=dtype)).alias(name)
         return _decimals(name, values, dtype, checked=True)
     try:
         series = pl.Series(values=values, dtype=dtype, strict=False)  # named afterwards, as in make_series
