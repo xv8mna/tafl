@@ -169,16 +169,18 @@ def _whole_number_hint(values: pl.Series, decimal: str) -> str:
     9,223,372,036,854,775,807, or, as text with an exponent, beyond 2^53: such a text is read as a
     decimal number (see ``dtypes.parse_integers``), which keeps about 15 digits, so
     4503599627370497e1 can't become 45035996273704970. Empty for values that are no number (x, inf)."""
-    numbers = _numbers(values, decimal).abs()
-    finite = numbers.is_finite().fill_null(False)
+    number = pl.col("number").abs()  # in one query: a step can have thousands of such columns
+    finite = number.is_finite().fill_null(False)
     if values.dtype == pl.String:
-        exponent = (finite & (numbers < 2**63) & values.str.contains("[eE]")).fill_null(False)
+        exponent = (finite & (number < 2**63) & pl.col("value").str.contains("[eE]")).fill_null(False)
     else:  # numbers that are no text have no exponent
-        exponent = finite & False
+        exponent = pl.lit(False)
+    numbers = pl.DataFrame([values.alias("value"), _numbers(values, decimal).alias("number")])
+    beyond, written = numbers.select((finite & ~exponent).any(), exponent.any().alias("exponent")).row(0)
     hints = []
-    if (finite & ~exponent).any():
+    if beyond:
         hints.append("Whole numbers go up to 9,223,372,036,854,775,807: keep longer IDs as text")
-    if exponent.any():
+    if written:
         hints.append(
             "A number with an exponent is read as a decimal number, which keeps about 15 digits: Whole number takes "
             "it only below 9,007,199,254,740,992 (Decimal number takes it)"
