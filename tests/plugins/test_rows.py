@@ -1417,10 +1417,8 @@ def test_binary_data_can_be_filled_with_the_bytes_of_a_typed_value(act):
     [
         ("contains", "ff", ["b"]),
         ("contains", "abc", []),  # b"abc" is 0x616263
-        ("contains", "0x41", []),  # the text 0x41 is 0x30783431
         ("not_contains", "FF", ["a", "c", "d", "e"]),
-        ("starts", "0X00", ["b"]),
-        ("ends", "0x", ["d"]),  # no bytes
+        ("ends", "0FF", ["b"]),  # without 0x: in the hex digits
     ],
 )
 def test_binary_data_with_bytes_that_are_no_text_is_searched_in_its_hex_digits(act, operator, value, expected):
@@ -1429,6 +1427,31 @@ def test_binary_data_with_bytes_that_are_no_text_is_searched_in_its_hex_digits(a
     assert names(flt(act, BINARY, ("V", "contains", "ff"), case_sensitive=True)) == []
     text = pl.DataFrame({"Name": ["a", "b", "c"], "V": [b"abc", "ä".encode(), None]})  # bytes that are all text stay text
     assert names(flt(act, text, ("V", "contains", "Ä"))) == ["b"]
+
+
+@pytest.mark.parametrize(
+    "operator, value, expected",
+    [
+        ("contains", "0xFF", ["b"]),  # the hex digits 0x00FF hold no 0xFF: it found no row
+        ("contains", "0xff", ["b"]),
+        ("contains", "0x41", []),  # the byte 0x41 (A); the text 0x41 is the bytes 0x30783431
+        ("contains", "0x3431", ["e"]),
+        ("not_contains", "0xFF", ["a", "c", "d", "e"]),
+        ("starts", "0X00", ["b"]),
+        ("starts", "0x6162", ["a"]),
+        ("ends", "0xff", ["b"]),  # it found no row
+        ("ends", "0x", ["a", "b", "d", "e"]),  # no bytes: as an empty text, at the end of every value
+    ],
+)
+def test_binary_data_is_searched_for_the_bytes_of_hex_digits_after_0x(act, operator, value, expected):
+    """As equals reads 0x00FF: those bytes. Before, contains, starts with and ends with looked for
+    the text 0xFF in the hex digits of each value, so 0xFF wasn't found in 0x00FF."""
+    assert names(flt(act, BINARY, ("V", operator, value))) == expected
+    assert names(flt(act, BINARY, ("V", operator, value), case_sensitive=True)) == expected  # bytes have no case
+    text = pl.DataFrame({"Name": ["a", "b"], "V": [b"abc", b"xyz"]})  # also where all bytes are text
+    assert names(flt(act, text, ("V", "contains", "0x6263"))) == ["a"]
+    with pytest.raises(ActionError, match=r"^'0xF' is not a binary value \(column 'V'\): write two hex digits for each byte"):
+        flt(act, BINARY, ("V", operator, "0xF"))
 
 
 def test_the_text_of_a_decimal_number_column_is_written_once(act, monkeypatch):

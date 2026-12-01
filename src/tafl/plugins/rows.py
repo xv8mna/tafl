@@ -308,6 +308,8 @@ def _condition(
         raise ActionError(_not_comparable(c.column, dtype))
 
     if op in _TEXT_OPERATORS:
+        if dtype == pl.Binary and _HEX.fullmatch(c.value.strip()):  # 0x and hex digits: those bytes, as for equals
+            return _bytes_test(column, op, _bytes(c.value, c.column))
         if dtype == pl.Binary and dtypes.bytes_are_text(df[c.column]):  # binary values that are all text: that text
             text = column.cast(pl.String)
         else:  # their text as Split column and Pivot write it: 17 (Polars: 17.0), 2025-12-31 08:30:00 in a zone's
@@ -383,6 +385,17 @@ def _category(text: str, dtype: pl.Enum, column: str, case_sensitive: bool) -> s
 def _listed(values: list[str]) -> str:
     """Values for a message, at most 10 of them: 'S', 'M', 'L' and 2 more."""
     return ", ".join(f"'{value}'" for value in values[:10]) + (f" and {len(values) - 10:,} more" if len(values) > 10 else "")
+
+
+def _bytes_test(values: pl.Expr, op: str, needle: bytes) -> pl.Expr:
+    """contains, does not contain (also an empty cell), starts with or ends with, on binary values
+    and bytes: 0xFF is found in 0x00FF, which its hex digits as text aren't (0x00FF holds no 0xFF)."""
+    if op == "starts":
+        return values.bin.starts_with(needle)
+    if op == "ends":
+        return values.bin.ends_with(needle)
+    found = values.bin.contains(needle)
+    return found if op == "contains" else (~found).fill_null(True)
 
 
 def _text_test(text: pl.Expr, op: str, needle: str, case_sensitive: bool, decimal: bool = False) -> pl.Expr:
