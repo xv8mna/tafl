@@ -45,6 +45,12 @@ class Connector:
     name: str = ""
     params: tuple[Param, ...] = ()
     plugin: str = ""  # set by the registry
+    # Whether every value of a column fits the type that ``dtype_for`` gives it (the database's own
+    # type of the column, as SQL Server describes its decimal(10, 0) columns): then a column of
+    # decimals is made in that type without looking at each value (``frame_from_cursor``). False:
+    # each value is looked at, so that a type too narrow for the values can't cut them (1.5 in a
+    # type without decimal places).
+    types_fit: bool = False
 
     def connect(self, settings: Params, ctx: Context, *, create: bool = False) -> Any:
         """Return an open DB-API 2 connection (autocommit off)."""
@@ -297,7 +303,8 @@ class Database:
             while cursor.description is None and self._next_result(cursor):
                 pass
             try:
-                return frame_from_cursor(cursor, self.connector.dtype_for, between=between)
+                fit = getattr(self.connector, "types_fit", False)  # a plugin's tests may give another object
+                return frame_from_cursor(cursor, self.connector.dtype_for, between=between, types_fit=fit)
             except (ActionError, Cancelled):
                 raise
             except Exception as e:  # e.g. a value of a later row that the server can't convert
@@ -450,12 +457,15 @@ def frame_from_cursor(
     dtype_for: DtypeFor | None = None,
     batch_size: int = 1_000,
     between: Callable[[], None] | None = None,
+    *,
+    types_fit: bool = False,
 ) -> pl.DataFrame:
     """Read all rows of an executed DB-API cursor into a DataFrame. ``between`` is called after
     each batch: there may be no end of rows, so it can stop the read (e.g. ``ctx.check_cancelled``
     and ``ctx.check_memory``). One row can hold megabytes, so counting rows says nothing about
     time or memory: a batch starts with one row and grows, up to ``batch_size`` rows, for as long
-    as it takes less than ``_BATCH_SECONDS``."""
+    as it takes less than ``_BATCH_SECONDS``. ``types_fit``: every value fits the type that
+    ``dtype_for`` gives its column (``Connector.types_fit``; see ``make_series``)."""
     description = cursor.description
     if not description:
         return pl.DataFrame()
@@ -474,31 +484,34 @@ def frame_from_cursor(
             between()
     return pl.DataFrame(
         [
-            make_series(name, values, dtype_for(d) if dtype_for else None)
+            make_series(name, values, dtype_for(d) if dtype_for else None, type_fits=types_fit)
             for name, values, d in zip(names, columns, description)
         ]
     )
 
 
-def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None) -> pl.Series:
+def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, *, type_fits: bool = False) -> pl.Series:
     """Build a Series from Python values as a database driver returns them.
 
     Decimals keep all their digits, so that different IDs never become equal: whole numbers
     (when ``dtype`` is Int64 or a Decimal without decimal places) become Int64 when every value
     fits, other decimals Float64 when it keeps every value as it is; else they stay Decimal
-    (``dtype`` when it is one), or text beyond its 38 digits. Whole numbers beside decimal
+    (``dtype`` when it is one that holds them), or text beyond its 38 digits. Whole numbers beside decimal
     numbers (possible in SQLite) follow the same rules, and so do whole numbers beyond Int64
     (Python's have no limit). Columns holding several kinds of values, also decimals beside
     text, become text instead of losing values, with a blob as hex digits. A value that is an
     ``ActionError`` (what a driver's output converter gives for a value it can't read) stops the
-    reading with its message, where ``{column}`` stands for the column's name.
+    reading with its message, where ``{column}`` stands for the column's name. ``type_fits``:
+    every value fits ``dtype`` (the database's own type of the column, ``Connector.types_fit``),
+    so the decimals are made without looking at each value; else a type too narrow for them
+    can't cut a value (1.5 stays 1.5 with a Decimal type without decimal places).
     """
     kinds = {type(v) for v in values if v is not None}
     if any(issubclass(kind, ActionError) for kind in kinds):
         problem = next(v for v in values if isinstance(v, ActionError))
         raise ActionError(str(problem).replace("{column}", name))
     if decimal.Decimal in kinds and kinds <= _NUMBERS:  # beside other kinds of values: text, below
-        return _decimals(name, values, dtype)
+        return _decimals(name, values, dtype, checked=not type_fits)
     if isinstance(dtype, pl.Decimal) and kinds and kinds <= {int, float}:
         # A connector's Decimal type for the driver's whole and decimal numbers: one too narrow for them
         # empties or rounds them (123456789012 in a Decimal(10, 0), 1.5 there is 2)
@@ -539,10 +552,12 @@ def _text(value: Any) -> str:
 
 def _decimals(name: str, values: list[Any], dtype: pl.DataType | None, checked: bool = False) -> pl.Series:
     """``make_series`` for decimal values (and the numbers among them), or for whole numbers
-    beside decimal numbers or beyond Int64. ``checked``: ``dtype`` doesn't fit the values (a
-    connector's Decimal type for whole and decimal numbers, ``_as_decimals``): one without decimal
-    places makes whole numbers only of values that are whole, and only the values tell whether a
-    decimal number keeps them."""
+    beside decimal numbers or beyond Int64. ``checked``: ``dtype`` may not fit the values (a
+    connector's type that isn't the database's own, ``Connector.types_fit``, or one too narrow for
+    whole and decimal numbers, ``_as_decimals``): one without decimal places makes whole numbers
+    only of values that are whole, only the values tell whether a decimal number keeps them, and
+    a Decimal type is kept only when it holds each value as it is (Polars would round the others:
+    1.125 is 1.12 with 2 decimal places)."""
     numbers = [v if v is None or isinstance(v, decimal.Decimal) else decimal.Decimal(str(v)) for v in values]
     exact = dtype if isinstance(dtype, pl.Decimal) else None
     whole_numbers = dtype == pl.Int64 or (exact is not None and exact.scale == 0)
@@ -557,6 +572,8 @@ def _decimals(name: str, values: list[Any], dtype: pl.DataType | None, checked: 
         short = not checked and exact is not None and (exact.precision or 38) <= 15  # then every value fits
         if short or all(_float_keeps(v, f) for v, f in zip(numbers, floats)):
             return pl.Series(name, floats, dtype=pl.Float64)
+    if checked and exact is not None and not all(v is None or _held(v, exact) for v in numbers):
+        exact = None  # the type the values need, which Polars finds
     series = None
     # A Decimal has no NaN or infinity, and Polars stops at more than 38 decimal places (1e-39 from
     # SQLite has 39): text, below. The decimals of a driver's own type (SQL Server's) have no more.
@@ -569,6 +586,16 @@ def _decimals(name: str, values: list[Any], dtype: pl.DataType | None, checked: 
     if series is None or series.null_count() > numbers.count(None):
         return pl.Series(name, [None if v is None else str(v) for v in numbers], dtype=pl.String)
     return series
+
+
+def _held(value: decimal.Decimal, dtype: pl.Decimal) -> bool:
+    """Whether a decimal is a value of ``dtype`` as it is written: no more decimal places and no
+    more digits before the point than the type holds (1.50 has 2 decimal places)."""
+    _sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):  # NaN, infinity
+        return False
+    places = max(0, -exponent)
+    return places <= dtype.scale and max(0, len(digits) + exponent) <= (dtype.precision or 38) - dtype.scale
 
 
 def _as_decimals(name: str, values: list[Any], dtype: pl.Decimal, floats: bool) -> pl.Series:

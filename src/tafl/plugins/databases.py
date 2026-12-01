@@ -111,6 +111,8 @@ _BINDS_TIGHTER = ("*", "/", "%", "~")
 class SqlServer(Connector):
     """SQL Server with your Windows login (no password stored)."""
 
+    types_fit = True  # dtype_for gives the server's own types of the columns (decimal(10, 0) has whole numbers)
+
     def connect(self, settings, ctx, *, create=False):
         import pyodbc
 

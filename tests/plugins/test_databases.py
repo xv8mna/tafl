@@ -26,6 +26,8 @@ from tafl.api.testing import StubContext
 from tafl.core import Engine, Parameter, Project
 from tafl.plugins import databases
 
+D = decimal.Decimal
+
 
 def test_unique_names_take_the_first_free_number():
     assert unique_names(["a", "a", "a (2)", "a", "b", "a", "A"]) == ["a", "a (2)", "a (2) (2)", "a (3)", "b", "a (4)", "A"]
@@ -953,10 +955,10 @@ def test_a_tiny_decimal_number_beside_a_long_whole_number_makes_text(project, re
     "values, dtype, kept, kind",
     [
         ([123456789012, 5, None], pl.Decimal(10, 0), [123456789012, 5, None], pl.Int64),
-        ([12345678901234567890, 5, None], pl.Decimal(10, 0), ["12345678901234567890", "5", None], pl.String),
+        ([12345678901234567890, 5, None], pl.Decimal(10, 0), [decimal.Decimal(12345678901234567890), decimal.Decimal(5), None], pl.Decimal(38, 0)),
         ([10**39 + 7, 5, None], pl.Decimal(38, 0), [str(10**39 + 7), "5", None], pl.String),
         ([123456789012, 5, None], pl.Decimal(5, 2), [123456789012.0, 5.0, None], pl.Float64),
-        ([12345678901234567, 5, None], pl.Decimal(5, 2), ["12345678901234567", "5", None], pl.String),
+        ([12345678901234567, 5, None], pl.Decimal(5, 2), [decimal.Decimal(12345678901234567), decimal.Decimal(5), None], pl.Decimal(38, 0)),
         ([123456789012.0, 5.0, None], pl.Decimal(10, 0), [123456789012, 5, None], pl.Int64),
         ([1.5, 2.0, None], pl.Decimal(10, 0), [1.5, 2.0, None], pl.Float64),  # was [2, 2]
         ([1.125, 2.5, None], pl.Decimal(5, 2), [1.125, 2.5, None], pl.Float64),  # was 1.12
@@ -971,8 +973,9 @@ def test_a_tiny_decimal_number_beside_a_long_whole_number_makes_text(project, re
 def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values, dtype, kept, kind):
     """A plugin's ``dtype_for`` gave a Decimal type that couldn't hold the whole and decimal numbers of
     the driver: Polars emptied them ([123456789012, 5] with Decimal(10, 0) was [empty, 5]) or rounded
-    them (1.5 was 2). They are kept as the driver's decimals are: whole numbers, decimal numbers, or
-    text beyond what those hold. Numbers that the type holds get it, as before."""
+    them (1.5 was 2). They are kept as the driver's decimals are: whole numbers, decimal numbers,
+    exact decimals of the digits they need, or text beyond 38 digits. Numbers that the type holds
+    get it, as before."""
     from tafl.api import make_series
 
     class Cursor:
@@ -985,6 +988,65 @@ def test_a_connectors_decimal_type_too_narrow_for_its_numbers_keeps_them(values,
 
     for series in (make_series("n", values, dtype), frame_from_cursor(Cursor(), lambda description: dtype)["n"]):
         assert series.dtype == kind and series.to_list() == kept
+
+
+@pytest.mark.parametrize(
+    "values, dtype, kept, kind",
+    [
+        ([D("1.5"), D(2), None], pl.Decimal(10, 0), [1.5, 2.0, None], pl.Float64),  # was [1, 2]
+        ([D("-0.25"), D(2), None], pl.Int64, [-0.25, 2.0, None], pl.Float64),  # was [0, 2]
+        ([D("1.123456789012345678"), D(2), None], pl.Decimal(20, 2), [D("1.123456789012345678"), D(2), None], pl.Decimal(38, 18)),  # was 1.12
+        ([D("1234567890123456789012.34"), D("5.5")], pl.Decimal(20, 2), [D("1234567890123456789012.34"), D("5.5")], pl.Decimal(38, 2)),  # was text
+        ([D(12345678901234567890), D(5)], pl.Decimal(10, 0), [D(12345678901234567890), D(5)], pl.Decimal(38, 0)),  # was text
+        ([D(7), D(-3), None], pl.Decimal(10, 0), [7, -3, None], pl.Int64),  # whole numbers: as before
+        ([D("99999999999999999.99"), D(1)], pl.Decimal(19, 2), [D("99999999999999999.99"), D("1.00")], pl.Decimal(19, 2)),  # at the limit
+        ([D("999999999999999999.99"), D(1)], pl.Decimal(19, 2), [D("999999999999999999.99"), D(1)], pl.Decimal(38, 2)),  # just beyond
+    ],
+)
+def test_decimals_beside_a_connectors_type_too_narrow_for_them_keep_their_places(values, dtype, kept, kind):
+    """A plugin's ``dtype_for`` gave a Decimal type without decimal places for decimals with some, and
+    they were cut (1.5 was 1), or one with fewer places, and Polars rounded them (to 1.12). Such
+    decimals keep their digits. A connector whose types are the database's own ones
+    (``Connector.types_fit``, as the built-in SQL Server connector) has them taken as they are,
+    without looking at each value, as before."""
+    from tafl.api import make_series
+
+    assert make_series("n", values, dtype).to_list() == kept and make_series("n", values, dtype).dtype == kind
+    whole = [D(n) for n in range(20)]
+    assert make_series("n", whole, pl.Int64, type_fits=True).to_list() == make_series("n", whole, pl.Int64).to_list() == list(range(20))
+
+
+def test_a_connector_whose_types_fit_has_its_decimals_taken_as_they_are(monkeypatch):
+    """The built-in SQL Server connector's types are the server's own (a decimal(10, 0) column has whole
+    numbers): its decimals are made without looking at each value, as before, which costs nothing.
+    The values of another connector are looked at."""
+    from tafl.core import Registry
+
+    checked = []
+    real = api_database._decimals
+    monkeypatch.setattr(api_database, "_decimals", lambda *args, **kwargs: checked.append(kwargs.get("checked")) or real(*args, **kwargs))
+
+    class Raw:
+        def cursor(self):
+            return self
+
+        description = [("n", decimal.Decimal, None, None, 10, 0, True)]
+
+        def execute(self, sql):
+            self.rows = [(D(5),), (D(7),)]
+
+        def fetchmany(self, size):
+            rows, self.rows = self.rows, []
+            return rows
+
+        def close(self):
+            pass
+
+    for connector, fit in ((Registry.default().connectors["sqlserver"], True), (Registry.default().connectors["sqlite"], False)):
+        assert connector.types_fit is fit
+        connector = type("Plugin", (Connector,), {"types_fit": fit, "dtype_for": lambda self, d: pl.Decimal(10, 0)})()
+        assert api_database.Database(connector, Raw()).read("SELECT n").to_dict(as_series=False) == {"n": [5, 7]}
+        assert checked.pop() is (not fit)
 
 
 def test_a_column_of_blobs_stays_binary(project, registry, tmp_path):
