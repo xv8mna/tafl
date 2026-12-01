@@ -1240,3 +1240,20 @@ def test_a_step_or_table_stored_neither_on_nor_off_stops_with_the_value(no_plugi
     else:
         assert "1. " in below[0] and '"maybe"' in below[1]
     assert not (tmp_path / "out.csv").exists()
+
+
+def test_a_run_follows_the_choice_to_cut_values_outside_tafls_ranges(tmp_path, capsys):
+    """The setting of an import that cuts dates beyond the years 1 to 9999 holds for tafl run too:
+    the run goes on, and says how many values were cut; without it, the run stops at them."""
+    days = pl.Series("Due", [0, 2_932_897], dtype=pl.Int32).cast(pl.Date)  # 1970-01-01, 10000-01-01
+    pl.DataFrame([days]).write_parquet(tmp_path / "far.parquet")
+    project = Project(name="Far")
+    table = project.add_table("Due dates")
+    project.add_step(table, "parquet.import", {"file": "far.parquet"}, version=3)
+    path = project.save(tmp_path / "far.tafl")
+    assert main(["run", str(path)]) == 1
+    assert "Column “Due”: 1 value is outside the dates that Tafl takes in, the years 1 to 9999" in capsys.readouterr().out
+    project.tables[0].steps[0].params["outside"] = "cut"
+    project.save(path)
+    assert main(["run", str(path)]) == 0
+    assert "1 value of [Due] was cut to 9999-12-31" in capsys.readouterr().out
