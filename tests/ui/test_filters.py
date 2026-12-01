@@ -2016,3 +2016,33 @@ def test_a_pattern_of_text_and_anchors_as_a_step_keeps_the_rows_of_the_card(act)
     assert apply(df, [Filter("T", ["match"], "regex", {"pattern": "^^"})]).height == len(texts) - 1  # every text
     assert formula(Filter("T", ["match"], "regex", {"pattern": "GmbH"}), pl.String) == "regexp_matches([T], 'GmbH')"  # plain text as it is
     assert formula(Filter("T", ["match"], "regex", {"pattern": "^^"}), pl.String) == "regexp_matches([T], '(^^)')"
+
+
+def test_apply_and_revert_follow_a_search_that_hides_the_applied_values(session, qtbot):
+    """The selection stays empty when the search hides the applied values, and Qt then says
+    nothing: Apply and Revert stayed off, where the card's rule turns them on."""
+
+    def as_the_rule_says(card):
+        listing = card.model.listing
+        applied = [(0, listing.shown - 1)] if listing.shown else []
+        changed = card._merged_selection() != applied or listing.applied != listing.shown
+        return card.apply_button.isEnabled() == card.revert_button.isEnabled() == changed
+
+    df = pl.DataFrame({"A": ["x1", "x2", "y1", "y2"]})
+    table = session.project.add_table("T")
+    session.set_filters(table.id, [{"column": "A", "values": ["x1"]}])
+    pane = FilterPane(session)
+    qtbot.addWidget(pane)
+    pane.show_data(table.id, df)
+    (card,) = pane.cards
+    assert card.pending() == ["x1"] and not card.apply_button.isEnabled()
+    card.search.setText("y")  # x1, the applied value, is hidden
+    assert card.apply_button.isEnabled() and card.revert_button.isEnabled() and as_the_rule_says(card)
+    for text in ("x", "", "y2", "zz"):
+        card.search.setText(text)
+        assert as_the_rule_says(card), text
+    card.search.setText("")
+    card.revert_button.click()
+    assert card.pending() == ["x1"] and not card.apply_button.isEnabled() and as_the_rule_says(card)
+    card.view.horizontalHeader().setSortIndicator(1, Qt.SortOrder.DescendingOrder)  # a sort keeps the selection
+    assert as_the_rule_says(card) and not card.apply_button.isEnabled()

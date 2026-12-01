@@ -690,10 +690,13 @@ class FilterCard(QFrame):
         self.view.selectionModel().select(selection, flags)
 
     def _keeping_selection(self, change: Callable[[], None]) -> None:
-        """Search and sort without losing the values selected so far."""
+        """Search and sort without losing the values selected so far. Apply and Revert follow the
+        rows shown now: the selection may stay as it was (Qt says nothing then), and a search
+        can hide applied values (they stayed off)."""
         selected = self.pending()
         change()
         self._select(selected)
+        self._selection_changed()
 
     def pending(self) -> list[Any]:
         """The stored form of the selected values, in list order."""
