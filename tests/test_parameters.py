@@ -1133,3 +1133,24 @@ def test_the_local_times_of_fixed_values_with_an_offset_are_worked_out_together(
     calls.clear()
     assert parameters.written(project)["P5"] == found["P5"] and calls == [102]
     assert typed("2026-10-25 00:30+00:00").fold == 0 and typed("2026-10-25 01:30+00:00").fold == 1  # one at a time, as before
+
+
+def test_the_local_times_of_many_moments_go_to_the_query_as_one_text(monkeypatch, pc_zone):
+    """As a list, each moment took DuckDB's Python side an import try: 4,000 different ones took
+    0.4 to 4.5 seconds, as one text about 0.03."""
+    pc_zone("Europe/Berlin")
+    con = expressions._connection()
+    sent = []
+
+    class Recording:
+        def execute(self, sql, parameters=None):
+            sent.append(parameters)
+            return con.execute(sql, parameters)
+
+    monkeypatch.setattr(expressions, "_connection", lambda: Recording())
+    stamps = [dt.datetime(2026, 10, 25, tzinfo=dt.UTC) + dt.timedelta(seconds=i) for i in range(-4000, 4000)]
+    found = expressions._local_times(stamps)
+    assert len(sent) == 1 and [type(parameter) for parameter in sent[0]] == [str]
+    assert found[0] == dt.datetime(2026, 10, 25, 0, 53, 20) and found[0].fold == 1  # 22:53:20 UTC, summer time: once
+    assert found[4399] == dt.datetime(2026, 10, 25, 2, 6, 39) and found[4399].fold == 0  # 00:06:39 UTC: the first of two
+    assert found[-1] == dt.datetime(2026, 10, 25, 2, 6, 39) and found[-1].fold == 1  # 01:06:39 UTC: the second

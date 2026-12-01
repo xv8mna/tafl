@@ -965,12 +965,13 @@ def _local_time(value: dt.datetime) -> dt.datetime | None:
 
 def _local_times(values: Sequence[dt.datetime]) -> list[dt.datetime | None]:
     """``_local_time`` of several date-times, with one query for all those with a time zone: one
-    query each took about 1.3 ms, 5 seconds for 4,000 parameters with an offset."""
+    query each took about 1.3 ms, 5 seconds for 4,000 parameters with an offset. The moments go
+    as one text: as a list, each one took DuckDB's Python import machinery about 0.1 ms."""
     moments = sorted({_micros(value) for value in values if value.tzinfo is not None})
     read: dict[int, tuple[int, int]] = {}
     if moments:
         try:
-            read = {at: (local, back) for at, local, back in _connection().execute(_LOCAL, [moments]).fetchall()}
+            read = {at: (local, back) for at, local, back in _connection().execute(_LOCAL, [",".join(map(str, moments))]).fetchall()}
         except duckdb.Error as e:  # e.g. stopped
             raise ActionError(_first_line(e)) from None
     found: list[dt.datetime | None] = []
@@ -998,7 +999,7 @@ def _micros(value: dt.datetime) -> int:
 # from that local time ("at" is a word of DuckDB's)
 _LOCAL = """
 SELECT u, epoch_us(CAST(m AS TIMESTAMP)), epoch_us(CAST(CAST(m AS TIMESTAMP) AS TIMESTAMPTZ))
-FROM (SELECT u, make_timestamptz(u) AS m FROM (SELECT unnest(?::BIGINT[]) AS u))
+FROM (SELECT u, make_timestamptz(u) AS m FROM (SELECT CAST(unnest(string_split(?, ',')) AS BIGINT) AS u))
 """
 _EPOCH = dt.datetime(1970, 1, 1)
 _EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
