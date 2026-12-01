@@ -38,6 +38,7 @@ from typing import Any
 import polars as pl
 
 from tafl.api import ActionError, col, dtypes, expressions
+from tafl.api.parameters import formula_places
 
 VALUE, COUNT = "value", "count"  # the columns of a facet
 MATCH, NO_MATCH = "match", "no match"
@@ -647,13 +648,16 @@ def facet(
 # --- as a step ------------------------------------------------------------------------------------
 
 
-def formula(f: Filter, dtype: pl.DataType, data: pl.Series | None = None) -> str:
+def formula(f: Filter, dtype: pl.DataType, data: pl.Series | None = None, parameters: Iterable[str] = ()) -> str:
     """The filter as a condition for the step "Filter rows by formula" (same rows). ``data``: the
     column at the step: the condition must keep the rows there that the filter keeps. Raises
     NotAStep for a filter that a step can't say the same way, and for values that can't be
-    calculated (such as a date-time beyond the years that Polars knows): only NotAStep."""
+    calculated (such as a date-time beyond the years that Polars knows): only NotAStep.
+    ``parameters``: the names of the project's parameters, which a step fills in where it has
+    {Name}, also in a text and a column's name."""
     try:
         step = _formula(f, dtype, data)
+        _no_parameter_in(step, f, parameters)
         if data is not None and (_may_differ(f, dtype) or not _exact(f, dtype)):
             _check_rows(f, step, data)
     except NotAStep:
@@ -665,6 +669,18 @@ def formula(f: Filter, dtype: pl.DataType, data: pl.Series | None = None) -> str
             raise
         raise NotAStep("a step can't say these values") from None
     return step
+
+
+def _no_parameter_in(step: str, f: Filter, parameters: Iterable[str]) -> None:
+    """NotAStep when the step has {Name} of a parameter: the step fills in its value there, also in
+    a picked text ("{Region}" became the value of the parameter Region: other rows)."""
+    names = {name.strip().lower() for name in parameters}
+    if not names or "{" not in step:  # (reading the places of a long step takes a while)
+        return
+    for _start, _end, name, place in formula_places(step):
+        if name.strip().lower() in names:
+            what = "the column's name" if place == "name" else "the pattern" if f.facet == "regex" else "a picked text"
+            raise NotAStep(f"{what} has {{{name}}}, and a step fills in the value of the parameter {{{name}}} there")
 
 
 def _may_differ(f: Filter, dtype: pl.DataType) -> bool:

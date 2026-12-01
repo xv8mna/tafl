@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 from tafl.api import dtypes
 from tafl.api.dtypes import text_key
 from tafl.api.testing import StubContext
-from tafl.core import Project
+from tafl.core import Parameter, Project
 from tafl.ui import app, data_panel, filter_pane
 from tafl.ui.data_panel import DataPanel
 from tafl.ui.filter_pane import MAX_CARDS, FilterPane
@@ -1954,6 +1954,42 @@ def test_reading_many_stored_quarters_takes_little_time():
         times.append(time.perf_counter() - started)
     assert len(values) == 4_000 and values[0] == "0001 Q1" and values[-1] == "2000 Q4"
     assert sorted(times)[1] < 0.05
+
+
+def test_a_picked_text_with_the_name_of_a_parameter_is_no_step(act):
+    """A step fills in {Region} also in a text: [T] IN ('{Region}') kept the rows of the value of the
+    parameter Region. Without a parameter of that name the step keeps the text."""
+    df = pl.DataFrame({"id": range(3), "T": ["{Region}", "Nord", "{region }"], "{Year} Sales": [1, 2, 3]})
+    picked = Filter("T", ["{Region}"])
+    fills = r", and a step fills in the value of the parameter \{Region\} there$"
+    for parameters in (["Region"], [" REGION "]):  # as names are found: without spaces at the ends, in any case
+        with pytest.raises(NotAStep, match=r"^a picked text has \{Region\}" + fills):
+            formula(picked, pl.String, df["T"], parameters)
+    with pytest.raises(NotAStep, match=r"^a picked text has \{region \}"):
+        formula(Filter("T", ["{region }"], excluded=True), pl.String, df["T"], ["Region"])
+    with pytest.raises(NotAStep, match=r"^the pattern has \{Region\}"):
+        formula(Filter("T", ["match"], "regex", {"pattern": "^{Region}"}), pl.String, df["T"], ["Region"])
+    with pytest.raises(NotAStep, match=r"^the column's name has \{Year\}"):
+        formula(Filter("{Year} Sales", [1]), pl.Int64, df["{Year} Sales"], ["Year"])
+    assert same_rows(act, df, picked) == [0]  # no such parameter
+    assert formula(picked, pl.String, df["T"], ["Other"]) == "[T] IN ('{Region}')"
+    assert formula(Filter("T", ["Nord"]), pl.String, df["T"], ["Region"]) == "[T] IN ('Nord')"
+
+
+def test_add_as_step_says_that_a_step_fills_in_a_parameter(session, qtbot):
+    df = pl.DataFrame({"T": ["{Region}", "Nord"]})
+    table = session.project.add_table("T")
+    session.set_parameters([Parameter("Region", "Nord")])
+    stored = [{"column": "T", "values": ["{Region}"]}]
+    session.set_filters(table.id, stored)
+    pane = FilterPane(session)
+    qtbot.addWidget(pane)
+    pane.show_data(table.id, df)
+    pane.add_as_step(0)
+    assert pane.cards[0].status.text() == (
+        "Not added as a step: a picked text has {Region}, and a step fills in the value of the parameter {Region} there."
+    )
+    assert session.filters(table.id) == stored and table.steps == []
 
 
 TRICKY_PATTERNS = [

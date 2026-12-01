@@ -1017,8 +1017,9 @@ class FilterPane(QWidget):
         if not 0 <= index < len(filters) or self.df is None or unusable(filters[index], self.df.schema):
             return
         chosen = filters.pop(index)
+        names = [p.name for p in self.session.project.parameters]
         try:
-            condition = formula(chosen, self.df.schema[chosen.column], self.df.get_column(chosen.column))
+            condition = formula(chosen, self.df.schema[chosen.column], self.df.get_column(chosen.column), names)
         except NotAStep as reason:
             if index < len(self.cards):
                 self.cards[index].status.setText(f"Not added as a step: {reason}.")
