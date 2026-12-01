@@ -461,7 +461,7 @@ def test_old_import_steps_are_upgraded(registry):
         assert action.upgrade({"source": "folder", "folder": "in"}, 2)["no_files"] == "error"
     assert registry.actions["excel.import"].upgrade({"file": "a", "sheet": "X"}, 1)["sheets"] == "one"
     parquet = registry.actions["parquet.import"]
-    assert parquet.version == 2 and parquet.upgrade({"source": "folder", "folder": "in"}, 1)["no_files"] == "error"
+    assert parquet.version == 3 and parquet.upgrade({"source": "folder", "folder": "in"}, 1)["no_files"] == "error"
 
 
 @pytest.fixture

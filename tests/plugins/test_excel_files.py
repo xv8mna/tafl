@@ -190,6 +190,20 @@ def test_export_of_a_local_time_beyond_nanoseconds(act, tmp_path, zone, local):
     assert cell.isoformat(sep=" ", timespec="milliseconds") == local
 
 
+def test_a_column_name_cut_for_excel_gets_a_warning(act, tmp_path):
+    """A column's name of more than 32,767 characters (a plugin can make one) was cut in its
+    header cell without a word, as texts get one."""
+    df = pl.DataFrame({"N" * 32_768: [1], "short": [2]})
+    ctx = StubContext()
+    act("excel.export", df, {"file": str(tmp_path / "out.xlsx")}, ctx)
+    ws = openpyxl.load_workbook(tmp_path / "out.xlsx").active
+    assert len(ws["A1"].value) == 32_767 and ws["B1"].value == "short"
+    assert ctx.warnings == [f"1 column name was cut to 32,767 characters, the most an Excel cell holds: “{'N' * 40}…”"]
+    ctx = StubContext()
+    act("excel.export", pl.DataFrame({"N" * 32_767: [1]}), {"file": str(tmp_path / "fits.xlsx")}, ctx)
+    assert ctx.warnings == []
+
+
 @pytest.mark.parametrize("existing", ["file", "sheet"])
 def test_exact_decimals_without_decimal_places_get_the_whole_number_format(act, tmp_path, existing):
     """Every exact decimal got the decimal number format, so an ID of a decimal(30, 0) from a

@@ -18,8 +18,9 @@ from typing import Any
 import polars as pl
 from PySide6.QtCore import QAbstractTableModel, QLocale, QModelIndex, QPersistentModelIndex, Qt
 
-from tafl.api import selector
+from tafl.api import ranges, selector
 from tafl.api.dtypes import text_expr, type_label
+from tafl.api.expressions import is_panic
 
 from .labels import LONG_TIP_LINES, tooltip_text
 
@@ -157,7 +158,7 @@ class FrameModel(QAbstractTableModel):
             value = self.value(index.row(), index.column())
             if value is None:
                 return "" if role == Qt.ItemDataRole.DisplayRole else "(empty)"
-            text = self._formatters[index.column()](value)
+            text = str(value) if isinstance(value, Unshown) else self._formatters[index.column()](value)
             if role == Qt.ItemDataRole.ToolTipRole:
                 if isinstance(value, bytes):  # the part that the cell shows
                     tip = text
@@ -190,7 +191,7 @@ class FrameModel(QAbstractTableModel):
         block = self._blocks.get(number)
         if block is None:
             part = self._df.slice(number * BLOCK, BLOCK)
-            block = (part.with_columns(self._as_text) if self._as_text else part).rows()
+            block = _rows(part.with_columns(self._as_text) if self._as_text else part)
             self._blocks[number] = block
             if len(self._blocks) > _MAX_BLOCKS:
                 self._blocks.popitem(last=False)
@@ -200,6 +201,8 @@ class FrameModel(QAbstractTableModel):
 
     def text(self, row: int, column: int) -> str:
         value = self.value(row, column)
+        if isinstance(value, Unshown):
+            return str(value)
         return "" if value is None else self._formatters[column](value)
 
     def copier(self) -> Callable[[pl.Series], list[str]] | None:
@@ -226,7 +229,8 @@ class FrameModel(QAbstractTableModel):
             if column.dtype == pl.Duration:  # with their nanoseconds
                 return ["" if text is None else text for text in span_texts(column)]
             show = full[column.name]
-            return ["" if value is None else show(value) for value in column.to_list()]
+            values = _values(column)
+            return ["" if value is None else str(value) if isinstance(value, Unshown) else show(value) for value in values]
 
         return texts
 
@@ -240,6 +244,65 @@ def spans_as_text(block: pl.DataFrame, columns: Iterable[int]) -> pl.DataFrame:
     wanted = set(columns)
     spans = [name for number, (name, dtype) in enumerate(schema.items()) if number in wanted and dtype == pl.Duration]
     return block.with_columns(text_expr(selector(spans), pl.Duration)) if spans else block  # (one expression for all)
+
+
+class Unshown:
+    """A value that Python can't hold, so the grid shows a text for it: a date-time whose local
+    time is beyond the years 1 to 9999 (Tafl takes in none, but a plugin can make one). Its text is
+    the date-time in UTC, which can be far beyond them."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __str__(self) -> str:
+        return self.text
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Unshown) and other.text == self.text
+
+    def __hash__(self) -> int:
+        return hash(self.text)
+
+
+def _rows(part: pl.DataFrame) -> list[tuple[Any, ...]]:
+    """The rows of a block as Python values. A value that Python can't hold (a date-time whose
+    local time is in the year 10000) failed the whole block, and the grid showed none of its rows:
+    then each column is read on its own, and such a value is ``Unshown``."""
+    try:
+        return part.rows()
+    except BaseException as error:  # Polars' crash (Rust) is not an Exception
+        if not (isinstance(error, Exception) or is_panic(error)):
+            raise
+    return list(zip(*(_values(column) for column in part.get_columns()), strict=True)) if part.width else part.rows()
+
+
+def _values(column: pl.Series) -> list[Any]:
+    """The values of a column as Python values; one that Python can't hold is ``Unshown``."""
+    try:
+        return column.to_list()
+    except BaseException as error:
+        if not (isinstance(error, Exception) or is_panic(error)):
+            raise
+    values = []
+    for index in range(column.len()):
+        try:
+            values.append(column[index])
+        except BaseException as error:
+            if not (isinstance(error, Exception) or is_panic(error)):
+                raise
+            values.append(_unshown(column.slice(index, 1)))
+    return values
+
+
+def _unshown(value: pl.Series) -> Unshown:
+    """The text of a value that Python can't hold: a date or date-time as text (in UTC for one
+    with a time zone), anything else as "(no text)"."""
+    dtype = value.dtype
+    if dtype in (pl.Date, pl.Datetime):
+        zone = f" {dtype.time_zone}" if isinstance(dtype, pl.Datetime) and dtype.time_zone else ""
+        local = " in UTC (beyond the years 1 to 9999 in" + zone + ")" if zone else ""
+        return Unshown(ranges.text_of(value.to_physical()[0], dtype) + local)
+    return Unshown("(no text)")
 
 
 def _tiny(value: float, single: bool) -> str:

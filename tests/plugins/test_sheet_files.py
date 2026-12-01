@@ -341,7 +341,7 @@ def test_the_same_workbook_with_the_mark_is_exact(registry, tmp_path):
 
 
 def test_the_versions_of_the_imports_stay(registry):
-    assert [registry.actions[name].version for name in ("csv.import", "excel.import", "parquet.import")] == [3, 3, 2]
+    assert [registry.actions[name].version for name in ("csv.import", "excel.import", "parquet.import")] == [3, 3, 3]
 
 
 def test_csv_detection_is_the_same_after_the_move(act, tmp_path):

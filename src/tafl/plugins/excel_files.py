@@ -370,6 +370,10 @@ def export_excel(df, p, ctx):
     if long:
         texts = "1 text was" if long == 1 else f"{long:,} texts were"
         ctx.warn(f"{texts} cut to {xlsx.MAX_TEXT:,} characters, the most an Excel cell holds")
+    if names := [name for name in df.columns if len(name) > xlsx.MAX_TEXT]:  # a header cell holds no more either
+        shown = "".join(character if character.isprintable() else " " for character in names[0][:40]) + "…"
+        what = "1 column name was" if len(names) == 1 else f"{len(names):,} column names were"
+        ctx.warn(f"{what} cut to {xlsx.MAX_TEXT:,} characters, the most an Excel cell holds: “{shown}”")
     if rounded:
         ctx.warn(_rounded_message(rounded))
 
