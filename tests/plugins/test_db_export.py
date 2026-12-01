@@ -730,6 +730,10 @@ _NUMBER_LIMITS = [  # the column's type, values it takes, values just beyond, th
     ("smallmoney", [214_748, -214_748], [214_749], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", 214749)),
     ("smallmoney", [214_748.3647, -214_748.3648], [214_748.36475], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", r"214748\.36475")),
     ("money", [922_337_203_685_477, -922_337_203_685_477], [922_337_203_685_478], _MONEY.format("-922,337,203,685,477.5808", "922,337,203,685,477.5807", "money", 922337203685478)),
+    # at the minimums, whose last digit is even: half away from zero, as the driver rounds (half to even would keep -214748.3648)
+    ("smallmoney", [-214_748.3648, -214_748.36484], [-214_748.36485], _MONEY.format("-214,748.3648", "214,748.3647", "smallmoney", r"-214748\.36485")),
+    ("money", [-922_337_203_685_477.5], [-922_337_203_685_477.625], _MONEY.format("-922,337,203,685,477.5808", "922,337,203,685,477.5807", "money", r"-922337203685477\.6")),
+    ("money", [decimal.Decimal("-922337203685477.5808")], [decimal.Decimal("-922337203685477.58085")], _MONEY.format("-922,337,203,685,477.5808", "922,337,203,685,477.5807", "money", r"-922337203685477\.58085")),
     ("float", [2**53, -(2**53)], [2**53 + 1], r"holds decimal numbers \(float\), which keep about 15 digits, but V has whole numbers with more \(e\.g\. 9007199254740993\), which it would round\."),
     ("real", [2**24, -(2**24)], [-(2**24) - 1], r"holds decimal numbers \(real\), which keep about 7 digits, but V has whole numbers with more \(e\.g\. -16777217\)"),
     ("int", [2_147_483_647.0, -2_147_483_648.0], [2_147_483_648.0], r"holds whole numbers from -2,147,483,648 to 2,147,483,647 \(int\), but V has others \(e\.g\. 2147483648\)\. Change the column's type in the database, e\.g\. to bigint\.$"),
