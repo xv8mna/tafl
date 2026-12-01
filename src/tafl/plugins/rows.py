@@ -147,7 +147,7 @@ def filter_rows(df, p, ctx):
 def filter_formula(df, p, ctx):
     """Keeps (or removes) the rows for which a SQL-style condition is true, e.g.
     [Amount] > 100 AND [Country] IN ('DE', 'AT') or [Date] >= DATE '2025-01-01'."""
-    return expressions.filter_rows(df, p.condition, keep=p.keep == "keep")
+    return expressions.filter_rows(df, p.condition, keep=p.keep == "keep", warn=ctx.warn)
 
 
 @action(

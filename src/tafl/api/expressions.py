@@ -408,7 +408,8 @@ def evaluate(
     """Evaluate a formula for every row; returns one value per row, in row order. With
     ``condition``, the result must be true or false. A result of exact decimals with decimal
     places becomes decimal numbers, which keep about 15 digits: ``warn`` is told when values lose
-    digits that way."""
+    digits that way, and when the formula has a date-time in quotes and reads a column with
+    another time zone than this PC's (it reads the date-time in this PC's zone)."""
     scope = _split.set({})
     try:
         return _evaluate(df, formula, condition=condition, warn=warn)
@@ -485,7 +486,58 @@ def _evaluate(df: pl.DataFrame, formula: str, *, condition: bool, warn: Callable
         for name, dtype in df.schema.items():
             if isinstance(dtype, pl.Decimal) and reads(name):
                 _warn_read_rounded(df[name], name, warn)
+    if warn is not None:
+        _warn_zones(df, formula, reads, warn)
     return normalize(values)
+
+
+# A date or a date-time as DuckDB reads one from a text, without a time zone (2026-01-01, 2026-01-01 08:30:00.5)
+_ISO_TEXT = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[ T][0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?)?")
+
+
+def _warn_zones(df: pl.DataFrame, formula: str, reads: Callable[[str], bool], warn: Callable[[str], None]) -> None:
+    """A date or date-time typed in quotes ('2026-01-01 08:30') is read in this PC's time zone, not
+    in that of a column with another zone, which the grid shows in its own: then it is another
+    moment than the user sees there. ``warn`` is told once, when the formula reads such a column.
+    A text after DATE or TIMESTAMP doesn't count: a date-time parameter is written that way, and it
+    is a moment of this PC's clock. (A real fix needs a design of its own.)"""
+    zones = {name: dtype.time_zone for name, dtype in df.schema.items() if dtype == pl.Datetime and dtype.time_zone}
+    if not zones:
+        return
+    tokens = tokenize(formula)
+    texts = []
+    for index, token in enumerate(tokens):
+        if token.kind != "string" or token.prefix or formula.startswith("$", token.start):
+            continue
+        before = _previous(tokens, index)
+        if before is not None and _fold(formula[tokens[before].start : tokens[before].end]) in _TYPED_LITERALS:
+            continue
+        text = formula[token.start + 1 : token.end - 1].replace("''", "'").strip()
+        if _ISO_TEXT.fullmatch(text):
+            texts.append(text)
+    if not texts:
+        return
+    here = _connection().execute("SELECT current_setting('TimeZone')").fetchone()[0]
+    for name, zone in zones.items():
+        if zone != here and reads(name):
+            shown = _with_offset(texts[0], zone)
+            warn(
+                f"[{name}] is in the time zone {zone}, but the formula reads '{texts[0]}' in this PC's time zone "
+                f"({here}): another moment than the grid shows. For the time in [{name}], write it with the "
+                f"offset, e.g. '{shown}'"
+            )
+            return
+
+
+def _with_offset(text: str, zone: str) -> str:
+    """A typed date or date-time as the local time of ``zone``, with its offset: 2026-01-01 08:30:00+00:00."""
+    stamp = pl.Series([text.replace("T", " ")]).str.to_datetime(strict=False)
+    try:
+        moment = stamp.dt.replace_time_zone(zone, ambiguous="earliest", non_existent="null")
+        written = moment.dt.strftime("%Y-%m-%d %H:%M:%S%.f%:z")[0]
+    except Exception:  # a zone or a time that Polars can't take: the example without the offset's value
+        written = None
+    return written or f"{text}+00:00"
 
 
 def _warn_rounded(values: pl.Series, warn: Callable[[str], None]) -> None:
@@ -815,9 +867,13 @@ def add_columns(
     return df
 
 
-def filter_rows(df: pl.DataFrame, condition: str, keep: bool = True) -> pl.DataFrame:
-    """Keep (or remove) the rows where ``condition`` is true. Empty results count as false."""
-    mask = evaluate(df, condition, condition=True)
+def filter_rows(
+    df: pl.DataFrame, condition: str, keep: bool = True, warn: Callable[[str], None] | None = None
+) -> pl.DataFrame:
+    """Keep (or remove) the rows where ``condition`` is true. Empty results count as false.
+    ``warn`` is told about a typed date-time that is read in another time zone than a column's (see
+    ``evaluate``)."""
+    mask = evaluate(df, condition, condition=True, warn=warn)
     if mask.dtype != pl.Boolean:
         raise ActionError(_not_a_condition(f"values of type {mask.dtype}"))
     mask = mask.fill_null(False)

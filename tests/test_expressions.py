@@ -13,7 +13,7 @@ import polars as pl
 import pytest
 
 from tafl.api import ActionError, expressions
-from tafl.core import Engine, Project
+from tafl.core import Engine, Parameter, Project
 
 
 def test_translate_brackets_strings_and_isnull():
@@ -1590,3 +1590,84 @@ def test_a_zoned_result_keeps_its_moment_for_parameters(pc_zone):
     assert expressions.evaluate(one, formula).to_list() == [dt.datetime(2026, 10, 25, 2, 30)]
     assert expressions._evaluate_zoned(one, "TIMESTAMP '2026-10-25 02:30:00'").to_list() == [dt.datetime(2026, 10, 25, 2, 30)]
     assert expressions._evaluate_zoned(one, "CAST(NULL AS TIMESTAMPTZ)").to_list() == [None]
+
+
+ZONED = pl.DataFrame(
+    {
+        "At": pl.Series([dt.datetime(2026, 1, 1, 7, 30), dt.datetime(2026, 1, 1, 8, 30)]).dt.replace_time_zone("UTC"),
+        "Local": pl.Series([dt.datetime(2026, 1, 1, 8, 30)] * 2).dt.replace_time_zone("Europe/Berlin"),
+        "Day": [dt.date(2026, 1, 1), dt.date(2026, 1, 2)],
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("formula", "text", "shown"),
+    [
+        ("[At] = '2026-01-01 08:30'", "2026-01-01 08:30", "2026-01-01 08:30:00+00:00"),
+        ("[At] >= '2026-01-01'", "2026-01-01", "2026-01-01 00:00:00+00:00"),
+        ("\"At\" < '2026-01-01T08:30:15.5'::TIMESTAMP", "2026-01-01T08:30:15.5", "2026-01-01 08:30:15.500+00:00"),
+        ("[Day] = '2026-01-01' AND [At] IS NOT NULL", "2026-01-01", "2026-01-01 00:00:00+00:00"),  # it can't tell which
+    ],
+)
+def test_a_date_time_in_quotes_with_a_column_of_another_time_zone_gives_a_warning(pc_zone, formula, text, shown):
+    """A formula reads a typed date-time in this PC's time zone: in a column in UTC it is another
+    moment than the grid shows, without a word before. The real fix needs a design of its own."""
+    pc_zone("Europe/Berlin")
+    told = []
+    expressions.evaluate(ZONED, formula, warn=told.append)
+    assert told == [
+        f"[At] is in the time zone UTC, but the formula reads '{text}' in this PC's time zone (Europe/Berlin): another "
+        f"moment than the grid shows. For the time in [At], write it with the offset, e.g. '{shown}'"
+    ]
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "[Local] = '2026-01-01 08:30'",  # this PC's zone: the time as the grid shows it
+        "[At] = TIMESTAMP '2026-01-01 08:30:00'",  # how a date-time parameter is written: a moment of this PC's clock
+        "[At] = DATE '2026-01-01'",
+        "[At] = '2026-01-01 08:30:00+00:00'",  # with its offset
+        "[Day] = '2026-01-01'",  # no column with a time zone
+        "[At] IS NOT NULL AND 'Rows of 2026' <> ''",
+        "[At] = E'2026-01-01 08:30' OR [At] = $$2026-01-01 08:30$$",
+    ],
+)
+def test_no_warning_without_a_date_time_in_quotes_for_a_column_of_another_zone(pc_zone, formula):
+    pc_zone("Europe/Berlin")
+    told = []
+    expressions.evaluate(ZONED, formula, warn=told.append)
+    assert told == []
+
+
+def test_the_warning_of_a_typed_date_time_names_the_offset_of_its_day(pc_zone):
+    pc_zone("UTC")
+    told = []
+    expressions.evaluate(ZONED, "[Local] = '2026-07-01 08:30'", warn=told.append)
+    assert told[0].startswith("[Local] is in the time zone Europe/Berlin, but the formula reads '2026-07-01 08:30' in this PC's time zone (UTC)")
+    assert told[0].endswith("e.g. '2026-07-01 08:30:00+02:00'")  # summer time in Berlin
+
+
+def test_steps_with_formulas_warn_about_a_typed_date_time(pc_zone, registry, tmp_path):
+    """Calculate columns and Filter rows by formula; a date-time parameter in a formula is a moment
+    of this PC's clock, as intended: no warning."""
+    pc_zone("Europe/Berlin")
+    ZONED.write_parquet(tmp_path / "zoned.parquet")
+    project = Project(name="Zones")
+    project.path = tmp_path / "zones.tafl"
+    project.parameters = [Parameter("Cut", "2026-01-01 08:30")]
+    steps = {
+        "Calc": ("calc.columns", {"columns": [{"name": "Late", "formula": "[At] > '2026-01-01 08:00'"}]}),
+        "Filter": ("rows.filter_formula", {"condition": "[At] > '2026-01-01 08:00'"}),
+        "Parameter": ("rows.filter_formula", {"condition": "[At] > {Cut}"}),
+    }
+    for name, (action, params) in steps.items():
+        table = project.add_table(name)
+        project.add_step(table, "parquet.import", {"file": "zoned.parquet"})
+        project.add_step(table, action, params)
+    engine = Engine(project, registry)
+    for name, warned in (("Calc", 1), ("Filter", 1), ("Parameter", 0)):
+        result = engine.evaluate(name)
+        warnings = [text for kind, text in result.steps[1].messages if kind == "warning"]
+        assert len(warnings) == warned and all("[At] is in the time zone UTC" in text for text in warnings), (name, warnings)
