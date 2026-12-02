@@ -3405,7 +3405,9 @@ These limits are known. Each one says what happens, and what to do where there i
   changed after that copy, Polars' local times are one hour off: in America/Vancouver,
   America/Edmonton, America/Inuvik, America/Yellowknife, Canada/Pacific and Canada/Mountain from 1
   November 2026 on, each year from early November to mid-March, when the older rules turn the clocks
-  back, and in Africa/Casablanca and Africa/El_Aaiun from 20 September 2026 on, nearly all year. In
+  back; in Africa/Casablanca and Africa/El_Aaiun from 20 September 2026 on, nearly all year; and in
+  Europe/Chisinau and Europe/Tiraspol since 2022 in the hour of each clock change (00:00 to 01:00 in
+  UTC on the last Sundays of March and October), as Polars changes the clock an hour earlier. In
   these zones the grid shows another local time than formulas (DuckDB), which know the current
   rules: 12:00 in UTC on 1 January 2027 shows as 04:00 for Vancouver, while a formula gives 05:00
   (Edmonton 05:00 and 06:00, Casablanca 13:00 and 12:00). In America/Winnipeg, America/Rainy_River
@@ -3492,9 +3494,9 @@ These limits are known. Each one says what happens, and what to do where there i
   with a message of SQL Server or its driver, which names no column. A value at the limit itself,
   such as -214748.36485, gets Tafl's message.
 - **Export to database** (SQL Server) with a key column of `geography` or `geometry`: such columns
-  can't be keys. **Delete** and **Replace the rows with the same key values** by them stop with SQL
-  Server's own message, such as "Invalid operator for data type. Operator equals equal to, type
-  equals geography.", also for a valid value.
+  can't be keys. Every mode with key values stops by such a key with SQL Server's own message, such
+  as "Invalid operator for data type. Operator equals equal to, type equals geography.", also for a
+  valid value.
 - A binary value that is no `hierarchyid` is written into such a column without a message, and the
   next import of that table stops. Binary values for an `image` column stop **Add the rows** with a
   message of the driver about memory; **Update the rows with the same key values, add the others**
