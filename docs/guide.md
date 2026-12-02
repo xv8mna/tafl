@@ -999,9 +999,12 @@ with "'none' is not a number (column 'Net')". A value that would round long whol
 more than 15 digits) stops the step too, and the message names a number that would change. So
 does a value with decimal places in a whole-number column when a decimal number can't keep it:
 `1234567890123456.78` would become `1234567890123456.8`. A column of exact decimals (from a
-database or a Parquet file) keeps its type; a value with more decimal places or digits, such as
-`0,005` in a column of 2 decimal places, gives the column as many as the value needs. An exact
-decimal holds no NaN and no infinity: filling it with `NaN` or `inf` stops the step. A date-time
+database or a Parquet file) keeps its type. A value with more digits before the decimal point gives
+the column as many as it needs, and a value with more decimal places, such as `0,005` in a column of
+2 decimal places, as many as it is written with: `1,50` gives a column of whole numbers 2 decimal
+places. Zeros after the column's decimal places count as none: `7,00` fills a column of whole
+numbers, and `1.0000` one of 2 decimal places, without a change of its type. An exact decimal holds
+no NaN and no infinity: filling it with `NaN` or `inf` stops the step. A date-time
 with more digits than the column holds, such as `2025-01-01 08:30:00.0005` in a column of
 milliseconds (Parquet files can have them), makes the column finer, so that every value keeps its
 digits; when a value of the column doesn't fit (nanoseconds reach only from 1677 to 2262), the step
@@ -3426,7 +3429,9 @@ These limits are known. Each one says what happens, and what to do where there i
   too, where Tafl can't tell for sure which value fails.
 - **Replace** (*Whole cell value*) with a number with decimal places, such as `1,5`, in a column of
   whole numbers makes the column text, with a warning, while **Fill empty values** makes it decimal
-  numbers. Change the column's type first where you want numbers.
+  numbers: change the column's type first where you want numbers. In a column of exact decimals, a
+  number with more decimal places than the column has (`1,005` in a column of 2) makes the column
+  text too, while **Fill** gives the column those decimal places.
 - In a column of binary values, a typed value without `0x` is the bytes of its text for *equals*,
   *is one of* and **Fill empty values**, but *contains*, *starts with* and *ends with* look for it in
   the hex digits. Write binary values with `0x`.
@@ -3448,7 +3453,7 @@ These limits are known. Each one says what happens, and what to do where there i
   its type differs between the files, it holds the rounded digits.
 - Wide files take their time: one CSV file of 5,000 columns about 30 seconds, a folder of two CSV
   files of 4,000 columns in two formats about 30 seconds, and **Change type / format** of 4,000
-  columns of texts about 10 seconds, more for numbers with an exponent.
+  columns of texts to numbers 7 to 9 seconds, more for numbers with an exponent.
 
 **Databases**
 
