@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import re
+from decimal import Context, Decimal
 from typing import NamedTuple
 
 import polars as pl
@@ -854,7 +855,7 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
             raise ranges.OutsideRange(ranges.typed_too_long(text))
         if isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
             value = dtypes.exact_decimal(plain)
-            found[text] = value if value is not None and _fits(value, dtype) else None
+            found[text] = None if value is None else _at_scale(value, dtype)
         elif dtype.is_integer():
             found[text] = _whole(number, whole, plain, dtype)
         else:
@@ -953,11 +954,19 @@ def _number_in_range(text: str, number: float | None, dtype: pl.DataType, plain:
         raise ranges.OutsideRange(problem)
 
 
-def _fits(value, dtype: pl.Decimal) -> bool:
-    """Whether a Decimal column can hold ``value`` without cutting digits."""
-    _, digits, exponent = value.normalize().as_tuple()
-    whole = max(len(digits) + exponent, 0)  # digits before the decimal point
-    return max(-exponent, 0) <= dtype.scale and whole <= (dtype.precision or 38) - dtype.scale
+_EXACT = Context(prec=2 * ranges.DECIMAL_DIGITS)  # room for all digits of a column's value (the default keeps 28)
+
+
+def _at_scale(value: Decimal, dtype: pl.Decimal) -> Decimal | None:
+    """A typed exact decimal as a value of the column type ``dtype``, with the column's decimal
+    places; None when the column can't hold it without cutting digits. Zeros beyond its decimal
+    places cut nothing: 0e-39 is 0, 1,5000 is 1.50 in a column of 2. With them, a value can have
+    more than 38 digits, which Polars can't make: it stopped with its own words, or with a panic."""
+    whole = (dtype.precision or ranges.DECIMAL_DIGITS) - dtype.scale  # the digits before the decimal point
+    if not value.is_finite() or value.copy_abs() >= Decimal(1).scaleb(whole):
+        return None
+    exact = value.quantize(Decimal(1).scaleb(-dtype.scale), context=_EXACT)
+    return exact if exact == value else None
 
 
 @action(

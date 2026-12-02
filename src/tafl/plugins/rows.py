@@ -254,6 +254,8 @@ def fill(df, p, ctx):
                 raise ActionError(
                     f"'{p.value}' doesn't fit column '{name}': an exact decimal holds no NaN or infinity (a decimal number does)"
                 )
+            if isinstance(value, Decimal) and (exact := _on_scale(value, dtype.scale)) is not None:
+                value = exact  # zeros beyond the column's decimal places cut nothing: 0e-39 is 0, 1,5000 is 1.50
             if isinstance(value, Decimal) and not _fits_decimal(value, dtype.scale):
                 raise ActionError(
                     f"'{p.value}' has too many digits for column '{name}': "
