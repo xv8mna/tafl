@@ -62,10 +62,11 @@ change results too, where those of 0.7.0 were wrong.
 - **Filter rows**, **Fill empty values** and **Replace**: a typed number with more than 1,000 digits
   before or after the decimal separator, written out, stops the step at once: "'1e999999999' has
   more digits than Tafl takes in (column 'd'): a typed number has at most 1,000 before the decimal
-  separator and 1,000 after it". Before, its digits were written out: `1e999999999` took about 34
-  seconds and 1 GB of memory. Up to that, a number beyond every value of a column of whole numbers
-  or exact decimals is compared exactly, as before (`1e400` is above all of them). **Filter rows**
-  takes at most 4,000 conditions: more stop the step before its work starts.
+  separator and 1,000 after it". Before, its digits were written out: `1e999999999` in a condition
+  on a column of exact decimals took about 32 seconds and 2.4 GB of memory. Up to that, a number
+  beyond every value of a column of whole numbers or exact decimals is compared exactly, as before
+  (`1e400` is above all of them). **Filter rows** takes at most 4,000 conditions: more stop the step
+  before its work starts.
 - **Change type / format** to *Decimal number*: a text beyond the decimal numbers (`1e400`), or so
   close to 0 that a decimal number makes it 0 (`1e-400`), stops the step, also with *become empty
   (with a warning)*. Before, `1e400` became empty with a warning, and `1e-400` became 0 without
@@ -236,6 +237,11 @@ change results too, where those of 0.7.0 were wrong.
   number loses them: `1.00000000000000001`, `4,9999999999999999` and `1e-400` make the column
   text, with the warning that names them. Before, they were read as 1, 5 and 0: they found those
   cells and wrote those values without a message.
+- **Fill empty values** in a column of exact decimals: a value whose digits after the column's
+  decimal places are only zeros keeps the column's type, such as `7,00` in a column of whole numbers
+  or `1.0000` in one of 2 decimal places. Before, the column got those decimal places: `7,00` made a
+  decimal(10, 0) a decimal(12, 2). No value changes. A value with other digits there gives the
+  column the decimal places it is written with, as before: `1,50` gives a column of whole numbers 2.
 - **Import Parquet files** (columns of 32-bit decimal numbers) and **Import from database** (SQL
   Server `real` columns): each value is the decimal number of the digits it shows, 0.1 and not
   0.10000000149011612, so it compares, calculates, matches keys and is exported as it shows. Of two
@@ -389,6 +395,14 @@ database** version 4.
   12345678901234568: where the formula calculates with them, it does so as decimal numbers, which
   keep about 15 digits". Before, it said that they "were rounded", also where a formula only
   compares or counts them, as in `IIF([A] > 0, [F], 0)`.
+- **Replace** (*Whole cell value*) in a column of exact decimals: a number of more than 28 digits
+  with digits after the column's decimal places was written cut or rounded, without a message:
+  `1234567890123456789012345678.901` became …678.90 in a column of 2 decimal places, and
+  `1234567890123456789012345678.9` became …679 in a column of whole numbers. Now the column
+  becomes text, with the warning that the number "has more digits than the column's exact decimals
+  hold", as `1,5` makes a column of whole numbers text. In a column with 38 decimal places of its
+  38 digits, a **Replace with** of 0, or a **Find** of 0, made the column text, with the false
+  warning that '0' had more digits than the column holds; now the column keeps its type.
 
 ### Steps that work now
 
@@ -399,6 +413,18 @@ database** version 4.
   microsecond of the nanoseconds (1677-09-21 00:12:43.145224192 to .145224999 in UTC) is found and
   written exactly, and `2262-04-12 00:00` in a column in Berlin, whose moment nanoseconds hold, is
   written in nanoseconds; before, both stopped the step with a technical message.
+- **Fill empty values** and **Replace** (*Whole cell value*) in a column of exact decimals: 0 or 7
+  with 39 or more zeros after the decimal point (`0e-39`, `7.` and 40 zeros) is that number, with
+  the column's decimal places, and the column keeps its type. Before, such a value stopped
+  **Replace** with a crash message or a technical one, as a **Find** and as a **Replace with** (in a
+  column of 38 decimal places, the column became text), and **Fill** stopped with "'0e-39' has too
+  many digits for column 'V': an exact decimal holds 38, decimal places included".
+- **Fill empty values** in a column of exact decimals that holds a value next to the largest of its
+  type (such as 38 nines; with decimal places, also a shorter one) took no value, not even 0: it
+  stopped with "'0' has too many decimal places for the values of column 'V' (e.g. 99…9)". Now the
+  value is filled, and the column keeps its type or gets the decimal places that the value needs.
+  Where a value of the column has no room for them, the message names that value; before, it could
+  name one that fits.
 - **Change type / format** to *Text*: `%+` writes date-times with a time zone with their offset
   (`2025-12-31T08:30:15+01:00`), and the quarter alone (`Q%q`) writes `Q4`; before, both stopped the
   step.
@@ -498,14 +524,14 @@ database** version 4.
 
 - **Filter rows**, **Fill empty values** and **Replace** read all typed numbers, dates, times and
   true/false values of a step at once, with a query for each kind, not one for each value: 4,000
-  conditions with numbers take 0.15 s (0.7.0: 15 s), *is one of* with 5,000 numbers on 1,000,000
-  rows 0.05 s (0.7.0: 19 s), and **Replace** with 4,000 rows in a column of numbers 0.3 s (0.7.0:
-  38 s). *Is one of* with 4,000 dates on 1,000,000 rows takes 0.04 s (0.7.0: about 8 s), and
-  **Replace** with 4,000 rows of dates about 0.2 s (0.7.0: 14 to 20 s). The results are the same,
-  except those under **Results that change**.
+  conditions with whole numbers take 0.12 s (0.7.0: 13 s), with numbers of 16 digits 0.14 s
+  (0.7.0: 6.5 s), *is one of* with 5,000 numbers on 1,000,000 rows 0.05 s (0.7.0: 16 s), and
+  **Replace** with 4,000 rows in a column of numbers 0.3 s (0.7.0: 29 s). *Is one of* with 4,000
+  dates on 1,000,000 rows takes 0.04 s (0.7.0: 6 s), and **Replace** with 4,000 rows of dates
+  0.15 s (0.7.0: 16 s). The results are the same, except those under **Results that change**.
 - **Change type / format** of thousands of columns puts the converted columns into the table at
-  once: 4,000 columns of 100 whole numbers to text take 1.0 s (0.7.0: 4.0 s), to decimal numbers
-  1.8 s (0.7.0: 6.1 s), and texts to whole numbers 10 s (0.7.0: 14 s).
+  once: 4,000 columns of 100 whole numbers to text take 0.8 s (0.7.0: 2.8 s), to decimal numbers
+  1.5 s (0.7.0: 3.9 s), and texts to whole numbers 7 s (0.7.0: 10 s).
 - **tafl run** with steps that tables share: the map's test project with 400,000 orders runs in 10 s
   instead of 17 s. A long chain of heavy steps that two tables share keeps more memory while it
   waits for the second table.
@@ -514,9 +540,11 @@ database** version 4.
   1.3 s, about every ten seconds.
 - **Ctrl+C** in the grid of a million time spans takes 0.2 s (0.7.0: 1.4 s); a row of 4,000
   columns of time spans about 40 ms (0.7.0: 15 ms, with Python's text).
-- What the repairs cost: the check that each value of several lines of a CSV file is a value in
-  quotes (a file of 244 MB with 150,000 such values: about 1.8 s instead of 0.5 s, and up to 1.6 GB
-  of memory instead of 1.2 GB; files without quotes as before). A full join of 1,000,000 rows of a
+- What the repairs cost: **Fill empty values** with a number on 4,000 columns of decimal numbers,
+  whose value is checked against Tafl's ranges: 0.11 s (0.7.0: 0.08 s). The check that each value
+  of several lines of a CSV file is a value in quotes: a file of 244 MB with 150,000 such values
+  takes about 1.8 s instead of 0.5 s, and up to 1.6 GB of memory instead of 1.2 GB; files without
+  quotes as before. A full join of 1,000,000 rows of a
   key with a time zone against keys without one: about 0.35 s in microseconds, 0.65 s in
   nanoseconds (0.7.0: 0.27 s, with times in UTC). **Sort** of a million categories 0.13 s, as text
   (0.7.0: 0.05 s). An anchored pattern that **Add as step** puts into a group, such as `^abc`: about
