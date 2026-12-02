@@ -461,8 +461,9 @@ _EXPONENT = re.compile(r"[eE][+-]?[0-9]+\s*$", re.ASCII)
 def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     """For numbers read from text: True where the decimal number of a text written with digits
     is infinite (beyond 1.7976931348623157e308), or nearer to 0 than 2.2250738585072014e-308 while
-    the text has a digit other than 0 (1e-400 becomes 0). The words nan, inf and infinity are what
-    they say. The mask is named "outside": a Series method reads a name like ^a.*$ as a pattern."""
+    the number as it is read has a digit other than 0 before its exponent (1e-400 becomes 0; 0e5 €
+    is 0). The words nan, inf and infinity are what they say. The mask is named "outside": a Series
+    method reads a name like ^a.*$ as a pattern."""
     numbers = numbers.alias("number").cast(pl.Float64)
     outside = pl.repeat(False, numbers.len(), eager=True).alias("outside")
     # only an infinite number, 0 or one below the smallest can be one: the texts of those are looked at
@@ -473,20 +474,32 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     mantissa = pl.col("text").str.replace(_EXPONENT.pattern, "")
     big = pl.col("number").is_infinite() & pl.col("text").str.contains("[0-9]")
     small = (pl.col("number").abs() < FLOAT_SMALLEST) & mantissa.str.contains("[1-9]")
-    return outside.scatter(rows, frame.select((big | small).fill_null(False)).to_series())
+    found = frame.select((big | small).fill_null(False)).to_series()
+    # a 0 with a digit 1-9 before the end of its text: 1e-400, or one whose exponent is followed by more (0e5 €, 0e5-,
+    # 0e1 1), which the number is read without. Only those are read again, as the number is read: 0e5 € is 0
+    again = (found & (frame["number"] == 0)).arg_true()
+    if again.len():
+        from .dtypes import plain_numbers
+
+        plain = plain_numbers(frame["text"].gather(again)).str.replace(_EXPONENT.pattern, "")
+        found = found.scatter(again, plain.str.contains("[1-9]").fill_null(False))
+    return outside.scatter(rows, found)
 
 
-def typed_float_problem(text: str, number: float | None, column: str | None) -> str | None:
+def typed_float_problem(text: str, number: float | None, column: str | None, plain: str | None = None) -> str | None:
     """For one number typed in a setting (``number``: its decimal number) for the column
     ``column`` (None: no column): the message when it is beyond decimal numbers, else None.
     Only a number that its decimal number can't hold (1e400, 1e-400, 4e-320) needs the rules of
     ``floats_outside`` (a query): the others are told by their decimal number and their digits in
-    Python, as those rules tell them. A step can read thousands of values: 0 took a query each."""
+    Python, as those rules tell them. A step can read thousands of values: 0 took a query each.
+    ``plain``: the number as ``dtypes.parse_typed_numbers`` read it with the other values of a step
+    (without spaces and currency signs): a 0 is told by it, 0e5 € and 0e5- too; None: by the text."""
     if number is None or number != number:  # no number; nan is what it says
         return None
     if FLOAT_SMALLEST <= abs(number) < float("inf"):  # by far the most
         return None
-    if number == 0 and not re.search("[1-9]", _EXPONENT.sub("", text, count=1)):  # 0, -0, 0,00, 0e5 (not 1e-400)
+    digits = text if plain is None else plain
+    if number == 0 and not re.search("[1-9]", _EXPONENT.sub("", digits, count=1)):  # 0, -0, 0,00, 0e5 (not 1e-400)
         return None
     if abs(number) == float("inf") and not re.search("[0-9]", text):  # the words inf and infinity
         return None

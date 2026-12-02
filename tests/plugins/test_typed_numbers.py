@@ -285,15 +285,15 @@ def test_what_typed_values_would_be_is_read_once_for_categories_and_across_calcu
 
 
 def test_values_at_the_limits_of_decimal_numbers_take_no_query_each(act, monkeypatch):
-    """0 in each of its forms (-0, 0,0, 0e5), the words inf and nan, and numbers of more digits than
-    a decimal number keeps for sure (1234567890123456) are checked for a column of decimal numbers
-    without a query for each value: 4,000 of them in Filter rows, Fill empty values or Replace took
-    3 to 10 s. Only a value that its decimal number doesn't hold takes one, and it still stops the
-    step: 1e-400 (it becomes 0), 9007199254740993 (it becomes 9007199254740992)."""
+    """0 in each of its forms (-0, 0,0, 0e5, 0e5 €), the words inf and nan, and numbers of more digits
+    than a decimal number keeps for sure (1234567890123456) are checked for a column of decimal
+    numbers without a query for each value: 4,000 of them in Filter rows, Fill empty values or
+    Replace took 3 to 15 s. Only a value that its decimal number doesn't hold takes one, and it still
+    stops the step: 1e-400 (it becomes 0), 9007199254740993 (it becomes 9007199254740992)."""
     queries = []
     select = pl.DataFrame.select
     monkeypatch.setattr(pl.DataFrame, "select", lambda self, *a, **k: queries.append(1) or select(self, *a, **k))
-    limits = ["0", "-0", "+0", "0,0", "0.00", "0e5", "-0E-5", " 0 ", "inf", "-Infinity", "nan"]
+    limits = ["0", "-0", "+0", "0,0", "0.00", "0e5", "-0E-5", " 0 ", "0e5 €", "0e5-", "inf", "-Infinity", "nan"]
     values = [limits[k % len(limits)] if k % 2 else str(1234567890123456 + k) for k in range(1000)]
     one = pl.DataFrame({"V": [0.0, 1234567890123456.0, 1.5]})
     wide = pl.DataFrame({f"c{k}": pl.Series([None, 1.5], dtype=pl.Float64) for k in range(1000)})
@@ -417,6 +417,28 @@ def test_exact_decimals_keep_their_digits_and_zero_fits_every_column(act):
         assert column.dtype == places.dtype and column.to_list() == [None if v is None else Decimal(v) for v in expected]
         assert not warnings
     assert act("rows.fill", df, {"columns": ["V"], "method": "value", "value": "0e-39"})["V"][3] == 0
+
+
+@pytest.mark.parametrize("dtype", [pl.Float64, pl.Float32], ids=str)
+def test_a_zero_with_its_exponent_before_a_currency_sign_or_a_minus_is_0(act, dtype):
+    """0e5 €, 0e5- and 0e1 1 are 0, as in 0.7.0 (a number is read without spaces and currency signs,
+    with its minus first: the digits of its exponent are none of the number's), and so is 0e5 with a
+    control character after it in Replace, as in Filter rows: they stopped the step as "too close to
+    0 for a decimal number". 1e-400 € still does."""
+    df = pl.DataFrame({"V": pl.Series([None, 0.0, 1.5, 7.0], dtype=dtype)})
+    for text in ["0e5 €", "0e5€", "0e5$", "0e-5 €", "0,0e5 €", "0e5-", "0E5-", "0e5 -", "0e1 1", "0e5\x1c"]:
+        assert act("rows.filter", df, {"conditions": [{"column": "V", "operator": "=", "value": text}]})["V"].to_list() == [0.0]
+        assert act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})["V"].to_list() == [0.0, 0.0, 1.5, 7.0]
+        assert _replaced(act, df, {"find": text, "replace": "7"})[0].to_list() == [None, 7.0, 1.5, 7.0]
+        assert _replaced(act, df, {"find": "1,5", "replace": text})[0].to_list() == [None, 0.0, 0.0, 7.0]
+    for action, params in (
+        ("rows.filter", {"conditions": [{"column": "V", "operator": "=", "value": "1e-400 €"}]}),
+        ("rows.fill", {"columns": ["V"], "method": "value", "value": "1e-400 €"}),
+        ("text.replace", {"columns": ["V"], "match": "whole", "replacements": [{"find": "1e-400 €", "replace": "7"}]}),
+        ("text.replace", {"columns": ["V"], "match": "whole", "replacements": [{"find": "7", "replace": "1e-400 €"}]}),
+    ):
+        with pytest.raises(ActionError, match="'1e-400 €' is too close to 0 for a decimal number"):
+            act(action, df, params)
 
 
 @pytest.mark.parametrize(

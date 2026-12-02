@@ -912,7 +912,7 @@ def _number_in_range(text: str, number: float, dtype: pl.DataType, column: str, 
     it stops the step (1e400 would be infinite); for a column of decimal numbers also when they
     don't keep its digits, which would compare with other rows or fill in another value. ``plain``:
     the number as the step read it (see ``_read_numbers``), else None."""
-    problem = ranges.typed_float_problem(text, number, column)
+    problem = ranges.typed_float_problem(text, number, column, plain=plain)
     if problem is None and dtype == pl.Float64:
         problem = ranges.typed_digits_problem(text, number, column, plain=plain)
     if problem is not None:

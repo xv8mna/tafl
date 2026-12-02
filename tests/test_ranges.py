@@ -178,6 +178,24 @@ def test_numbers_read_from_text_reach_as_far_as_decimal_numbers_do():
     assert long.startswith("'0," + "0" * 57 + "…' is too close to 0 for a decimal number (column 'Net')")
 
 
+def test_a_zero_with_its_exponent_before_a_currency_sign_or_a_minus_is_0():
+    """A number is read without spaces and currency signs, with its minus first: 0e5 €, 0e5- and
+    0e1 1 are 0, and the digits of their exponent are none of the number's. They were "too close to
+    0 for a decimal number"; 1e-400 € still is. With the number as the step read it (plain), a 0
+    takes no query."""
+    texts = ["0e5 €", "0e5€", "0e5$", "0e-5 €", "0,0e5 €", "0e5-", "0E5-", "0e5 -", "0e1 1", "1e-400 €", "1e-400-", "0e5"]
+    numbers = pl.Series([0.0] * 5 + [-0.0] * 3 + [0.0, 0.0, -0.0, 0.0])
+    assert ranges.floats_outside(pl.Series(texts), numbers).to_list() == [False] * 9 + [True, True, False]
+    for text, number in zip(texts[:9], numbers, strict=False):
+        assert ranges.typed_float_problem(text, number, "Net") is None
+    assert ranges.typed_float_problem("1e-400 €", 0.0, "Net") == (
+        "'1e-400 €' is too close to 0 for a decimal number (column 'Net'): a value other than 0 needs to be at least "
+        "2.2250738585072014e-308"
+    )
+    assert ranges.typed_float_problem("0e5 €", 0.0, "Net", plain="0e5") is None
+    assert ranges.typed_float_problem("1e-400 €", 0.0, "Net", plain="1e-400").startswith("'1e-400 €' is too close")
+
+
 def test_digits_of_a_decimal_number():
     assert ranges.typed_digits_problem("123456789012345", 123456789012345.0, "Net", ".") is None  # 15 digits
     assert ranges.typed_digits_problem("0,1", 0.1, "Net", ",") is None

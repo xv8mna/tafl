@@ -947,7 +947,7 @@ def _number_in_range(text: str, number: float | None, dtype: pl.DataType, plain:
     column.) ``plain``: the number as the step read it (see ``_numbers``), else None."""
     if number is None or not dtype.is_float():  # a whole-number column takes only whole numbers (else it becomes text)
         return
-    problem = ranges.typed_float_problem(text, number, None)
+    problem = ranges.typed_float_problem(text.strip(), number, None, plain=plain)  # as the number was read (_numbers)
     if problem is None and dtype == pl.Float64:
         problem = ranges.typed_digits_problem(text, number, None, plain=plain)
     if problem is not None:

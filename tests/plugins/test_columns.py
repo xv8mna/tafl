@@ -488,6 +488,22 @@ def test_a_whole_number_with_an_exponent_beyond_2_to_the_53_says_why_it_fails(ac
     assert ctx.warnings == ["T: 2 value(s) could not be converted to Whole number, e.g. 'x', 'inf' (now empty)"]
 
 
+def test_a_zero_with_its_exponent_before_a_currency_sign_becomes_0(act, monkeypatch):
+    """0e5 €, 0e5- and 0e1 1 are 0, as their numbers are read (without spaces and currency signs);
+    they stopped the step as "too close to 0 for a decimal number". 1e-400 € still stops it. Only
+    such texts are read again: a column of other zeros costs nothing more."""
+    texts = ["0e5 €", "0e5€", "0e5$", "0e-5 €", "0,0e5 €", "0e5-", "0E5-", "0e5 -", "0e1 1", "1,5"]
+    assert change(act, pl.DataFrame({"T": texts}), "T", "number").to_list() == [0.0] * 9 + [1.5]
+    with pytest.raises(ActionError, match="^T: '1e-400 €' is too close to 0 for a decimal number"):
+        change(act, pl.DataFrame({"T": ["1e-400 €", "0e5 €", "1,5"]}), "T", "number")
+    calls = []
+    plain_numbers = dtypes.plain_numbers
+    monkeypatch.setattr(dtypes, "plain_numbers", lambda s, *a: calls.append(s.len()) or plain_numbers(s, *a))
+    zeros = pl.DataFrame({"T": ["0", "-0", "0,0", "0e5", "0,00E-3", "0 €", "1,5"] * 1000})
+    assert change(act, zeros, "T", "number").sum() == 1500 and calls == []
+    assert change(act, pl.DataFrame({"T": ["0e5 €", "0"] * 1000}), "T", "number").sum() == 0 and calls == [1000]
+
+
 def test_decimals_with_more_than_15_digits_to_decimal_numbers_warn(act):
     """Only the whole part of a text counted: 12345678901234,5678 and …5677 both became
     12345678901234.568 without a warning. A whole number keeps no decimal places, so only Text is
