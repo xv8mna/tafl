@@ -469,6 +469,37 @@ def test_fill_takes_values_next_to_the_largest_of_exact_decimals(act, dtype, lar
             act("rows.fill", df, {"columns": ["V"], "method": "value", "value": "0,5"})
 
 
+@pytest.mark.parametrize(
+    ("dtype", "text"),
+    [(pl.Decimal(38, 38), "0." + "9" * 38 + "5"), (pl.Decimal(38, 0), "9" * 38 + ".5"), (pl.Decimal(38, 2), "9" * 36 + ".995")],
+    ids=["38,38", "38,0", "38,2"],
+)
+def test_a_value_that_rounds_to_one_digit_more_than_exact_decimals_hold_is_none_of_them(act, dtype, text):
+    """With the column's decimal places, these values would round up to 39 digits: they are no value
+    of the column, and Replace makes it text, with a warning, as for any value with more digits."""
+    df = pl.DataFrame({"V": pl.Series([Decimal(0), None], dtype=dtype)})
+    for pair in ({"find": text, "replace": "0"}, {"find": "0", "replace": text}):
+        column, warnings = _replaced(act, df, pair)
+        assert column.dtype == pl.String
+        assert warnings == [f"'V' was converted to text because '{text}' has more digits than the column's exact decimals hold"]
+
+
+@pytest.mark.parametrize(
+    ("dtype", "beyond"), [(pl.Decimal(38, 38), ["1", "-1"]), (pl.Decimal(38, 0), ["1e38"]), (pl.Decimal(38, 2), ["1e36", "-1e36"])],
+    ids=["38,38", "38,0", "38,2"],
+)
+def test_is_one_of_finds_no_value_that_exact_decimals_cant_hold(act, dtype, beyond):
+    """10^(38 - decimal places) is one digit more than the column holds: no cell has it."""
+    df = pl.DataFrame({"V": pl.Series([Decimal(0), None], dtype=dtype)})
+    for value in beyond:
+        conditions = [{"column": "V", "operator": "in", "value": f"{value}; 0"}]
+        assert act("rows.filter", df, {"conditions": conditions}).height == 1  # the 0
+        conditions = [{"column": "V", "operator": "in", "value": value}]
+        assert act("rows.filter", df, {"conditions": conditions}).height == 0
+        conditions = [{"column": "V", "operator": "not_in", "value": value}]
+        assert act("rows.filter", df, {"conditions": conditions}).height == 2
+
+
 def test_the_list_covers_the_kinds_of_typed_numbers():
     """Each kind of typed number is in the list, and the file has a result for each of them."""
     golden = json.loads(GOLDEN.read_text(encoding="ascii"))["results"]
