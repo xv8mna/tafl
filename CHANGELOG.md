@@ -294,14 +294,14 @@ change results too, where those of 0.7.0 were wrong.
   every mode, also those beyond 64 bits (2^63 from a column of unsigned 64-bit numbers), which
   0.7.0 refused.
 - **Export to database** (SQL Server), a `sql_variant` column: **Add the rows** and the replace modes
-  write each value as a value of its own type, as **Update** and **Upsert** did: exact decimals and
-  dates (before, **Add the rows** and the replace modes stopped with the driver's words), date-times
-  with their fractions of a second (before, whole seconds), and small whole numbers as `int`
-  (before, `bigint`). Binary values go into it in every mode; before, **Update** and **Upsert**
-  refused them. Texts for `geography`, `geometry` and `hierarchyid` columns are read by SQL Server
-  in every mode, and a text that is none stops the export; before, **Add the rows** and the replace
-  modes refused valid texts such as `POINT(1 2)` and `/1/`, and wrote `/` for the text `x` in a
-  `hierarchyid` column.
+  write each value as a value of its own type, as **Update the rows with the same key values** and
+  **Update the rows with the same key values, add the others** did: exact decimals and dates
+  (before, **Add the rows** and the replace modes stopped with the driver's words), date-times with
+  their fractions of a second (before, whole seconds), and small whole numbers as `int` (before,
+  `bigint`). Binary values go into it in every mode; before, these two modes refused them. Texts for
+  `geography`, `geometry` and `hierarchyid` columns are read by SQL Server in every mode, and a text
+  that is none stops the export; before, **Add the rows** and the replace modes refused valid texts
+  such as `POINT(1 2)` and `/1/`, and wrote `/` for the text `x` in a `hierarchyid` column.
 - **Run SQL command** (SQL Server): the step's transaction is checked after each batch, also after
   a batch that ends with `RETURN`. `COMMIT; RETURN` stops the step with the message of a `COMMIT`,
   as it does without `RETURN`, and `ROLLBACK; RETURN` with that of a `ROLLBACK`; the batches after
@@ -517,10 +517,11 @@ database** version 4.
   2026-01-02)." Before, the driver's text named no column: a text about the TDS protocol, or one in
   the language of Windows. Binary values of other than 16 bytes for a `uniqueidentifier` column stop
   too. A value that SQL Server can't read as `geography`, `geometry` or `hierarchyid` names its
-  column and type, also as a `hierarchyid` key of **Delete** or **Replace the rows with the same key
-  values**, followed by SQL Server's own words about the value; a text of SQL Server's .NET routines
-  in the language of Windows is left out. For numbers of 10^38 or more, the advice names a type that
-  holds them, and a long decimal number shows with an exponent, `1E+308`.
+  column and type, also as a `hierarchyid` key of **Delete the rows with the same key values** or
+  **Replace the rows with the same key values**, followed by SQL Server's own words about the value;
+  a text of SQL Server's .NET routines in the language of Windows is left out. For numbers of 10^38
+  or more, the advice names a type that holds them, and a long decimal number shows with an
+  exponent, `1E+308`.
 - **Run SQL command** (SQL Server): a statement that fails after a `COMMIT` of the step's
   transaction says what is stored: what the command changed up to the `COMMIT`, and what the
   statements after it changed, except in a transaction that they began and didn't commit, which is
