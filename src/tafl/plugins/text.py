@@ -784,6 +784,7 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
     if not (dtype.is_numeric() or dtype in (pl.Date, pl.Datetime, pl.Boolean)):
         return None
     pairs = list(pairs)
+    read = {} if read is None else read  # also for _number_in_range: the number of each text as it was read
     numbers = _numbers([text for pair in pairs for text in pair], dtype, read) if dtype.is_numeric() else {}
     days, stamps, booleans = ({}, {}, {}) if dtype.is_numeric() else readings or _readings(pairs, dtype)  # all at once too
     result = []
@@ -795,7 +796,7 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
                 continue
             if dtype.is_numeric():  # read above, all at once
                 value = numbers[text]
-                _number_in_range(text, value, dtype)
+                _number_in_range(text, value, dtype, read[text][2])
             elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
                 day = _spaced(text.strip())
                 value = None if ":" in day and _time_of_day(day, stamps) else days[day]
@@ -937,17 +938,17 @@ def _widened(values: pl.Series, name: str, pairs, typed, read: dict) -> pl.DataT
     return wider
 
 
-def _number_in_range(text: str, number: float | None, dtype: pl.DataType) -> None:
+def _number_in_range(text: str, number: float | None, dtype: pl.DataType, plain: str | None = None) -> None:
     """A number typed for a column, read as the decimal number ``number``: beyond decimal numbers
     it stops the step (1e400 would be infinite; a column of whole numbers takes only whole
     numbers); for a column of decimal numbers also when they don't keep its digits: Find
     would find other cells, Replace with write another value. (``_typed_pairs``' caller names the
-    column.)"""
+    column.) ``plain``: the number as the step read it (see ``_numbers``), else None."""
     if number is None or not dtype.is_float():  # a whole-number column takes only whole numbers (else it becomes text)
         return
     problem = ranges.typed_float_problem(text, number, None)
     if problem is None and dtype == pl.Float64:
-        problem = ranges.typed_digits_problem(text, number, None)
+        problem = ranges.typed_digits_problem(text, number, None, plain=plain)
     if problem is not None:
         raise ranges.OutsideRange(problem)
 

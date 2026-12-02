@@ -452,6 +452,12 @@ def typed_moment_problem(text: str, zone: str, moment: int, column: str | None =
 # --- decimal numbers ---------------------------------------------------------------------------------
 
 
+# The exponent at the end of a number's text: the digits before it are the number's own. Python reads it with
+# re.ASCII, so that its \s takes fewer characters than the query's (without it, also \x1c to \x1f): an exponent
+# that Python finds, the query finds too.
+_EXPONENT = re.compile(r"[eE][+-]?[0-9]+\s*$", re.ASCII)
+
+
 def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     """For numbers read from text: True where the decimal number of a text written with digits
     is infinite (beyond 1.7976931348623157e308), or nearer to 0 than 2.2250738585072014e-308 while
@@ -464,7 +470,7 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     if not rows.len():
         return outside
     frame = pl.DataFrame([texts.alias("text").cast(pl.String).gather(rows), numbers.gather(rows)])
-    mantissa = pl.col("text").str.replace(r"[eE][+-]?[0-9]+\s*$", "")
+    mantissa = pl.col("text").str.replace(_EXPONENT.pattern, "")
     big = pl.col("number").is_infinite() & pl.col("text").str.contains("[0-9]")
     small = (pl.col("number").abs() < FLOAT_SMALLEST) & mantissa.str.contains("[1-9]")
     return outside.scatter(rows, frame.select((big | small).fill_null(False)).to_series())
@@ -472,10 +478,17 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
 
 def typed_float_problem(text: str, number: float | None, column: str | None) -> str | None:
     """For one number typed in a setting (``number``: its decimal number) for the column
-    ``column`` (None: no column): the message when it is beyond decimal numbers, else None."""
-    if number is None:
+    ``column`` (None: no column): the message when it is beyond decimal numbers, else None.
+    Only a number that its decimal number can't hold (1e400, 1e-400, 4e-320) needs the rules of
+    ``floats_outside`` (a query): the others are told by their decimal number and their digits in
+    Python, as those rules tell them. A step can read thousands of values: 0 took a query each."""
+    if number is None or number != number:  # no number; nan is what it says
         return None
-    if number == number and FLOAT_SMALLEST <= abs(number) < float("inf"):  # by far the most: no text to look at
+    if FLOAT_SMALLEST <= abs(number) < float("inf"):  # by far the most
+        return None
+    if number == 0 and not re.search("[1-9]", _EXPONENT.sub("", text, count=1)):  # 0, -0, 0,00, 0e5 (not 1e-400)
+        return None
+    if abs(number) == float("inf") and not re.search("[0-9]", text):  # the words inf and infinity
         return None
     if not floats_outside(pl.Series([text]), pl.Series([number], dtype=pl.Float64))[0]:
         return None
@@ -495,18 +508,23 @@ def float_problem(text: str, number: float, column: str | None, count: int = 1) 
     )
 
 
-def typed_digits_problem(text: str, number: float | None, column: str | None, decimal: str | None = None) -> str | None:
+def typed_digits_problem(
+    text: str, number: float | None, column: str | None, decimal: str | None = None, plain: str | None = None
+) -> str | None:
     """For one number typed in a setting that is compared with (or written into) the column
     ``column`` of decimal numbers (None: a value of its own): the message when its decimal number
     ``number`` doesn't keep its digits (a decimal number keeps about 15), else None. ``decimal``:
-    its decimal separator (None: as ``dtypes.decimal_separator`` reads it, only when needed)."""
+    its decimal separator (None: as ``dtypes.decimal_separator`` reads it, only when needed).
+    ``plain``: the number as ``dtypes.parse_typed_numbers`` read it with the other values of a step;
+    None: it is read here, a query for each value (4,000 numbers of 16 digits took 9 s)."""
     from .dtypes import decimal_separator, plain_numbers, text_expr
 
     if number is None or number != number or abs(number) == float("inf"):
         return None
     if sum(character.isdigit() for character in text) <= 15:  # a decimal number keeps up to 15 digits
         return None
-    plain = plain_numbers(pl.Series([text.strip()]), decimal or decimal_separator(text))[0]
+    if plain is None:
+        plain = plain_numbers(pl.Series([text.strip()]), decimal or decimal_separator(text))[0]
     try:  # the digits as typed, and those of the shortest text of its decimal number (1.7976931348623157e308 keeps them)
         if plain is None or Decimal(plain) == Decimal(repr(number)):
             return None

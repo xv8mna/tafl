@@ -281,6 +281,43 @@ def test_what_typed_values_would_be_is_read_once_for_categories_and_across_calcu
     assert len(rows_plugin._KINDS) == rows_plugin._KINDS_KEPT and "x4999" in rows_plugin._KINDS
 
 
+def test_values_at_the_limits_of_decimal_numbers_take_no_query_each(act, monkeypatch):
+    """0 in each of its forms (-0, 0,0, 0e5), the words inf and nan, and numbers of more digits than
+    a decimal number keeps for sure (1234567890123456) are checked for a column of decimal numbers
+    without a query for each value: 4,000 of them in Filter rows, Fill empty values or Replace took
+    3 to 10 s. Only a value that its decimal number doesn't hold takes one, and it still stops the
+    step: 1e-400 (it becomes 0), 9007199254740993 (it becomes 9007199254740992)."""
+    queries = []
+    select = pl.DataFrame.select
+    monkeypatch.setattr(pl.DataFrame, "select", lambda self, *a, **k: queries.append(1) or select(self, *a, **k))
+    limits = ["0", "-0", "+0", "0,0", "0.00", "0e5", "-0E-5", " 0 ", "inf", "-Infinity", "nan"]
+    values = [limits[k % len(limits)] if k % 2 else str(1234567890123456 + k) for k in range(1000)]
+    one = pl.DataFrame({"V": [0.0, 1234567890123456.0, 1.5]})
+    wide = pl.DataFrame({f"c{k}": pl.Series([None, 1.5], dtype=pl.Float64) for k in range(1000)})
+    steps = [
+        ("rows.filter", one, {"conditions": [{"column": "V", "operator": "=", "value": v} for v in values], "match": "any"}),
+        ("rows.filter", one, {"conditions": [{"column": "V", "operator": "in", "value": "; ".join(values)}]}),
+        ("rows.fill", wide, {"columns": wide.columns, "method": "value", "value": "-0e5"}),
+        ("rows.fill", wide, {"columns": wide.columns, "method": "value", "value": "1234567890123456"}),
+        ("text.replace", one, {"columns": ["V"], "match": "whole", "replacements": [{"find": v, "replace": "7"} for v in values]}),
+        ("text.replace", one, {"columns": ["V"], "match": "whole", "replacements": [{"find": "1,5", "replace": v} for v in values]}),
+    ]
+    results = []
+    for action, df, params in steps:
+        queries.clear()
+        results.append(act(action, df, params).row(0)[:2])
+        assert len(queries) < 10, action  # a few for the step, none for each value
+    assert results == [(0.0,), (0.0,), (-0.0, -0.0), (1234567890123456.0,) * 2, (7.0,), (0.0,)]
+    for text, message in (("-1e-400", "too close to 0"), ("9007199254740993", "more digits than a decimal number keeps")):
+        for action, df, params in (
+            ("rows.filter", one, {"conditions": [{"column": "V", "operator": "=", "value": text}]}),
+            ("rows.fill", wide, {"columns": ["c0"], "method": "value", "value": text}),
+            ("text.replace", one, {"columns": ["V"], "match": "whole", "replacements": [{"find": text, "replace": "7"}]}),
+        ):
+            with pytest.raises(ActionError, match=message):
+                act(action, df, params)
+
+
 def test_the_list_covers_the_kinds_of_typed_numbers():
     """Each kind of typed number is in the list, and the file has a result for each of them."""
     golden = json.loads(GOLDEN.read_text(encoding="ascii"))["results"]

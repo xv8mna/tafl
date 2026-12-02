@@ -608,7 +608,8 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
     if value is _TOO_LONG:  # the same: a number of more digits than Tafl takes in, read before they were written
         raise ranges.OutsideRange(ranges.typed_too_long(text, column))
     if dtype.is_float():  # the decimal number is the value (a whole-number column compares the digits: see _condition)
-        _number_in_range(text.strip(), value, dtype, column)
+        plain = None if typed is None else typed.get(("plain", text.strip()))  # as _read_numbers read it
+        _number_in_range(text.strip(), value, dtype, column, plain)
     return value
 
 
@@ -904,13 +905,14 @@ def _bytes(text: str, column: str) -> bytes:
     return bytes.fromhex(written.group(1))
 
 
-def _number_in_range(text: str, number: float, dtype: pl.DataType, column: str) -> None:
+def _number_in_range(text: str, number: float, dtype: pl.DataType, column: str, plain: str | None = None) -> None:
     """A number typed for a column, read as the decimal number ``number``: beyond decimal numbers
     it stops the step (1e400 would be infinite); for a column of decimal numbers also when they
-    don't keep its digits, which would compare with other rows or fill in another value."""
+    don't keep its digits, which would compare with other rows or fill in another value. ``plain``:
+    the number as the step read it (see ``_read_numbers``), else None."""
     problem = ranges.typed_float_problem(text, number, column)
     if problem is None and dtype == pl.Float64:
-        problem = ranges.typed_digits_problem(text, number, column)
+        problem = ranges.typed_digits_problem(text, number, column, plain=plain)
     if problem is not None:
         raise ranges.OutsideRange(problem)
 
