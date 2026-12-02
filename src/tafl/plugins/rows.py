@@ -590,8 +590,8 @@ def _too_long_with(values: pl.Series, value: Decimal) -> Decimal | None:
     places of ``value`` too (123.45 with 37 decimal places has 40 digits), or None."""
     places = max(values.dtype.scale, -value.as_tuple().exponent)
     extremes = [v for v in (values.min(), values.max()) if v is not None]
-    longest = max(extremes, key=abs, default=None)
-    return longest if longest is not None and abs(longest) >= Decimal(1).scaleb(_DECIMAL_DIGITS - places) else None
+    longest = max(extremes, key=Decimal.copy_abs, default=None)  # exact: abs() rounds to 28 digits (38 nines to 1E+38)
+    return longest if longest is not None and longest.copy_abs() >= Decimal(1).scaleb(_DECIMAL_DIGITS - places) else None
 
 
 def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None) -> Any:

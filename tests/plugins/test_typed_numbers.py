@@ -419,6 +419,34 @@ def test_exact_decimals_keep_their_digits_and_zero_fits_every_column(act):
     assert act("rows.fill", df, {"columns": ["V"], "method": "value", "value": "0e-39"})["V"][3] == 0
 
 
+@pytest.mark.parametrize(
+    ("dtype", "largest", "too_long"),
+    [
+        (pl.Decimal(38, 0), Decimal("9" * 38), "0,5"),
+        (pl.Decimal(38, 2), Decimal("9" * 36 + ".99"), "0,001"),
+        (pl.Decimal(38, 38), Decimal("-0." + "9" * 38), "7"),
+    ],
+    ids=["38,0", "38,2", "38,38"],
+)
+def test_fill_takes_values_next_to_the_largest_of_exact_decimals(act, dtype, largest, too_long):
+    """A column with a value of all the digits of its type (38 nines) took no value in Fill empty
+    values, not even 0: "'0' has too many decimal places for the values of column 'V'" (the value was
+    rounded to 28 digits, to 10^38). The column keeps its type; a value with more decimal places than
+    the column's values leave room for still stops the step."""
+    df = pl.DataFrame({"V": pl.Series([largest, None], dtype=dtype)})
+    for text in ("0", "7", "0e-39"):
+        if text == "7" and dtype.scale == 38:  # no room for a digit before the decimal point
+            continue
+        filled = act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})["V"]
+        assert filled.dtype == dtype and filled.to_list() == [largest, Decimal(text)]
+    with pytest.raises(ActionError, match=f"^'{too_long}' has too (many decimal places for the values of|many digits for) column 'V'"):
+        act("rows.fill", df, {"columns": ["V"], "method": "value", "value": too_long})
+    if dtype.scale == 0:  # rounded to 28 digits, -(10^37 - 1) and 10^37 are as long: the one that is too long is named
+        df = pl.DataFrame({"V": pl.Series([-(10**37 - 1), 10**37, None], dtype=pl.Decimal(38, 0))})
+        with pytest.raises(ActionError, match=rf"^'0,5' has too many decimal places .* \(e.g. 1{'0' * 37}\)"):
+            act("rows.fill", df, {"columns": ["V"], "method": "value", "value": "0,5"})
+
+
 def test_the_list_covers_the_kinds_of_typed_numbers():
     """Each kind of typed number is in the list, and the file has a result for each of them."""
     golden = json.loads(GOLDEN.read_text(encoding="ascii"))["results"]
