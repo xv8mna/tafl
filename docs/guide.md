@@ -489,7 +489,9 @@ A step that is turned off is dimmed and says "off": the data passes it unchanged
 off to see what the table looks like without it, instead of deleting it. **Step is on** at the
 top of the step's settings does the same. A step or a table that a project file stores as neither
 on nor off ("Step is on: "maybe" is not true or false", see [Common messages](#common-messages))
-offers both **Turn on** and **Turn off** in its menus, also on the map.
+offers both entries in its menus: **Turn on** and **Turn off** in the steps panel, **Turn table
+on** and **Turn table off** in the tables panel and on the map, **Turn step on** and **Turn step
+off** for a step on the map.
 
 **Note (shown in the step list)**, under the settings, is a comment of yours. The step list
 shows it after the summary, for example "Keep rows where Status does not equal storniert —
@@ -1045,7 +1047,9 @@ More about typed values, the same in **Fill empty values** and **Replace**:
 - A date-time on a column of dates stops the step when it has a time of day: "'2025-01-01 08:30'
   has a time of day, but column 'Day' holds dates: use the date alone, or make the column
   date-times first (Change type / format)". Midnight is the date. A date-time parameter such as
-  `{Now}` stops there too: use one with a date, such as `=TODAY()`.
+  `{Now}` stops there too: use one with a date, such as `=TODAY()`. In **Replace**, a date-time with
+  a time of day or with `Z` or an offset is no date on a column of dates: the column becomes text,
+  with a warning.
 - A number for a column of decimal numbers with more digits than a decimal number keeps, such as
   `12345678901234567`, stops the step, as it would find other rows: a decimal number keeps about
   15 digits. So does a number beyond the decimal numbers, such as `1e400`.
@@ -1217,7 +1221,7 @@ hh:mm:ss". Columns of lists and records can't become text.
   with a part of a date or a time zone stops the step: a time has none.
 - Fractions of a second are written with `.000`, `.000000` or `.000000000`, or with a comma, `,000`,
   as Excel writes milliseconds with a decimal comma: `hh:mm:ss,000` gives `08:30:15,250`. Other
-  numbers of digits stop the step for times.
+  numbers of digits, such as `,00` or `.0`, stop the step.
 - Letters that are no codes stop the step, such as the codes of another language (`TT.MM.JJJJ`) or
   a word (`hh:mm Uhr`): "When: the format 'TT.MM.JJJJ' has letters that are no codes: T, J. Use
   codes such as dd.mm.yyyy hh:mm:ss, and put other text in quotes ("Uhr")". Write other text in
@@ -1438,7 +1442,8 @@ parameter alone, such as `{Now}`, is the moment that it holds, as in **Filter ro
 - In a column of whole numbers, a typed whole number is read by the column's type, with all its
   digits. A **Replace with** that the type can't hold, such as 300 in a column of 0 to 255, gives
   the column the wider type that **Fill empty values** gives it. A number with decimal places, such
-  as `1,5`, is no whole number: the column becomes text, with a warning.
+  as `1,5`, is no whole number: the column becomes text, with a warning. So does a whole number
+  beyond the decimal numbers, such as `1e400`.
 - In a column of date-times, a **Find** with more digits than the column holds finds no cell, and
   a **Replace with** with such digits, such as `{Now}` in a column of milliseconds, makes the
   column's unit finer, as **Fill empty values** does, so that the new value keeps its digits.
@@ -1615,12 +1620,13 @@ programs write decimal numbers, first make the text column a decimal number with
 **Change type / format**: then the keys are compared as numbers. Whole numbers or exact decimals
 against decimal numbers are compared as decimal numbers, which keep about 15 digits: when a key has
 more, the step stops, as `9007199254740993` would match `9007199254740992`; make both keys whole
-numbers, or both text. A date-time is compared as `2025-12-31 08:30:00`, with fractions of a second
-only when it has some, and with a time zone as its local time. A date, or a date-time without a time
-zone, against a date-time with a time zone is compared with the local time of that zone, as the grid
-shows it; keys in nanoseconds are compared in nanoseconds. Lists and records match only keys of
-exactly their own type: against another key, also a record with other fields, the step stops. *Keep
-rows without a match* finds missing master data, for example orders of unknown customers.
+numbers (for a key with decimal places, such as `12345678901234567.25`: both text), or both text. A
+date-time is compared as `2025-12-31 08:30:00`, with fractions of a second only when it has some,
+and with a time zone as its local time. A date, or a date-time without a time zone, against a
+date-time with a time zone is compared with the local time of that zone, as the grid shows it; keys
+in nanoseconds are compared in nanoseconds. Lists and records match only keys of exactly their own
+type: against another key, also a record with other fields, the step stops. *Keep rows without a
+match* finds missing master data, for example orders of unknown customers.
 
 ### Export: files and databases
 
@@ -2123,9 +2129,11 @@ digits in formulas, SQL and texts. A date-time with an offset, such as `2026-10-
 that moment in the local time of this PC, as `NOW()` is. A date-time parameter keeps at most 6
 digits after the seconds. A value outside the ranges that Tafl takes in gives the parameter an
 error, which **Value now** shows, and a step that uses it stops: a date-time with more digits after
-the seconds, a date or date-time outside the years 1 to 9999 (also from a formula), and a number
-beyond the decimal numbers (`1e400`) or with more than 1,000 digits before or after the decimal
-point ([chapter 15](#15-tafls-ranges-and-known-limits)).
+the seconds, a date or date-time from a formula outside the years 1 to 9999, a fixed date-time with
+an offset whose local time is outside them, and a number beyond the decimal numbers (`1.0e400`) or
+with more than 1,000 digits before or after the decimal point
+([chapter 15](#15-tafls-ranges-and-known-limits)). A fixed value such as `10000-01-01` is no date
+but a text, as `31.03.2026` is.
 
 A value that starts with `=` is a formula ([chapter 5](#5-formulas)), without columns: it can use
 the parameters above it as `{Day}`. **↑** and **↓** change the order.
@@ -3392,10 +3400,23 @@ These limits are known. Each one says what happens, and what to do where there i
 
 **Dates and times**
 
-- Polars, which works out the local times that the grid shows, knows the clock changes of a time
-  zone only up to the year 2099. From 2100 on, a local time in summer is one hour off: 12:00 in UTC
-  on 1 July 2100 shows as 13:00 in Berlin, not 14:00. Formulas know the summer time of those years.
-  No check can find such values.
+- Polars, which works out the local times that the grid shows, has its own copy of the rules of the
+  time zones, older than the current rules, which Python's time-zone data has. Where a zone's rules
+  changed after that copy, Polars' local times are one hour off: in America/Vancouver,
+  America/Edmonton, America/Inuvik, America/Yellowknife, Canada/Pacific and Canada/Mountain from 1
+  November 2026 on, each year from early November to mid-March, when the older rules turn the clocks
+  back, and in Africa/Casablanca and Africa/El_Aaiun from 20 September 2026 on, nearly all year. In
+  these zones the grid shows another local time than formulas (DuckDB), which know the current
+  rules: 12:00 in UTC on 1 January 2027 shows as 04:00 for Vancouver, while a formula gives 05:00
+  (Edmonton 05:00 and 06:00, Casablanca 13:00 and 12:00). In America/Winnipeg, America/Rainy_River
+  and Canada/Central, formulas have the older rules too: the grid and formulas agree, and both are
+  one hour off in the same months as Vancouver. The grid, the filter cards, **Change type / format**
+  and the exports use Polars' local time, formulas DuckDB's; the moments themselves, the values in
+  UTC, are right.
+- Polars also knows the clock changes of a time zone only up to the year 2099. From 2100 on, a local
+  time in summer is one hour off: 12:00 in UTC on 1 July 2100 shows as 13:00 in Berlin, not 14:00
+  (south of the equator, a local time in winter: 23:00 in Sydney, not 22:00). Formulas know the
+  summer time of those years. No check can find such values.
 - A date-time typed in quotes in a formula is read in this PC's time zone
   ([Writing a formula](#writing-a-formula)). The warning about it doesn't come for a text after `DATE`
   or `TIMESTAMP`, and it can come for a text that is meant for another column of the formula.
@@ -3412,9 +3433,9 @@ These limits are known. Each one says what happens, and what to do where there i
 - **Import Parquet files**: a column whose time zone is an offset of minutes (`+05:30`) stops the
   step with a plain message, but a console that runs the project shows a technical crash text above
   it.
-- With Python 3.12 (a source install), a date-time written with a fraction of a minute,
-  `2026-10-25T02:30.5`, is read as 02:30:00.5; with Python 3.14, which the download has, it stays
-  text.
+- With Python 3.12 (a source install), a fixed parameter written with a fraction of a minute,
+  `2026-10-25T02:30.5`, is the date-time 02:30:00.5; with Python 3.14, which the download has, it
+  stays text.
 
 **Numbers**
 
@@ -3422,8 +3443,9 @@ These limits are known. Each one says what happens, and what to do where there i
   decimal numbers matches 12345678901234568 without a message, and so does a fixed parameter with
   that many digits in a formula. **Filter rows** stops for such a typed value. Keep such long numbers
   in a column of text, and compare them as texts.
-- A window sum of whole numbers of 128 bits or of exact decimals of 38 digits, such as
-  `SUM([Big]) OVER ()`, can wrap around beyond 10^38 without a message (a fault of DuckDB).
+- A sum of whole numbers of 128 bits or of exact decimals of 38 digits, such as
+  `SUM([Big]) OVER ()`, stops with "the result needs more than 38 digits, …" when its running total
+  passes about 1.7·10^38, also where the final total would fit.
 - A `CAST` beyond the range of its type keeps DuckDB's words, such as "Type INT64 with value …
   out of range for the destination type INT32". Some other formula messages keep DuckDB's words
   too, where Tafl can't tell for sure which value fails.
@@ -3464,8 +3486,15 @@ These limits are known. Each one says what happens, and what to do where there i
 - **Export to database** (SQL Server) by keys with 7 digits of a second (`datetime2(7)`, `time(7)`,
   `datetimeoffset(7)`) can't use the table's index: 1,000 rows into a table of 2 million rows take
   1.4 to 2 seconds.
-- A decimal number one or two last digits away from the limit of a `decimal`, `money` or `smallmoney`
-  column passes Tafl's check and stops the export with SQL Server's message, which names no column.
+- A decimal number right below the rounding limit of a `decimal` or `smallmoney` column, such as
+  -214748.36484999998 for a `smallmoney` column or 0.9994999999999999 for a `decimal(3,3)`, passes
+  Tafl's check, which reads it by its shortest text, but SQL Server rounds it up: the export stops
+  with a message of SQL Server or its driver, which names no column. A value at the limit itself,
+  such as -214748.36485, gets Tafl's message.
+- **Export to database** (SQL Server) with a key column of `geography` or `geometry`: such columns
+  can't be keys. **Delete** and **Replace the rows with the same key values** by them stop with SQL
+  Server's own message, such as "Invalid operator for data type. Operator equals equal to, type
+  equals geography.", also for a valid value.
 - A binary value that is no `hierarchyid` is written into such a column without a message, and the
   next import of that table stops. Binary values for an `image` column stop **Add the rows** with a
   message of the driver about memory; **Update the rows with the same key values, add the others**
@@ -3521,7 +3550,10 @@ form; a program that a plugin starts loses its error output after the run; bytes
 output that are no UTF-8 change on their way through `tafl.exe run`; a thread of a plugin that writes
 to the error output while Python ends can end the program with an error code; `tafl.exe catalog
 --json` can lose or garble what a plugin writes after the JSON; and the summary of a step can show
-the ids of tables in a plugin's list rows instead of their names.
+the ids of tables in a plugin's list rows instead of their names. In a plugin's column of 32-bit
+decimal numbers (**Import Parquet files** makes them 64-bit), a typed value is not checked against
+the range of the column: **Fill empty values** and **Replace** write `3.5e38` as infinity, `1e-46`
+as 0 and `16777217` as 16777216, without a message.
 
 ## Keyboard shortcuts
 
