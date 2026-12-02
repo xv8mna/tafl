@@ -27,38 +27,38 @@ change results too, where those of 0.7.0 were wrong.
   them to 0001-01-01 and 9999-12-31". A date-time with a time zone counts by its moment in UTC and
   by its local time: 9999-12-31 20:00 in UTC is 10000-01-01 05:00 in Tokyo. The new setting cuts
   dates and exact decimals instead (see **Tafl's ranges** below). Before, such dates and time spans
-  came in, and a later step or the grid stopped with a technical message; exact decimals of more
-  than 38 digits became text, with a warning. Whole numbers of more than 38 digits, which a 128-bit
-  column of a Parquet file can hold, stop also with the cut. Date-times in nanoseconds on
-  1677-09-21 or 2262-04-11 become microseconds when no digit is lost; with digits below a
-  microsecond, the step stops.
+  came in: the grid stopped with a technical message, and later steps stopped too, or wrote texts
+  such as `01.01.+10000`; exact decimals of more than 38 digits became text, with a warning. Whole
+  numbers of more than 38 digits, which a 128-bit column of a Parquet file can hold, stop also with
+  the cut. Date-times in nanoseconds on 1677-09-21 or 2262-04-11 become microseconds when no digit
+  is lost; with digits below a microsecond, the step stops.
 - **All imports**, also of CSV and Excel files: a column name with a control character other than
   a tab or a line break, or with more than 1,000 characters, stops the import: "Column 1 (“A␀B”)
   can't be used: it holds the control character U+0000, and a column's name can hold no control
-  characters other than tabs and line breaks". Before, such a column came in, and with U+0000 in
-  its name every later formula ended with a technical crash.
+  characters other than tabs and line breaks". Before, such a column came in, and with U+0000 in its
+  name a formula that used it ended with a technical crash.
 - **Import CSV / text files** and **Import from database** (*Detect numbers and dates*): a column
   with a date of the year 0 stays text, with a warning: "Day stays text: its dates are outside the
   years 1 to 9999 that Tafl takes in, e.g. '0000-12-31'". Before, it became a column of dates with
   one of the year 0, which later steps couldn't handle. **Import from database** with *Point* or
-  *Comma*: a number so close to 0 that a decimal number makes it 0 (`1e-400`) keeps its column
-  text, with a warning; before, it became 0. A date-time with nanoseconds on 1677-09-21 or
-  2262-04-11 keeps its column in microseconds, with the warning that names the cut digits, as one
-  beyond those years did.
+  *Comma*: a number written with so many zeros after the decimal separator that a decimal number
+  makes it 0 (`0.`, 399 zeros and `1`) keeps its column text, with a warning; before, it became 0. A
+  date-time with nanoseconds on 1677-09-21 or 2262-04-11 keeps its column in microseconds, with the
+  warning that names the cut digits, as one beyond those years did.
 - **Import Excel files**: a column of dates or date-times with a value after 9999-12-31, as a date
   format on a number of 2958466 or more gives (an ID formatted as a date, for example), becomes
   text, with a warning: "Due becomes text: its dates are outside the years 1 to 9999 that Tafl
   takes in, e.g. '10000-01-01'". Before, the column held dates that later steps and the grid
   couldn't show.
 - **Filter rows**, **Fill empty values** and **Replace** in a column of decimal numbers (and
-  **Fill** or **Replace** where a value makes a column of whole numbers decimal numbers): a typed
-  number beyond the decimal numbers stops the step, "'1e400' is too big for a decimal number
-  (column 'Net'): decimal numbers reach up to 1.7976931348623157e+308", and so does one too close
-  to 0 (`1e-400`). Before, they became infinity and 0, without a message. A typed number with more
-  digits than a decimal number keeps stops too: "'12345678901234567' has more digits than a decimal
-  number keeps (about 15), so in column 'Rate' it would be 12345678901234568"; before, it found or
-  wrote 12345678901234568. Columns of whole numbers and exact decimals compare typed numbers
-  exactly, as before.
+  **Fill** where a value makes a column of whole numbers decimal numbers): a typed number beyond the
+  decimal numbers stops the step, "'1e400' is too big for a decimal number (column 'Net'): decimal
+  numbers reach up to 1.7976931348623157e+308", and so does one too close to 0 (`1e-400`). Before,
+  they became infinity and 0, without a message. A typed number with more digits than a decimal
+  number keeps stops too: "'12345678901234567' has more digits than a decimal number keeps (about
+  15), so in column 'Rate' it would be 12345678901234568"; before, it found or wrote
+  12345678901234568. Columns of whole numbers and exact decimals compare typed numbers exactly, as
+  before.
 - **Filter rows**, **Fill empty values** and **Replace**: a typed number with more than 1,000 digits
   before or after the decimal separator, written out, stops the step at once: "'1e999999999' has
   more digits than Tafl takes in (column 'd'): a typed number has at most 1,000 before the decimal
@@ -69,9 +69,10 @@ change results too, where those of 0.7.0 were wrong.
   before its work starts.
 - **Change type / format** to *Decimal number*: a text beyond the decimal numbers (`1e400`), or so
   close to 0 that a decimal number makes it 0 (`1e-400`), stops the step, also with *become empty
-  (with a warning)*. Before, `1e400` became empty with a warning, and `1e-400` became 0 without
-  one. To *Date* or *Date and time*: a date before the year 1 or after 9999, such as
-  `0000-12-31`, stops the step.
+  (with a warning)*. Before, `1e400` became empty with a warning, and `1e-400` became 0, with the
+  warning that it was "rounded". To *Date* or *Date and time*: a date before the year 1, such as
+  `0000-12-31`, stops the step; before, the column got a date of the year 0, which the grid and
+  later steps couldn't show.
 - **Formulas** (**Calculate columns**, **Filter rows by formula** and parameters): a result with a
   date or date-time beyond the years 1 to 9999 stops the formula, and so does a result of whole
   numbers of more than 38 digits; before, the first came in and made the grid or a later step stop
@@ -88,9 +89,9 @@ change results too, where those of 0.7.0 were wrong.
   (about 800 additions in a row, or functions inside each other), stops before its work starts:
   "the formula is nested too deeply: Tafl takes in 800 levels, … Split it into several steps, or
   into several formulas". Before, about 870 levels ended the program on Python 3.12; on Python 3.14,
-  which the download has, such formulas worked. **Calculate columns** takes at most 1,000 formulas:
-  more stop the step before its work starts; before, about 3,700 formulas ran for 28 seconds and
-  then ran out of memory.
+  which the download has, such formulas worked, up to DuckDB's limit of 1,000 levels. **Calculate
+  columns** takes at most 1,000 formulas: more stop the step before its work starts; before, about
+  3,700 formulas ran for 28 seconds and then ran out of memory.
 - **Names of new columns** that a step makes: **Calculate columns**, **Rename columns**, **Pivot**
   (from the values), **Aggregate**, **Unpivot**, **Split column**, **Number rows** and **Merge with
   another table** (a name with the suffix). A name with a control character other than a tab or a
@@ -122,10 +123,11 @@ change results too, where those of 0.7.0 were wrong.
   beyond the years 1 to 9999, from a formula (with a time zone also by its moment in UTC) or as a
   fixed date-time with an offset whose local time is beyond them: "… is outside the years 1 to
   9999 that Tafl takes in" (before, all tables stopped with an error of Python, and `tafl show
-  --set` printed a traceback); DuckDB's infinity and the time 24:00:00 (before, an empty value, or
-  1969-12-31 23:59:59 without a message); and a date-time or time with digits below a microsecond,
-  fixed (`2026-10-25 02:30:00.1234567`, also with a comma, an offset or in the compact form) or
-  from a formula (`TIMESTAMP_NS`, `TIME_NS`): "'2026-10-25 02:30:00.1234567' has digits below a
+  --set` printed a traceback); DuckDB's infinity and the time 24:00:00 (before, an empty value,
+  1969-12-31 23:59:59 or 2262-04-11 23:47:16.854775 without a message, or an error of Python that
+  stopped all parameters); and a date-time or time with digits below a microsecond, fixed
+  (`2026-10-25 02:30:00.1234567`, also with a comma, an offset or in the compact form) or from a
+  formula (`TIMESTAMP_NS`, `TIME_NS`): "'2026-10-25 02:30:00.1234567' has digits below a
   microsecond, which a date-time parameter doesn't keep: write at most 6 digits after the seconds".
   Before, those digits were cut without a message. A step that uses such a parameter stops with its
   error; the other parameters keep their values.
@@ -134,8 +136,8 @@ change results too, where those of 0.7.0 were wrong.
   more than 18 digits doesn't open, with a plain message such as "The project can't be opened: the
   id of table 1 has 4,302 characters (…), and an id can have at most 64". Before, a file with a
   name of 10 million characters took 37 seconds to open, and one with a table id of thousands of
-  digits was said to be damaged. Such a project can't be saved either, and the ids of new tables
-  start again from the lowest free number after 18 digits.
+  digits opened, or, beside a table without an id, was said to be damaged. Such a project can't be
+  saved either, and the ids of new tables start again from the lowest free number after 18 digits.
 - **Project files** with two tables of the same name, also in another case (`Orders` and
   `ORDERS`), don't open, in the window and in `tafl run` (exit code 2): "The project file
   two.tafl can't be opened: the tables “Orders” (t1) and “Orders” (t2) have the same name. Each
@@ -152,11 +154,12 @@ change results too, where those of 0.7.0 were wrong.
 - **Filter rows**, **Fill empty values** and **Replace** (*Whole cell value*): a typed date-time
   with `Z` or an offset, such as `2025-12-31T08:30:00Z` or `2025-12-31 09:30+01:00`, is that moment
   in a column with a time zone. Before, it was "not a date-time", and **Replace** made the column
-  text. In a column without a time zone, or of dates, the step stops: "'2025-12-31T08:30:00Z' has a
-  time zone (Z), but column 'At' has none: use the date and time without it, as the grid shows
-  them"; before, **Replace** made the column text there too. A date-time with a `T` and without
-  seconds, `2025-12-31T08:30`, is a date-time, also with `Z` or an offset; before, it was "not a
-  date-time".
+  text. In a column without a time zone, the step stops: "'2025-12-31T08:30:00Z' has a time zone
+  (Z), but column 'At' has none: use the date and time without it, as the grid shows them"; before,
+  **Replace** made the column text there too. In a column of dates, **Filter rows** and **Fill empty
+  values** stop ("… holds dates: use the date alone"), and **Replace** makes the column text, as
+  before. A date-time with a `T` and without seconds, `2025-12-31T08:30`, is a date-time, also with
+  `Z` or an offset; before, it was "not a date-time".
 - **Replace** (*Whole cell value*) in a column of date-times: a **Find** with more digits than the
   column holds finds no cell, as in **Filter rows**; before, `08:30:00.0005` found 08:30:00 in a
   column of milliseconds. A **Replace with** with such digits, such as `2030-01-01 00:00:00.0005`
@@ -176,7 +179,8 @@ change results too, where those of 0.7.0 were wrong.
   microseconds without a message. From text to *Date and time*, texts with digits below a
   microsecond, such as `2026-01-01 08:30:15.123456789`, become nanoseconds; before, they were cut
   to microseconds without a message. With such digits and a date-time beyond 1677 to 2262, or with
-  digits below a nanosecond, the step stops ("write at most 6 digits after the seconds").
+  digits below a nanosecond, the step stops ("… write at most 6 digits after the seconds", or "… has
+  digits below a nanosecond, which no date-time keeps").
 - **Change type / format** to *Text* of a column of times writes them with the **Format**: `hh:mm`
   gives 08:30, `h:mm AM/PM` 8:30 AM, `hh:mm:ss.000` 08:30:15.250. Before, the format was left out,
   and each time was written as 08:30:15.250. A format with a part of a date (`dd.mm.yyyy`, `%q`), a
@@ -198,9 +202,12 @@ change results too, where those of 0.7.0 were wrong.
 - **Date formats**: `,000` after the seconds, as Excel writes milliseconds with a decimal comma, is
   the fraction of a second (also `,000000` and `,000000000`): **Change type / format** and the CSV
   export write 08:30:15,250 for 08:30:15.250 (before, 08:30:15,000), and **Change type** to *Date
-  and time* reads `31.12.2025 08:30:15,250` with `dd.mm.yyyy hh:mm:ss,000`. A fraction of other
-  digits (`.0`, `,00`) stops the CSV export's date-time format and **Change type** of times, with a
-  plain message; before, a technical message, or `,0` written as it is.
+  and time* reads `31.12.2025 08:30:15,250` with `dd.mm.yyyy hh:mm:ss,000` (before, it became empty,
+  with a warning). In the CSV export's **Date format**, `,000` stops the export: a date has no
+  fractions of a second; before, it was written as it is (`31.12.2025,000`). A fraction of other
+  digits (`.0`, `,00`) stops the CSV export's date-time format and **Change type / format** to
+  *Text* of times and date-times, with a plain message; before, a technical message, or `,0` and
+  `,00` written as they are (`08:30:15,00`).
 - **Filter rows** and **Fill empty values** in a column of binary values: a typed `0x` with hex
   digits, such as `0x00FF`, is those bytes, as the grid and **Change type** to *Text* write them;
   `0x` alone is no bytes. Before, it was the bytes of the text: `= 0x00FF` found no row, and
@@ -233,7 +240,8 @@ change results too, where those of 0.7.0 were wrong.
   gives it for that value: 300 makes a column of 0 to 255 one of 0 to 65,535, -1 one with a sign,
   a number beyond 2^63 one of decimal numbers; the step stops only when the wider type doesn't keep
   every value, with the message of **Fill**. Before, a technical message stopped the step, or the
-  column became text. A typed number with decimal places is no whole number, also when its decimal
+  column became text. A whole number beyond the decimal numbers, such as `1e400`, makes the column
+  text, as before. A typed number with decimal places is no whole number, also when its decimal
   number loses them: `1.00000000000000001`, `4,9999999999999999` and `1e-400` make the column
   text, with the warning that names them. Before, they were read as 1, 5 and 0: they found those
   cells and wrote those values without a message.
@@ -265,7 +273,7 @@ change results too, where those of 0.7.0 were wrong.
   with a message that names the column and advises an `INTEGER` or a `TEXT` column, which keep the
   value: a whole number beyond 2^53 in a `REAL`, `FLOAT` or `DOUBLE` column (2^53 + 1 became
   9007199254740992), an exact decimal with more digits than SQLite keeps in a column of numbers
-  (0.12345678901234567890 became 0.123456789012346), and a whole number beyond 64 bits that a
+  (0.12345678901234567890 became 0.12345678901234568), and a whole number beyond 64 bits that a
   decimal number would change in a `NUMERIC` or `INTEGER` column. The column's declared type
   decides, by SQLite's own rules. Before, SQLite changed such values without a message. Values that
   the column keeps are written as before, and so are keys that only find rows.
@@ -287,11 +295,12 @@ change results too, where those of 0.7.0 were wrong.
   0.7.0 refused.
 - **Export to database** (SQL Server), a `sql_variant` column: **Add the rows** and the replace modes
   write each value as a value of its own type, as **Update** and **Upsert** did: exact decimals and
-  dates (before, **Add the rows** stopped with the driver's words), date-times with their fractions
-  of a second (before, whole seconds), and small whole numbers as `int` (before, `bigint`). Binary
-  values go into it in every mode; before, **Upsert** refused them. Texts for `geography`,
-  `geometry` and `hierarchyid` columns are read by SQL Server in every mode, and a text that is none
-  stops the export; before, **Add the rows** refused some of them and wrote `/` for the text `x` in a
+  dates (before, **Add the rows** and the replace modes stopped with the driver's words), date-times
+  with their fractions of a second (before, whole seconds), and small whole numbers as `int`
+  (before, `bigint`). Binary values go into it in every mode; before, **Update** and **Upsert**
+  refused them. Texts for `geography`, `geometry` and `hierarchyid` columns are read by SQL Server
+  in every mode, and a text that is none stops the export; before, **Add the rows** and the replace
+  modes refused valid texts such as `POINT(1 2)` and `/1/`, and wrote `/` for the text `x` in a
   `hierarchyid` column.
 - **Run SQL command** (SQL Server): the step's transaction is checked after each batch, also after
   a batch that ends with `RETURN`. `COMMIT; RETURN` stops the step with the message of a `COMMIT`,
@@ -374,9 +383,10 @@ database** version 4.
   nanoseconds can't hold (near 1677-09-21 or 2262-04-11) came out as a value of the other end: the
   Excel export wrote a date of the year 1677 for 2262-04-12 00:47 in Berlin, and so did the export
   to SQL Server, and a filter card put the value into the week 1677-W15. They get its local time now,
-  to the microsecond. **Change type / format** to *Date and time* and **Merge** get it too: such a
-  column of nanoseconds becomes microseconds, or the step stops when digits below a microsecond
-  would be lost.
+  to the microsecond. **Change type / format** to *Date and time* gets it too: such a column of
+  nanoseconds becomes microseconds, or the step stops when digits below a microsecond would be lost.
+  In **Merge with another table**, such a key matches no key of a table without a time zone (see the
+  known limits in chapter 15 of the user guide).
 - **Instant filters**, **Add as step**: a pattern with `^` or `$` in odd places (`^^`, `a^`, `$a`)
   makes a step that keeps the card's rows: a pattern that is more than plain text goes into a group
   in the step. Before, such a mark was read as one at the start or the end: the step of `^^` kept
@@ -412,7 +422,8 @@ database** version 4.
 - **Replace** (*Whole cell value*) in a column of nanoseconds: a typed date-time in the first
   microsecond of the nanoseconds (1677-09-21 00:12:43.145224192 to .145224999 in UTC) is found and
   written exactly, and `2262-04-12 00:00` in a column in Berlin, whose moment nanoseconds hold, is
-  written in nanoseconds; before, both stopped the step with a technical message.
+  written in nanoseconds. Before, such a value as **Replace with**, and the value in Berlin, stopped
+  the step with a technical message, and as a **Find** it found no cell, without a message.
 - **Fill empty values** and **Replace** (*Whole cell value*) in a column of exact decimals: 0 or 7
   with 39 or more zeros after the decimal point (`0e-39`, `7.` and 40 zeros) is that number, with
   the column's decimal places, and the column keeps its type. Before, such a value stopped
@@ -486,16 +497,17 @@ database** version 4.
 - **Export to CSV / text file**: a **Date format** with a time of day, a fraction or a number format
   stops the export of a table with dates with "Date format 'dd.mm.yyyy,000' can't write a date: a
   date has no time of day and no fractions of a second (the date-time format writes those). Use
-  codes such as dd.mm.yyyy". A **Date-time format** with a time zone (`%Z`, `%z`, `%:z`, `%+`) stops
-  at a column without one and names it, and a code that isn't one (`%Q`) stops plainly. Before,
-  these stopped with a technical message.
+  codes such as dd.mm.yyyy". Before, a time of day, `.000` or a number format stopped with a
+  technical message, and a fraction after a comma was written as it is (`31.12.2025,000`). A
+  **Date-time format** with a time zone (`%Z`, `%z`, `%:z`, `%+`) stops at a column without one and
+  names it, and a code that isn't one (`%Q`) stops plainly; before, with a technical message.
 - **Import Parquet files**: a column of date-times whose time zone is an offset of minutes, such as
   `+05:30`, stops with "Could not read offset.parquet: column 'At' has the time zone +05:30, an
   offset with minutes, which Tafl can't read. Write the file with the name of a time zone (such as
   Asia/Kolkata) or in UTC". Before, a technical crash.
 - **Filter rows**, **Fill empty values** and **Replace**: a typed date of the year 0 stops with
-  "'0000-12-31' is outside the years 1 to 9999 that Tafl takes in (column 'Day')"; before, an error
-  of Python.
+  "'0000-12-31' is outside the years 1 to 9999 that Tafl takes in (column 'Day')" (in **Replace**:
+  "Column 'Day': '0000-12-31' is outside …"); before, an error of Python.
 - **Append other tables**: a table chosen twice (a project file can name it twice, also by its id
   and by its name) still has its rows appended twice, and the step warns: "Tables to append below
   this one: a table is chosen twice, so its rows were appended twice".
@@ -505,10 +517,10 @@ database** version 4.
   2026-01-02)." Before, the driver's text named no column: a text about the TDS protocol, or one in
   the language of Windows. Binary values of other than 16 bytes for a `uniqueidentifier` column stop
   too. A value that SQL Server can't read as `geography`, `geometry` or `hierarchyid` names its
-  column and type, also as a key of **Delete** or **Replace the rows with the same key values**,
-  followed by SQL Server's own words about the value; a text of SQL Server's .NET routines in the
-  language of Windows is left out. For numbers of 10^38 or more, the advice names a type that holds
-  them, and a long decimal number shows with an exponent, `1E+308`.
+  column and type, also as a `hierarchyid` key of **Delete** or **Replace the rows with the same key
+  values**, followed by SQL Server's own words about the value; a text of SQL Server's .NET routines
+  in the language of Windows is left out. For numbers of 10^38 or more, the advice names a type that
+  holds them, and a long decimal number shows with an exponent, `1E+308`.
 - **Run SQL command** (SQL Server): a statement that fails after a `COMMIT` of the step's
   transaction says what is stored: what the command changed up to the `COMMIT`, and what the
   statements after it changed, except in a transaction that they began and didn't commit, which is
@@ -532,26 +544,27 @@ database** version 4.
 - **Change type / format** of thousands of columns puts the converted columns into the table at
   once: 4,000 columns of 100 whole numbers to text take 0.8 s (0.7.0: 2.8 s), to decimal numbers
   1.5 s (0.7.0: 3.9 s), and texts to whole numbers 7 s (0.7.0: 10 s).
-- **tafl run** with steps that tables share: the map's test project with 400,000 orders runs in 10 s
-  instead of 17 s. A long chain of heavy steps that two tables share keeps more memory while it
-  waits for the second table.
+- **tafl run** with steps that tables share: the map's test project with 400,000 orders runs in
+  about 9 s instead of 13.5 s. A long chain of heavy steps that two tables share keeps more memory
+  while it waits for the second table.
 - **The window** makes a full collection of unused objects only when its memory has grown by a
-  quarter, as Python's own rule does: with big filter cards, each one paused the window for 0.2 to
-  1.3 s, about every ten seconds.
-- **Ctrl+C** in the grid of a million time spans takes 0.2 s (0.7.0: 1.4 s); a row of 4,000
-  columns of time spans about 40 ms (0.7.0: 15 ms, with Python's text).
+  quarter, as Python's own rule does. With big filter cards, 0.7.0 made one about every 15 to 20
+  seconds of work, and each one paused the window for 0.6 to 1.1 s; in 90 seconds of such work there
+  is now one.
+- **Ctrl+C** in the grid of a million time spans takes about 0.3 s (0.7.0: 1.2 s), and of spans of
+  several parts, such as `1s 234567µs`, about 0.5 s (0.7.0: 1.7 s); a row of 4,000 columns of time
+  spans about 40 ms (0.7.0: 15 ms, with Python's text).
 - What the repairs cost: **Fill empty values** with a number on 4,000 columns of decimal numbers,
   whose value is checked against Tafl's ranges: 0.11 s (0.7.0: 0.08 s). The check that each value
   of several lines of a CSV file is a value in quotes: a file of 244 MB with 150,000 such values
   takes about 1.8 s instead of 0.5 s, and up to 1.6 GB of memory instead of 1.2 GB; files without
-  quotes as before. A full join of 1,000,000 rows of a
-  key with a time zone against keys without one: about 0.35 s in microseconds, 0.65 s in
-  nanoseconds (0.7.0: 0.27 s, with times in UTC). **Sort** of a million categories 0.13 s, as text
-  (0.7.0: 0.05 s). An anchored pattern that **Add as step** puts into a group, such as `^abc`: about
-  0.11 s per million rows instead of 0.06 s. Decimal numbers below 0.0001 or from 10^15 into a
-  SQLite column of text: 2.0 s for a million (0.7.0: 1.4 s), and about 165 MB more memory. **Run
-  SQL command** on SQL Server checks the transaction after each batch: 1,000 batches take 0.30 s
-  instead of 0.22 s.
+  quotes as before. A full join of 1,000,000 rows of a key with a time zone against keys without
+  one: about 0.35 s in microseconds, 0.65 s in nanoseconds (0.7.0: 0.27 s, with times in UTC).
+  **Sort** of a million categories 0.13 s, as text (0.7.0: 0.05 s). An anchored pattern that **Add
+  as step** puts into a group, such as `^abc`: about 0.11 s per million rows instead of 0.06 s.
+  Decimal numbers below 0.0001 or from 10^15 into a SQLite column of text: about 1.8 s for a million
+  (0.7.0: 1.3 s), and about 200 MB more memory. **Run SQL command** on SQL Server checks the
+  transaction after each batch: 1,000 batches take 0.30 s instead of 0.22 s.
 
 ### The window
 
@@ -568,9 +581,11 @@ database** version 4.
   way. Categories are listed in the order of text, as **Sort** sorts them. A stored time span with
   more digits than a typed number has, such as `1e999999999` in a project file, is left out at once;
   before, the window hung when the filter was applied after **Trust this project**.
-- **Menus**: a step or a table that a project file stores as neither on nor off offers **Turn on**
-  and **Turn off**, in the steps panel, the tables panel and on the map; a group or a selection with
-  such a table offers to turn all of them on. Before, only **Turn off**.
+- **Menus**: a step or a table that a project file stores as neither on nor off offers both entries:
+  **Turn on** and **Turn off** in the steps panel, **Turn table on** and **Turn table off** in the
+  tables panel and on the map, **Turn step on** and **Turn step off** for a step on the map; a group
+  or a selection with such a table offers to turn all of them on. Before, only the entry to turn it
+  off.
 - **Map**: **Scroll here** in a scroll bar's menu ends **Show all**, so the next change of the
   window's size keeps the place; a turn of the wheel that moves nothing keeps **Show all**, also
   Ctrl + wheel at the smallest or biggest scale.
@@ -617,14 +632,15 @@ database** version 4.
   `check_values(s, column)` for a column that a step makes, `check_spans`, `check_names`,
   `name_problem`, `fit_decimals`, `too_many_digits`, `dates_outside` and the messages they give.
 - Plugin API, changes: `make_series` and `frame_from_cursor` stop with `OutsideRange` at exact
-  decimals and whole numbers of more than 38 digits (before, a text column); within `ranges.importing`
-  of a step that cuts, the decimals are rounded. A connector's decimal type that is too narrow for its
-  values no longer cuts them: whole numbers become whole numbers, other values decimal numbers or
-  exact decimals of the digits they show (before, `123456789012` became empty in a decimal(10, 0),
-  and 1.5 became 2). A connector whose types are the database's own says so with the new class
-  attribute `Connector.types_fit = True`, as the built-in SQL Server connector does: its decimals
-  are taken as the type says, without a look at each value. `frame_from_cursor(..., types_fit=)` and
-  `make_series(..., types_fit=)` take it.
+  decimals and whole numbers of more than 38 digits that a decimal number doesn't keep (before, a
+  text column; a round value such as 10^38 becomes the decimal number 1e+38, as before); within
+  `ranges.importing` of a step that cuts, the decimals are rounded. A connector's decimal type that
+  is too narrow for its values no longer cuts them: whole numbers become whole numbers, other values
+  decimal numbers or exact decimals of the digits they show (before, `123456789012` became empty in
+  a decimal(10, 0), and 1.5 became 2). A connector whose types are the database's own says so with
+  the new class attribute `Connector.types_fit = True`, as the built-in SQL Server connector does:
+  its decimals are taken as the type says, without a look at each value.
+  `frame_from_cursor(..., types_fit=)` and `make_series(..., types_fit=)` take it.
 - Plugin API, additions to `tafl.api.dtypes`: `parse_typed_numbers(texts)` reads typed numbers as
   **Filter rows** does, all at once, and `exact_decimal(plain)` gives one with all its digits;
   `whole_number_problem(values, value, plain)` says why a column of whole numbers can't take a value,
