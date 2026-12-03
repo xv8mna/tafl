@@ -2476,12 +2476,14 @@ shows them with the separators of your Windows settings. The demo exports its or
   dates from 1900-01-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another
   day). Dates outside: When has 1 (e.g. 1899-12-31). …". To export such values, change the column to
   text before the export (**Change type / format**).
-- The file holds Excel's day numbers, in which 1 is 1900-01-01. Tafl's tests check them with
-  LibreOffice, not with Excel. LibreOffice shows January and February 1900 one day earlier than
-  these numbers mean, 1900-01-01 as 31.12.1899; from 1900-03-01 on, it shows the same days. In
-  LibreOffice, a format to the second, such as the default `dd.mm.yyyy hh:mm:ss`, shows a time in
-  the last half second as the next second: 9999-12-31 23:59:59.999 shows as 01.01.10000 00:00:00.
-  For such values, use a format with `.000`, such as `dd.mm.yyyy hh:mm:ss.000`.
+- The file holds Excel's day numbers, in which 1 is 1900-01-01 (in a workbook of the 1904 date
+  system, 0 is 1904-01-01). They were checked with LibreOffice, not with Excel. LibreOffice shows
+  January and February 1900 one day earlier than these numbers mean, 1900-01-01 as 31.12.1899; from
+  1900-03-01 on, it shows the same days. In LibreOffice, a date-time in the last half second of a
+  day shows as 00:00:00 of the next day with a format to the second or to the minute, such as the
+  default `dd.mm.yyyy hh:mm:ss`: 9999-12-31 23:59:59.999 shows as 01.01.10000 00:00:00. Other times
+  show with the fraction cut (08:30:15.6 as 08:30:15). For such values, use a format with `.000`,
+  such as `dd.mm.yyyy hh:mm:ss.000`.
 - A sheet name has at most 31 characters, without `[ ] : * ? / \`, and it can't start or end with
   `'`.
 - An Excel table can't tell `Name` from `NAME`: with two such column names, the export stops
@@ -2516,8 +2518,8 @@ above 500 (161 rows) and exports them to the sheet *Data* of `output/excel-check
   another sheet.
 - A `.xlsm` workbook with macros works too, as long as it exists.
 
-Tafl's tests check this with LibreOffice, not with Excel: check your report in Excel before you
-rely on it. [A ten-minute check in Excel](excel-check.md) lists what to look at.
+This was checked with LibreOffice, not with Excel: check your report in Excel before you rely on it.
+[A ten-minute check in Excel](excel-check.md) lists what to look at.
 
 ![Export to Excel file with Replace only this sheet, keep the other sheets](guide/replace-sheet-settings.png)
 
@@ -3454,8 +3456,9 @@ These limits are known. Each one says what happens, and what to do where there i
   numbers, but the days 1 to 60 come out one day earlier than in Excel, as in LibreOffice: 1 becomes
   1899-12-31, not 1900-01-01, and 59 becomes 1900-02-27; 60, Excel's 1900-02-29, which doesn't
   exist, becomes 1900-02-28. From 61, 1900-03-01, the days are Excel's. Where such numbers come from
-  Excel, correct a column of dates after the step with a formula:
-  `IIF([Day] < DATE '1900-02-28', [Day] + 1, [Day])`.
+  Excel, correct the column after the step with a formula: for dates
+  `IIF([Day] < DATE '1900-02-28', [Day] + 1, [Day])`, for date-times
+  `IIF([Day] < DATE '1900-02-28', [Day] + INTERVAL 1 DAY, [Day])`.
 - With Python 3.12 (a source install), a fixed parameter written with a fraction of a minute,
   `2026-10-25T02:30.5`, is the date-time 02:30:00.5; with Python 3.14, which the download has, it
   stays text.
