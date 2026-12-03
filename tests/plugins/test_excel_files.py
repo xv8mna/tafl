@@ -316,6 +316,28 @@ def test_dates_of_january_and_february_1900_are_written_as_excel_counts_them(act
     assert widths[1] == widths[2] == widths[4], widths  # as wide as a column of later date-times
 
 
+@pytest.mark.parametrize("fmt", ["", "General", "yyyy-mm-dd hh:mm"])
+def test_day_number_columns_take_the_steps_date_time_format_as_other_date_times(act, tmp_path, fmt):
+    """A column with a date-time of January 1900, written as Excel's day numbers, gets the format
+    of every other date-time column, also an empty one or General."""
+    path = tmp_path / "out.xlsx"
+    df = pl.DataFrame({"Early": [dt.datetime(1900, 1, 1, 8, 30)], "Later": [dt.datetime(2025, 1, 1, 8, 30)]})
+    act("excel.export", df, {"file": str(path), "datetime_format": fmt}, StubContext(mode="run"))
+    sheet = openpyxl.load_workbook(path).worksheets[0]
+    assert [sheet["A2"].number_format, sheet["B2"].number_format] == [fmt, fmt]
+
+
+def test_a_row_without_a_format_leaves_a_day_number_column_the_steps_format(act, tmp_path):
+    """A row of the formats for single columns without a format counts for nothing, also for a
+    column written as Excel's day numbers."""
+    path = tmp_path / "out.xlsx"
+    df = pl.DataFrame({"Early": [dt.datetime(1900, 1, 1, 8, 30)], "Later": [dt.datetime(2025, 1, 1, 8, 30)]})
+    rows = [{"column": "Early", "format": ""}, {"column": "Later", "format": ""}]
+    act("excel.export", df, {"file": str(path), "column_formats": rows}, StubContext(mode="run"))
+    sheet = openpyxl.load_workbook(path).worksheets[0]
+    assert [sheet["A2"].number_format, sheet["B2"].number_format] == ["dd.mm.yyyy hh:mm:ss"] * 2
+
+
 def test_nanoseconds_of_january_1900_and_of_2262_are_written_as_excel_counts_them(act, tmp_path):
     """A column of nanoseconds holds date-times up to 2262-04-11: counted from Excel's day 0, the
     nanoseconds after 2192 are beyond 64 bits. Its day numbers are counted in microseconds, as all

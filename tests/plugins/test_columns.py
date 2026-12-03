@@ -793,6 +793,18 @@ def test_date_times_without_a_time_zone_to_text_with_one_in_the_format_name_it(a
         change(act, days, "When", "text", fmt)
 
 
+def test_a_format_with_a_time_zone_code_and_an_unknown_code_gets_the_general_message(act):
+    """The time-zone message only when the zone is what stops the format: with %Q as well, the
+    message is the one for a format that can't write date-times."""
+    moments = pl.DataFrame({"When": [dt.datetime(2025, 12, 31, 8, 30), None]})
+    with pytest.raises(ActionError) as raised:
+        change(act, moments, "When", "text", "%Y-%m-%d %Q %Z")
+    assert str(raised.value) == (
+        "When: date-times can't be written with the format '%Y-%m-%d %Q %Z'. Use codes such as dd.mm.yyyy hh:mm:ss, "
+        "and .000, .000000 or .000000000 for fractions of a second"
+    )
+
+
 def test_date_times_to_text_without_a_format_keep_their_fractions_of_a_second(act):
     """With 3, 6 or 9 digits, as Pivot and Split column write them. Before, the default
     dd.mm.yyyy hh:mm:ss left them out, so that 08:30:00.500 and 08:30:00 gave one text. A format
