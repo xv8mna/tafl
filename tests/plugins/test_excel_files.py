@@ -460,8 +460,8 @@ def test_dates_outside_excel_files_are_counted_by_column(act, tmp_path):
 
 
 def test_a_workbook_of_the_1904_date_system_holds_dates_from_1904(act, tmp_path):
-    """A sheet written into a workbook of the 1904 date system (some made on a Mac): there,
-    Excel shows a date before 1904-01-01 as #####."""
+    """A sheet written into a workbook of the 1904 date system (some made on a Mac): its day
+    numbers start at 1904-01-01, so an earlier date stops the export."""
     path = tmp_path / "mac.xlsx"
     book = xlsxwriter.Workbook(str(path), {"date_1904": True})
     book.add_worksheet("Data").write("A1", "old")
@@ -471,8 +471,8 @@ def test_a_workbook_of_the_1904_date_system_holds_dates_from_1904(act, tmp_path)
     with pytest.raises(ActionError) as raised:
         act("excel.export", pl.DataFrame({"When": [dt.datetime(1903, 12, 31, 23, 59, 59)]}), params, StubContext(mode="run"))
     assert str(raised.value) == (
-        "This workbook holds dates from 1904-01-01 to 9999-12-31 23:59:59.999, as it uses the 1904 date system (Excel shows "
-        f"earlier ones as #####). Dates outside: When has 1 (e.g. 1903-12-31 23:59:59). {_TO_TEXT}"
+        "This workbook holds dates from 1904-01-01 to 9999-12-31 23:59:59.999, as it uses the 1904 date system. Dates "
+        f"outside: When has 1 (e.g. 1903-12-31 23:59:59). {_TO_TEXT}"
     )
     assert path.read_bytes() == before
     days = pl.DataFrame({"When": [dt.datetime(1904, 1, 1), dt.datetime(1904, 1, 2, 6)], "Day": [dt.date(1904, 1, 1), dt.date(1904, 1, 2)]})

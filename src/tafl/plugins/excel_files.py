@@ -462,10 +462,10 @@ def _beyond_fifteen_digits(df: pl.DataFrame) -> dict[str, tuple[int, object]]:
 
 
 # The days that an Excel file holds: from 1900-01-01, or from 1904-01-01 in a workbook of the 1904
-# date system (some made on a Mac), to 9999-12-31 23:59:59.999. Excel shows a date before the first
-# day as ##### or as its day 0 (1900-01-00). Excel counts in milliseconds: a date-time after its last
-# moment and before 10000-01-01 (the end of SQL Server's datetime2, 9999-12-31 23:59:59.9999999) is
-# written as that moment.
+# date system (some made on a Mac), to 9999-12-31 23:59:59.999. In the 1900 date system, Excel shows
+# a date before the first day as ##### or as its day 0 (1900-01-00). Excel counts in milliseconds: a
+# date-time after its last moment and before 10000-01-01 (the end of SQL Server's datetime2,
+# 9999-12-31 23:59:59.9999999) is written as that moment.
 _FIRST_DAY = {False: dt.date(1900, 1, 1), True: dt.date(1904, 1, 1)}
 _LAST_MOMENT = dt.datetime(9999, 12, 31, 23, 59, 59, 999000)
 _PER_MILLISECOND = {"ms": 1, "us": 10**3, "ns": 10**6}
@@ -535,7 +535,8 @@ def _excel_day_numbers(values: pl.Expr, unit: str) -> pl.Expr:
 def _dates_beyond_excel(df: pl.DataFrame, date_1904: bool) -> list[tuple[str, pl.Datetime, int, int]]:
     """Stops the export at dates and date-times that an Excel file can't hold (see ``_FIRST_DAY``),
     in a workbook of the 1904 date system (``date_1904``) or of the 1900 one: before, they were
-    written as other days or as #####, and a date after 9999 stopped with a technical message.
+    written as other days or as numbers before the first day, and a date after 9999 stopped with a
+    technical message.
     The lowest and highest value of all columns are looked at in one go (4,000 columns of dates
     and 4,000 of date-times take about 0.1 seconds); only a column with one outside is counted.
     Returns the columns of date-times with values, each with its lowest and highest value (as
@@ -571,10 +572,7 @@ def _dates_beyond_excel(df: pl.DataFrame, date_1904: bool) -> list[tuple[str, pl
     these = "this column" if len(found) == 1 else "these columns"
     last = _LAST_MOMENT.isoformat(sep=" ", timespec="milliseconds")
     if date_1904:
-        holds = (
-            f"This workbook holds dates from {first} to {last}, as it uses the 1904 date system "
-            "(Excel shows earlier ones as #####)"
-        )
+        holds = f"This workbook holds dates from {first} to {last}, as it uses the 1904 date system"
     else:
         holds = f"Excel files hold dates from {first} to {last} (earlier ones are shown as ##### or as another day)"
     raise ActionError(
