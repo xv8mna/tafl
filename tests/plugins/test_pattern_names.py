@@ -627,6 +627,18 @@ def _(r):
     return _cells(path, formats=True), ctx
 
 
+@case("excel.export D of 1900-01-01 and of the end of 9999, with a format", "D")
+def _(r):
+    """Date-times that are written as Excel's day numbers or as its last moment."""
+    path = r.folder / "out.xlsx"
+    later = [dt.datetime(2025, 1, 1, 8, 30), dt.datetime(2025, 6, 1, 9, 0)]
+    early = [dt.datetime(1900, 1, 1, 8, 30), dt.datetime(9999, 12, 31, 23, 59, 59, 999999)]
+    df = named(pl.DataFrame({"abc": later, "x": later, "D": early}), r)
+    params = {"file": str(path), "sheet": "S", "column_formats": [{"column": r["D"], "format": "yyyy-mm-dd hh:mm"}]}
+    _, ctx = r.step("excel.export", df, params, StubContext(mode="run"))
+    return _cells(path, formats=True), ctx
+
+
 for _role in ("S", "L", "R", "O"):
 
     @case(f"excel.export {_role} beside lists and records", _role)

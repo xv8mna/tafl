@@ -4,6 +4,7 @@ import logging
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -204,8 +205,39 @@ def test_a_column_name_cut_for_excel_gets_a_warning(act, tmp_path):
     assert ctx.warnings == []
 
 
-_HOLDS_1900 = "Excel files hold dates from 1900-03-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another day)"
+_HOLDS_1900 = "Excel files hold dates from 1900-01-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another day)"
 _TO_TEXT = "To export them, change this column to text before this step (Change type / format)"
+
+
+def _target(tmp_path: Path, existing: str, date_1904: bool = False) -> dict:
+    """The settings of an export to a new file ("file"), or into the sheet Data of a workbook
+    ("sheet"; of the 1904 date system with ``date_1904``)."""
+    path = tmp_path / "out.xlsx"
+    if existing == "file":
+        return {"file": str(path)}
+    book = xlsxwriter.Workbook(str(path), {"date_1904": date_1904})
+    book.add_worksheet("Data").write("A1", "old")
+    book.close()
+    return {"file": str(path), "sheet": "Data", "existing": "sheet"}
+
+
+def _sheet_xml(path: Path) -> str:
+    """The XML of the first sheet of the workbook (the workbooks here have one)."""
+    with zipfile.ZipFile(path) as archive:
+        return archive.read(next(name for name in archive.namelist() if name.startswith("xl/worksheets/sheet"))).decode()
+
+
+def _day_numbers(path: Path, column: str = "A") -> list[float]:
+    """The numbers of a column below its header, as the file holds them: for dates and date-times,
+    Excel's day numbers (openpyxl and the import read Excel's day 60, its 1900-02-29, as
+    1900-02-28: they can't tell it from day 59)."""
+    return [float(number) for number in re.findall(rf'<c r="{column}\d+"(?: s="\d+")?><v>([^<]*)</v>', _sheet_xml(path))]
+
+
+def _widths(path: Path) -> dict[int, float]:
+    """The widths of the columns (1 for A), as the file holds them."""
+    found = re.findall(r'<col min="(\d+)" max="(\d+)" width="([0-9.]+)"', _sheet_xml(path))
+    return {column: float(width) for low, high, width in found for column in range(int(low), int(high) + 1)}
 
 
 @pytest.mark.parametrize(
@@ -213,61 +245,187 @@ _TO_TEXT = "To export them, change this column to text before this step (Change 
     [
         (dt.datetime(1850, 1, 1, 12), "1850-01-01 12:00:00"),  # Excel: #####, other programs: 1849-12-31 12:00
         (dt.datetime(1899, 12, 31, 12), "1899-12-31 12:00:00"),  # Excel's day 0: 1900-01-00 12:00
-        (dt.datetime(1900, 1, 1, 8), "1900-01-01 08:00:00"),  # written as Excel's day 0 too
-        (dt.datetime(1900, 2, 28, 6), "1900-02-28 06:00:00"),  # Excel: 1900-02-29 06:00, a day it counts
-        (dt.datetime(1900, 2, 28, 23, 59, 59, 999999), "1900-02-28 23:59:59.999999"),
-        (dt.date(1900, 1, 1), "1900-01-01"),  # other programs: 1899-12-31
-        (dt.date(1900, 2, 28), "1900-02-28"),
+        (dt.datetime(1899, 12, 31, 23, 59, 59, 999999), "1899-12-31 23:59:59.999999"),
+        (dt.date(1899, 12, 31), "1899-12-31"),
     ],
 )
-def test_dates_before_the_first_day_of_excel_files_stop_the_export(act, tmp_path, value, shown):
-    """In Excel's 1900 date system, the days before 1900-03-01 were written as other days or as
-    ##### (the ones of January and February 1900 one day apart between Excel and other programs,
-    as Excel counts a 1900-02-29), without a word. The old file stays as it was; from 1900-03-01 on,
-    each program reads the dates written."""
-    path = tmp_path / "out.xlsx"
-    act("excel.export", pl.DataFrame({"x": [1]}), {"file": str(path)})
+@pytest.mark.parametrize("existing", ["file", "sheet"])
+def test_dates_before_the_first_day_of_excel_files_stop_the_export(act, tmp_path, value, shown, existing):
+    """In Excel's 1900 date system, a date before 1900-01-01 shows as ##### or as Excel's day 0
+    (1900-01-00): such dates were written so, without a word. The old file stays as it was; from
+    1900-01-01 on, the dates are written, as Excel's day 1 and on."""
+    params = _target(tmp_path, existing)
+    path = Path(params["file"])
+    if existing == "file":
+        act("excel.export", pl.DataFrame({"x": [1]}), params)
     before = path.read_bytes()
     with pytest.raises(ActionError) as raised:
-        act("excel.export", pl.DataFrame({"When": [value, None]}), {"file": str(path)}, StubContext(mode="run"))
+        act("excel.export", pl.DataFrame({"When": [value, None]}), params, StubContext(mode="run"))
     assert str(raised.value) == f"{_HOLDS_1900}. Dates outside: When has 1 (e.g. {shown}). {_TO_TEXT}"
     assert path.read_bytes() == before
-    first = dt.datetime(1900, 3, 1) if isinstance(value, dt.datetime) else dt.date(1900, 3, 1)
-    act("excel.export", pl.DataFrame({"When": [first, None]}), {"file": str(path)}, StubContext(mode="run"))
-    assert openpyxl.load_workbook(path).active["A2"].value == dt.datetime(1900, 3, 1)
+    first = dt.datetime(1900, 1, 1) if isinstance(value, dt.datetime) else dt.date(1900, 1, 1)
+    act("excel.export", pl.DataFrame({"When": [first, None]}), params, StubContext(mode="run"))
+    assert _day_numbers(path) == [1]
+    assert openpyxl.load_workbook(path).worksheets[0]["A2"].value == dt.datetime(1900, 1, 1)
+
+
+_EARLY = [
+    dt.datetime(1900, 1, 1),
+    dt.datetime(1900, 1, 1, 8, 30),
+    dt.datetime(1900, 2, 28),
+    dt.datetime(1900, 2, 28, 12),
+    dt.datetime(1900, 2, 28, 23, 59, 59, 999000),
+    dt.datetime(1900, 3, 1),
+    dt.datetime(1950, 6, 30, 8, 30, 15, 250000),
+    None,
+]
+# Excel's day numbers of these date-times: it counts a day 1900-02-29 (day 60)
+_EARLY_DAYS = [1, 1 + 8.5 / 24, 59, 59.5, 60 - 1 / 86_400_000, 61, 18444 + (8.5 * 3600 + 15.25) / 86_400]
+
+
+@pytest.mark.parametrize("existing", ["file", "sheet"])
+def test_dates_of_january_and_february_1900_are_written_as_excel_counts_them(act, tmp_path, existing):
+    """Excel counts a day 1900-02-29 that doesn't exist: its day 1 is 1900-01-01, day 59 is
+    1900-02-28 and day 61 1900-03-01. These dates stopped the export; before, a date-time of
+    1900-01-01 was written as day 0 (Excel: 1900-01-00) and one of 1900-02-28 after midnight as
+    day 60 (1900-02-29); dates were right. Each unit of date-times, with the date-time format
+    (or the column's own format) and the width of a column of other date-times."""
+    params = _target(tmp_path, existing) | {"column_formats": [{"column": "ns", "format": "yyyy-mm-dd hh:mm"}]}
+    path = Path(params["file"])
+    moments = pl.Series(_EARLY, dtype=pl.Datetime("us"))
+    df = pl.DataFrame(
+        {
+            "ms": moments.dt.cast_time_unit("ms"),
+            "us": moments,
+            "ns": moments.dt.cast_time_unit("ns"),
+            "Later": moments.dt.offset_by("100y"),
+            "Day": moments.dt.date(),
+        }
+    )
+    act("excel.export", df, params, StubContext(mode="run"))
+    for column in "ABC":
+        assert _day_numbers(path, column) == pytest.approx(_EARLY_DAYS, abs=1e-9), column  # far below a millisecond
+    assert _day_numbers(path, "E") == [1, 1, 59, 59, 59, 61, 18444]
+    sheet = openpyxl.load_workbook(path).worksheets[0]
+    assert [sheet[cell].number_format for cell in ("A2", "B8", "C2", "D2")] == ["dd.mm.yyyy hh:mm:ss"] * 2 + [
+        "yyyy-mm-dd hh:mm",
+        "dd.mm.yyyy hh:mm:ss",
+    ]
+    assert [sheet[f"B{row}"].value for row in range(2, 9)] == _EARLY[:7]  # openpyxl counts as Excel does
+    widths = _widths(path)
+    assert widths[1] == widths[2] == widths[4], widths  # as wide as a column of later date-times
+
+
+def test_nanoseconds_of_january_1900_and_of_2262_are_written_as_excel_counts_them(act, tmp_path):
+    """A column of nanoseconds holds date-times up to 2262-04-11: counted from Excel's day 0, the
+    nanoseconds after 2192 are beyond 64 bits. Its day numbers are counted in microseconds, as all
+    date-times are written."""
+    path = tmp_path / "out.xlsx"
+    moments = [dt.datetime(1900, 1, 1, 12), dt.datetime(2192, 6, 1), dt.datetime(2262, 4, 11, 23, 47, 16, 854775)]
+    act("excel.export", pl.DataFrame({"When": pl.Series(moments, dtype=pl.Datetime("ns"))}), {"file": str(path)})
+    later = [(moment - dt.datetime(1899, 12, 30)) / dt.timedelta(days=1) for moment in moments[1:]]
+    assert _day_numbers(path) == pytest.approx([1.5, *later], abs=1e-9)
+    assert act("excel.import", None, {"file": str(path)})["When"].to_list() == [
+        *moments[:2],
+        dt.datetime(2262, 4, 11, 23, 47, 16, 855000),  # to the millisecond, as Excel shows it
+    ]
+
+
+@pytest.mark.parametrize("existing", ["file", "sheet"])
+def test_date_times_with_a_time_zone_count_by_their_local_time_at_both_ends(act, tmp_path, existing):
+    """The local time is checked and written, as the grid shows it: in Berlin one hour ahead of
+    UTC, in New York five hours behind (in winter, also in 1899 and in 9999)."""
+    params = _target(tmp_path, existing)
+    path = Path(params["file"])
+
+    def micros(moment: dt.datetime) -> int:
+        return (moment - dt.datetime(1970, 1, 1)) // dt.timedelta(microseconds=1)
+
+    def zoned(zone: str, *values: int) -> pl.Series:  # microseconds since 1970 in UTC: also after 9999
+        return pl.Series([*values, None], dtype=pl.Int64).cast(pl.Datetime("us", "UTC")).dt.convert_time_zone(zone)
+
+    end, hour = micros(dt.datetime(9999, 12, 31, 23, 59, 59, 999999)), 3_600_000_000
+    berlin, new_york = micros(dt.datetime(1899, 12, 31, 23)), micros(dt.datetime(1900, 1, 1, 5))  # 1900-01-01 00:00
+    inside = pl.DataFrame(
+        {"Berlin": zoned("Europe/Berlin", berlin, end - hour), "New York": zoned("America/New_York", new_york, end + 5 * hour)}
+    )
+    act("excel.export", inside, params, StubContext(mode="run"))
+    last = 2958466 - 1 / 86_400_000  # 9999-12-31 23:59:59.999
+    assert _day_numbers(path, "A") == pytest.approx([1, last], abs=1e-9)
+    assert _day_numbers(path, "B") == pytest.approx([1, last], abs=1e-9)
+    outside = {
+        "Berlin": (zoned("Europe/Berlin", berlin - 1), "1899-12-31 23:59:59.999999"),
+        "Late Berlin": (zoned("Europe/Berlin", end - hour + 1), "+10000-01-01 00:00:00"),
+        "New York": (zoned("America/New_York", new_york - 1), "1899-12-31 23:59:59.999999"),
+        "Late New York": (zoned("America/New_York", end + 5 * hour + 1), "+10000-01-01 00:00:00"),
+    }
+    for name, (values, shown) in outside.items():
+        with pytest.raises(ActionError) as raised:
+            act("excel.export", values.to_frame(name), params, StubContext(mode="run"))
+        assert str(raised.value) == f"{_HOLDS_1900}. Dates outside: {name} has 1 (e.g. {shown}). {_TO_TEXT}"
+
+
+@pytest.mark.parametrize(("existing", "date_1904"), [("file", False), ("sheet", False), ("sheet", True)])
+def test_date_times_after_excels_last_moment_are_written_as_that_moment(act, tmp_path, existing, date_1904):
+    """Excel counts in milliseconds, up to 9999-12-31 23:59:59.999: a date-time after it and before
+    10000-01-01, such as the end of SQL Server's datetime2 (9999-12-31 23:59:59.9999999, .999999 in
+    microseconds), is written as that moment, without a warning. It stopped the export; before, it
+    was written as the day after 9999 (##### in Excel). 10000-01-01 stops, also in a workbook of
+    the 1904 date system, whose day numbers start at 1904-01-01."""
+    params = _target(tmp_path, existing, date_1904)
+    path = Path(params["file"])
+    last_day = 2957003 if date_1904 else 2958465
+    moments = [dt.datetime(9999, 12, 31, 23, 59, 59, micro) for micro in (998000, 999000, 999500, 999999)]
+    ctx = StubContext(mode="run")
+    act("excel.export", pl.DataFrame({"When": [*moments, None]}), params, ctx)
+    assert ctx.warnings == []
+    numbers = _day_numbers(path)
+    assert numbers[1] == numbers[2] == numbers[3] == pytest.approx(last_day + 1 - 1 / 86_400_000, abs=1e-9)
+    assert numbers[0] < numbers[1] < last_day + 1
+    back = act("excel.import", None, {"file": str(path), "sheet": params.get("sheet", "")})  # without the empty row
+    assert back["When"].to_list() == [moments[0], *[dt.datetime(9999, 12, 31, 23, 59, 59, 999000)] * 3]
+    after = pl.Series([dt.datetime(9999, 12, 31)]).dt.offset_by("1d")  # 10000-01-01, beyond Python's dates
+    with pytest.raises(ActionError, match=r"Dates outside: When has 1 \(e\.g\. \+10000-01-01 00:00:00\)\. To export"):
+        act("excel.export", after.to_frame("When"), params, StubContext(mode="run"))
+
+
+def test_dates_near_excels_first_and_last_day_come_back_from_the_file(act, tmp_path):
+    """The Excel import reads what the export wrote: also date-times of 1900-01-01, which were
+    Excel's day 0 and came back as times of day, and the end of 9999 (to the millisecond)."""
+    path = tmp_path / "out.xlsx"
+    moments = [dt.datetime(1900, 1, 1, 8, 30), dt.datetime(1900, 2, 28, 12), dt.datetime(1900, 3, 1, 6)]
+    df = pl.DataFrame(
+        {
+            "Day": [dt.date(1900, 1, 1), dt.date(1900, 2, 28), dt.date(1900, 3, 1), dt.date(9999, 12, 31)],
+            "When": [*moments, dt.datetime(9999, 12, 31, 23, 59, 59, 999999)],
+            "Morning": [dt.datetime(1900, 1, 1, 8, 30), dt.datetime(1900, 1, 1, 17), None, None],
+        }
+    )
+    act("excel.export", df, {"file": str(path)}, StubContext(mode="run"))
+    back = act("excel.import", None, {"file": str(path)})
+    assert back["Day"].to_list() == df["Day"].to_list()
+    assert back["When"].to_list() == [*moments, dt.datetime(9999, 12, 31, 23, 59, 59, 999000)]
+    assert back["Morning"].to_list() == df["Morning"].to_list()  # date-times, not times of day
 
 
 def test_dates_outside_excel_files_are_counted_by_column(act, tmp_path):
-    """A date-time with a time zone counts by its local time, as it is written; a date after 9999
-    stopped with a technical message ("year must be in 1..9999")."""
+    """Only the dates outside are counted; a date after 9999 stopped with a technical message
+    ("year must be in 1..9999")."""
     after = pl.Series([dt.date(9999, 12, 31)]).dt.offset_by("1d")  # beyond Python's dates
-    moments = pl.Series([dt.datetime(1900, 3, 1, 3), dt.datetime(1900, 2, 28, 16), None]).dt.replace_time_zone("UTC")
     df = pl.DataFrame(
         {
             "^D.*$": pl.Series([dt.date(1899, 12, 30), dt.date(2025, 1, 1)]).append(after),
-            "Late": [dt.datetime(9999, 12, 31, 23, 59, 59, 999999), None, None],
-            "New York": moments.dt.convert_time_zone("America/New_York"),  # 1900-02-28 22:00 and 11:00
-            "Tokyo": moments.dt.convert_time_zone("Asia/Tokyo"),  # 1900-03-01 12:00 and 01:00
+            "Late": pl.Series([None, dt.datetime(2025, 1, 1)]).append(after.cast(pl.Datetime("us"))),
+            "Early": [dt.datetime(1900, 1, 1), dt.datetime(9999, 12, 31, 23, 59, 59, 999999), None],
         }
     )
     with pytest.raises(ActionError) as raised:
         act("excel.export", df, {"file": str(tmp_path / "out.xlsx")}, StubContext(mode="run"))
     assert str(raised.value) == (
-        f"{_HOLDS_1900}. Dates outside: ^D.*$ has 2 (e.g. 1899-12-30), Late has 1 (e.g. 9999-12-31 23:59:59.999999) and "
-        "New York has 2 (e.g. 1900-02-28 22:00:00). To export them, change these columns to text before this step "
-        "(Change type / format)"
+        f"{_HOLDS_1900}. Dates outside: ^D.*$ has 2 (e.g. 1899-12-30) and Late has 1 (e.g. +10000-01-01 00:00:00). To "
+        "export them, change these columns to text before this step (Change type / format)"
     )
-    path = tmp_path / "tokyo.xlsx"
-    act("excel.export", df.select("Tokyo"), {"file": str(path)}, StubContext(mode="run"))
-    assert openpyxl.load_workbook(path).active["A3"].value == dt.datetime(1900, 3, 1, 1)
-    beyond = pl.DataFrame({"Day": after, "At": after.cast(pl.Datetime("us"))})
-    with pytest.raises(ActionError, match=r"Dates outside: Day has 1 \(e\.g\. \+10000-01-01\) and At has 1 \(e\.g\. \+10000-01-01 00:00:00\)\."):
-        act("excel.export", beyond, {"file": str(path)}, StubContext(mode="run"))
     path = tmp_path / "last.xlsx"
-    act("excel.export", df.select("Late").with_columns(pl.col("Late").dt.truncate("1ms")), {"file": str(path)}, StubContext(mode="run"))
-    assert openpyxl.load_workbook(path).active["A2"].value == dt.datetime(9999, 12, 31, 23, 59, 59, 999000)
-    with pytest.raises(ActionError, match=r"Dates outside: Late has 1 \(e\.g\. 9999-12-31 23:59:59\.999999\)\. To export"):
-        act("excel.export", df.select("Late"), {"file": str(path)}, StubContext(mode="run"))  # it was the day after 9999
     early = pl.Series([-(2**63) + 1, 1_767_225_600_000_000_001], dtype=pl.Int64).cast(pl.Datetime("ns"))
     now = pl.Series([1_767_225_600_000_000_001, None], dtype=pl.Int64).cast(pl.Datetime("ns"))  # 2026-01-01
     with pytest.raises(ActionError, match=r"Dates outside: Early has 1 \(e\.g\. 1677-09-21 00:12:43\.145224193\)\. To export"):
@@ -414,6 +572,7 @@ assert [cell.value for cell in row] == list(range(4_001)) and {cell.number_forma
 _WIDE_DATES = """
 import datetime as dt
 import sys
+import zipfile
 
 import polars as pl
 from tafl.api import ActionError
@@ -430,14 +589,20 @@ except ActionError as error:
     message = str(error)
 listed = ", ".join(f"c{i} has 1 (e.g. 1899-12-30)" for i in (1, 3, 5, 7, 9))
 assert f"Dates outside: {listed} and 1,995 more columns have some. To export them" in message, message
-inside = pl.DataFrame({f"c{i}": [dt.date(2025, 1, 1), dt.date(1900, 3, 1)] for i in range(4_001)})
+inside = pl.DataFrame({f"c{i}": [dt.date(2025, 1, 1), dt.date(1900, 1, 1)] for i in range(4_001)})
 registry.actions["excel.export"](inside, {"file": sys.argv[1]}, StubContext(mode="run"))
+ends = [dt.datetime(1900, 1, 1, 12), dt.datetime(9999, 12, 31, 23, 59, 59, 999999)]  # Excel's day 1.5 and its last moment
+registry.actions["excel.export"](pl.DataFrame({f"t{i}": ends for i in range(4_001)}), {"file": sys.argv[1]}, StubContext(mode="run"))
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    xml = archive.read("xl/worksheets/sheet1.xml").decode()
+assert xml.count("<v>1.5</v>") == 4_001 and xml.count("<v>2958465.999999988</v>") == 4_001
 """
 
 
 def test_dates_outside_excel_files_are_counted_in_a_wide_table(tmp_path):
-    """4,001 columns of dates: the count looks at all of them at once (in a process of its own, so
-    that an end of the process shows as a failed test)."""
+    """4,001 columns of dates: the count looks at all of them at once; 4,001 columns of date-times
+    in January 1900 and at the end of 9999 are written as Excel counts them (in a process of its
+    own, so that an end of the process shows as a failed test)."""
     done = subprocess.run([sys.executable, "-c", _WIDE_DATES, str(tmp_path / "dates.xlsx")], capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-800:]}"
 
