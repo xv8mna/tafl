@@ -775,6 +775,24 @@ def test_dates_to_text_with_a_format_that_polars_cant_write_stops_the_step(act, 
     assert change(act, days, "When", "text", "dd.mm.yyyy hh:mm:ss.000").to_list() == [written]
 
 
+@pytest.mark.parametrize("fmt", ["%Y-%m-%d %H:%M %Z", "%Y-%m-%d %H:%M%z", "%Y-%m-%d %H:%M%:z", "%+"])
+def test_date_times_without_a_time_zone_to_text_with_one_in_the_format_name_it(act, fmt):
+    """A format that writes a time zone, for a column that has none: the message says so, as the
+    CSV export's does; before, only that the format can't write date-times. Dates keep that message."""
+    moments = pl.DataFrame({"When": [dt.datetime(2025, 12, 31, 8, 30), None]})
+    with pytest.raises(ActionError) as raised:
+        change(act, moments, "When", "text", fmt)
+    assert str(raised.value) == (
+        f"When: date-times can't be written with the format '{fmt}': the column has no time zone, which the format "
+        "writes. Use codes without %Z, %z or %+, such as dd.mm.yyyy hh:mm:ss"
+    )
+    zoned = moments.with_columns(pl.col("When").dt.replace_time_zone("Europe/Berlin"))
+    assert change(act, zoned, "When", "text", fmt)[0].startswith("2025-12-31")
+    days = moments.with_columns(pl.col("When").dt.date())
+    with pytest.raises(ActionError, match=rf"^When: dates can't be written with the format '{re.escape(fmt)}'\. Use codes such as"):
+        change(act, days, "When", "text", fmt)
+
+
 def test_date_times_to_text_without_a_format_keep_their_fractions_of_a_second(act):
     """With 3, 6 or 9 digits, as Pivot and Split column write them. Before, the default
     dd.mm.yyyy hh:mm:ss left them out, so that 08:30:00.500 and 08:30:00 gave one text. A format

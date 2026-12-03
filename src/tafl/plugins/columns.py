@@ -441,6 +441,11 @@ def _format_check(fmt: str, dates: bool, zone: str | None) -> tuple[str, bool]:
                 texts, at_midnight = samples.cast(pl.Datetime("us")).dt.strftime(code).to_list(), True
             except pl.exceptions.ComputeError:
                 pass
+    if texts is None and not dates and _writes_a_time_zone(code):  # %Z, %z or %+ for a column without a zone
+        return (
+            f"date-times can't be written with the format '{fmt}': the column has no time zone, which the format writes. "
+            "Use codes without %Z, %z or %+, such as dd.mm.yyyy hh:mm:ss"
+        ), False
     if texts is None:
         return (
             f"{'dates' if dates else 'date-times'} can't be written with the format '{fmt}'. Use codes such as "
@@ -449,6 +454,16 @@ def _format_check(fmt: str, dates: bool, zone: str | None) -> tuple[str, bool]:
     if texts[0] == texts[1]:  # also hh:mm for dates: 00:00 for each one
         return f"the format '{fmt}' writes no part of a date. Use codes such as dd.mm.yyyy hh:mm:ss", False
     return "", at_midnight
+
+
+def _writes_a_time_zone(code: str) -> bool:
+    """Whether the strftime ``code`` writes date-times that have a time zone: one that Polars can't
+    write without a zone has a code for the zone (%Z, %z, %:z or %+)."""
+    try:
+        _SAMPLES.dt.replace_time_zone("UTC").dt.strftime(code)
+    except pl.exceptions.ComputeError:
+        return False
+    return True
 
 
 # Two times of day that differ in every part that a time format writes, also in AM/PM
