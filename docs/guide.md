@@ -1198,15 +1198,15 @@ Formats use Excel's codes:
 
 Without a format, common date formats are recognized; two-digit years are read as in Excel (00–29
 are 20xx). Month names (`mmmm`) are English. A number becomes a date as Excel's day number, from 1
-January of the year 1 to 31 December 9999 (2958465). With a format of digits only, such as
-`yyyymmdd`, `ddmmyyyy` or `yyyymmddhhmmss`, the digits of a whole number are read with it, as those
-of a text: 20260131 is 31 January 2026, and a number that lost its leading zero gets it back
-(1012026 with `ddmmyyyy` is 1 January 2026). A text needs exactly the digits of such a format: the
-text `1012026` is no date of `ddmmyyyy`. Each part needs all its digits there: `dd` and `mm`, not
-`d` and `m` (the step stops and says so). With such a format, a number with decimal places becomes
-empty with a warning; so do a number like 20260131 without one, NaN and infinity. The rows of the
-step are applied one after the other, so a day number in a text column becomes a date with two
-rows: *Whole number*, then *Date*.
+January of the year 1 to 31 December 9999 (2958465); the days 1 to 60 come out one day earlier
+([Known limits](#known-limits)). With a format of digits only, such as `yyyymmdd`, `ddmmyyyy` or
+`yyyymmddhhmmss`, the digits of a whole number are read with it, as those of a text: 20260131 is 31
+January 2026, and a number that lost its leading zero gets it back (1012026 with `ddmmyyyy` is 1
+January 2026). A text needs exactly the digits of such a format: the text `1012026` is no date of
+`ddmmyyyy`. Each part needs all its digits there: `dd` and `mm`, not `d` and `m` (the step stops and
+says so). With such a format, a number with decimal places becomes empty with a warning; so do a
+number like 20260131 without one, NaN and infinity. The rows of the step are applied one after the
+other, so a day number in a text column becomes a date with two rows: *Whole number*, then *Date*.
 
 Without a format, dates become text as `31.12.2025` and date-times as `31.12.2025 08:30:00`, with
 the fractions of a second of a value that has some (`31.12.2025 08:30:00.500`). A time keeps its
@@ -2468,6 +2468,20 @@ shows them with the separators of your Windows settings. The demo exports its or
   such as `9007199254740993`) is rounded there. It stays a number, and the step warns how many
   each column has. To keep all digits, change the column to text before the export
   (**Change type / format**).
+- An Excel file holds dates and date-times from 1900-01-01 to 9999-12-31 23:59:59.999, and a
+  workbook of the 1904 date system, whose sheet the export replaces, from 1904-01-01. A date-time
+  after 9999-12-31 23:59:59.999 and before 10000-01-01, such as the end of SQL Server's `datetime2`,
+  9999-12-31 23:59:59.9999999, is written as 23:59:59.999, the last moment that the file holds,
+  without a warning. Other dates outside stop the export before it changes a file: "Excel files hold
+  dates from 1900-01-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another
+  day). Dates outside: When has 1 (e.g. 1899-12-31). …". To export such values, change the column to
+  text before the export (**Change type / format**).
+- The file holds Excel's day numbers, in which 1 is 1900-01-01. Tafl's tests check them with
+  LibreOffice, not with Excel. LibreOffice shows January and February 1900 one day earlier than
+  these numbers mean, 1900-01-01 as 31.12.1899; from 1900-03-01 on, it shows the same days. In
+  LibreOffice, a format to the second, such as the default `dd.mm.yyyy hh:mm:ss`, shows a time in
+  the last half second as the next second: 9999-12-31 23:59:59.999 shows as 01.01.10000 00:00:00.
+  For such values, use a format with `.000`, such as `dd.mm.yyyy hh:mm:ss.000`.
 - A sheet name has at most 31 characters, without `[ ] : * ? / \`, and it can't start or end with
   `'`.
 - An Excel table can't tell `Name` from `NAME`: with two such column names, the export stops
@@ -3274,6 +3288,7 @@ On the command line, the failed step has a `✗` with the message below it, and 
 | "Formula error in [Gross]: column [Nett] not found (did you mean [Net]?)" | Correct the formula. [Chapter 5](#5-formulas) lists the common mistakes. |
 | "No suitable SQL Server ODBC driver is installed: install 'ODBC Driver 18 for SQL Server' (or 17) from Microsoft." | Install the driver (your IT department may have to). "The ODBC driver '…' is not installed": empty the connection's **ODBC driver** to use driver 18 or 17. |
 | "The table has 2,000,000 rows, but an Excel sheet holds at most 1,048,575 below its header row: filter the table, or export it to a CSV file" | Filter the table, or export it to a CSV file. |
+| "Excel files hold dates from 1900-01-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another day). Dates outside: When has 1 (e.g. 1899-12-31). …" | The export stopped before it changed a file. Change the columns it names to text before the export (**Change type / format**), or correct such dates where they come from ([Export a formatted Excel file](#export-a-formatted-excel-file)). A workbook of the 1904 date system, whose sheet the export replaces, says "This workbook holds dates from 1904-01-01 …". |
 | "This step was saved by a newer version of 'Import CSV / text files' (v4); this app has v3." | Update Tafl: a newer version saved the project. |
 | "Opened report.tafl — 2 step(s) were updated to newer action versions; save to keep this" (status bar) | Not an error: steps saved by an older Tafl were brought up to date. Save to keep this. |
 | "Unknown action 'my.prefix'. Is the plugin that provides it installed?" | Install the plugin ([chapter 13](#13-plugins)). |
@@ -3351,7 +3366,7 @@ what Tafl takes in, what happens with a value outside, and the limits that are k
 | Names and ids in a project file | Names of the project, tables, groups, parameters and connections of at most 1,000 characters; ids of at most 64 characters, and table ids of `t` and at most 18 digits. |
 | Formulas | At most 1,000,000 characters, nested at most 800 levels deep (about 800 additions in a row, or functions inside each other), and numbers of at most 38 digits. |
 | Steps | At most 1,000 formulas in one **Calculate columns**, and 4,000 conditions in one **Filter rows**. |
-| Excel files | 32,767 characters in a cell: longer texts and column names are cut, with a warning. |
+| Excel files | 32,767 characters in a cell: longer texts and column names are cut, with a warning. Dates and date-times from 1900-01-01 to 9999-12-31 23:59:59.999, in a workbook of the 1904 date system from 1904-01-01: **Export to Excel file** stops at others, but writes a date-time after 9999-12-31 23:59:59.999, such as 23:59:59.9999999, as 23:59:59.999. |
 
 Tafl checks values where they come in and where a step makes new ones: in the imports, in the
 values you type into the settings of a step, in parameters, in formulas, and in **Change type /
@@ -3435,6 +3450,12 @@ These limits are known. Each one says what happens, and what to do where there i
 - **Import Parquet files**: a column whose time zone is an offset of minutes (`+05:30`) stops the
   step with a plain message, but a console that runs the project shows a technical crash text above
   it.
+- **Change type / format** of numbers to *Date* or *Date and time* reads them as Excel's day
+  numbers, but the days 1 to 60 come out one day earlier than in Excel, as in LibreOffice: 1 becomes
+  1899-12-31, not 1900-01-01, and 59 becomes 1900-02-27; 60, Excel's 1900-02-29, which doesn't
+  exist, becomes 1900-02-28. From 61, 1900-03-01, the days are Excel's. Where such numbers come from
+  Excel, correct a column of dates after the step with a formula:
+  `IIF([Day] < DATE '1900-02-28', [Day] + 1, [Day])`.
 - With Python 3.12 (a source install), a fixed parameter written with a fraction of a minute,
   `2026-10-25T02:30.5`, is the date-time 02:30:00.5; with Python 3.14, which the download has, it
   stays text.
@@ -3471,6 +3492,13 @@ These limits are known. Each one says what happens, and what to do where there i
   looked at. Have such files written again where they come from.
 - A small, unusual or damaged Excel or Parquet file can end the program: see
   [An unsaved sheet is a draft](#an-unsaved-sheet-is-a-draft).
+- **Import Excel files**: Excel counts a day 1900-02-29, which doesn't exist (its day number 60). A
+  value on that day comes in as 1900-02-28, the day before it, without a message: correct such a
+  date in the workbook. A value on Excel's day 0, 1900-01-00, comes in as 1899-12-31.
+- **Import Excel files**: a column whose dates or date-times are all on 1899-12-30, 1899-12-31 or
+  1904-01-01 comes in as times of day, as a column of Excel's times does: 1904-01-01 08:30 becomes
+  08:30:00, and the date is lost. Where you need it, add it after the import with a formula, such as
+  `DATE '1904-01-01' + [At]`.
 - Decimal numbers of 32 bits inside lists and records of a Parquet file keep the digits of their
   binary form.
 - **Import Parquet files** of all files in a folder, with the cut: when a column becomes text because
