@@ -1,6 +1,6 @@
 # Changes
 
-## 0.7.1 – DATE
+## 0.7.1 – 2026-12-03
 
 This version takes in only the values it supports, and says so where a value is outside: dates of
 the years 1 to 9999, exact decimals of up to 38 digits, names of up to 1,000 characters and the
