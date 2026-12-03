@@ -269,6 +269,20 @@ change results too, where those of 0.7.0 were wrong.
 - **Import CSV / text files**, *All files in a folder* with files of two formats: whole numbers of
   16 to 19 digits in one file beside decimals in another make a column of exact decimals, as in
   one file. Before, it became decimal numbers, and an export wrote `1234567890123460`.
+- **Export to Excel file**, dates and date-times at both ends of the days that an Excel file holds,
+  1900-01-01 to 9999-12-31 23:59:59.999: a date-time on 1900-01-01 shows as that day in Excel;
+  before, as 1900-01-00, Excel's day 0, and **Import Excel files** read it back as a time of day
+  (08:30:00 for 1900-01-01 08:30). A date-time on 1900-02-28 after midnight shows as that day too;
+  before, as 1900-02-29. A date-time after 9999-12-31 23:59:59.999, such as the end of SQL Server's
+  `datetime2`, 9999-12-31 23:59:59.9999999, is written as 23:59:59.999, without a warning; before,
+  from 23:59:59.99994 on, as Excel's 10000-01-01, which Excel shows as #####. Dates and date-times
+  before 1900-01-01 stop the export, and so do those from 10000-01-01 on: "Excel files hold dates
+  from 1900-01-01 to 9999-12-31 23:59:59.999 (earlier ones are shown as ##### or as another day).
+  Dates outside: When has 1 (e.g. 1899-12-31). To export them, change this column to text before
+  this step (Change type / format)". Before, the earlier ones were written as other days or as
+  #####, and the later ones stopped with an error of Python. In a workbook of the 1904 date system,
+  whose sheet the export replaces, the first day is 1904-01-01; before, earlier dates were written
+  as #####.
 - **Export to database** (SQLite): a value that a column of numbers would change stops the export
   with a message that names the column and advises an `INTEGER` or a `TEXT` column, which keep the
   value: a whole number beyond 2^53 in a `REAL`, `FLOAT` or `DOUBLE` column (2^53 + 1 became
@@ -494,6 +508,11 @@ database** version 4.
   exponent is read as a decimal number, which keeps about 15 digits: Whole number takes it only
   below 9,007,199,254,740,992 (Decimal number takes it)". Before, the hint said that whole numbers
   go up to 9,223,372,036,854,775,807, which it is below.
+- **Change type / format** to *Text* of date-times without a time zone, with a format that writes
+  one (`%Z`, `%z`, `%:z`, `%+`): "When: date-times can't be written with the format '%Y-%m-%d %H:%M
+  %Z': the column has no time zone, which the format writes. Use codes without %Z, %z or %+, such as
+  dd.mm.yyyy hh:mm:ss". Before, the message didn't say why, and for `%+` it said "the format '%+'
+  writes no part of a date".
 - **Export to CSV / text file**: a **Date format** with a time of day, a fraction or a number format
   stops the export of a table with dates with "Date format 'dd.mm.yyyy,000' can't write a date: a
   date has no time of day and no fractions of a second (the date-time format writes those). Use
