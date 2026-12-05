@@ -42,6 +42,11 @@ jobs:
           import tafl, os
           tag = os.environ["GITHUB_REF_NAME"]
           assert tag == f"v{tafl.__version__}", f"tag {tag}, but the version is {tafl.__version__}"
+      # Tafl stops at date-times in the periods in which Polars' rules of a time zone are older than
+      # tzdata's (src/tafl/api/_zone_periods.py). The tests compare only the zones of that table;
+      # here all zones are compared, with the versions of the lock file (about 3 minutes).
+      - name: Check the table of the periods of the time zones
+        run: python tools/zone_periods.py --check
       - name: Build and check
         run: python tools/build.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

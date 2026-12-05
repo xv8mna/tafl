@@ -9,6 +9,9 @@ or more times) to take the newest version of only these packages:
 requirements.lock has what Tafl needs to run; requirements-dev.lock adds the tools for the tests,
 requirements-build.lock the tools for the Windows download (tools/build.py).
 All of them work for every Python version Tafl supports (3.12 to 3.14).
+
+After an update of Polars or tzdata, run tools/zone_periods.py and commit the table it writes
+(src/tafl/api/_zone_periods.py): the tests and the release check it against these versions.
 """
 
 from __future__ import annotations
