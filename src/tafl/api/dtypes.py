@@ -61,10 +61,24 @@ _DATETIME_PATTERNS = (
     ("%d.%m.%y %H:%M", r"^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{2} [0-9]{1,2}:[0-9]{2}$"),
 )
 
+# Excel's day numbers: 1 is 1900-01-01, 59 is 1900-02-28, 60 the day 1900-02-29 that Excel counts but
+# that doesn't exist, and 61 is 1900-03-01. So the days before 60 count from 1899-12-31 (0 is Excel's
+# 1900-01-00, lower numbers go on backwards), the days from 61 on from 1899-12-30, as the Export to
+# Excel file step writes them.
 _EXCEL_EPOCH = dt.datetime(1899, 12, 30)
+_EARLY_EPOCH = dt.datetime(1899, 12, 31)
+_DAY_60 = (60 * 86_400_000, 61 * 86_400_000)  # in milliseconds
 # The day numbers of the dates that the app shows: the years 1 to 9999 (2958465 is 31.12.9999)
-_FIRST_DAY = (dt.datetime(1, 1, 1) - _EXCEL_EPOCH).days
+_FIRST_DAY = (dt.datetime(1, 1, 1) - _EARLY_EPOCH).days
 _LAST_DAY = (dt.datetime(9999, 12, 31) - _EXCEL_EPOCH).days
+# The expressions of excel_serial_to_datetime, built once (4,000 columns took 1 s more with them built
+# for each one). They read the day numbers from the column "days".
+_DAY_MS = (pl.col("days") * 86_400_000).round(0)  # to the millisecond, as Excel shows them
+_DAYS_INSIDE = _DAY_MS.is_between(_FIRST_DAY * 86_400_000, (_LAST_DAY + 1) * 86_400_000, closed="left")  # not NaN or inf
+_LATER_DAYS = pl.lit(_EXCEL_EPOCH) + pl.duration(milliseconds=pl.when(_DAYS_INSIDE).then(_DAY_MS).cast(pl.Int64))
+_EARLY_DAY = (_DAY_MS < _DAY_60[0]).cast(pl.Int64) * 86_400_000  # the days before 60: one day more, from 1899-12-31
+_ALL_DAYS = pl.lit(_EXCEL_EPOCH) + pl.duration(milliseconds=pl.when(_DAYS_INSIDE).then(_DAY_MS + _EARLY_DAY).cast(pl.Int64))
+_ON_DAY_60 = _DAY_MS.is_between(*_DAY_60, closed="left")
 # Quoted text ("Uhr") and backslash escapes are literal, like in Excel formats.
 _DATE_TOKEN = re.compile(r'(?i)"[^"]*"|\\.|am/pm|y+|m+|d+|h+|s+|[.,]0+|.', re.S)
 # Number formats: also _x (a space as wide as x), *x (fill with x) and [...] (color, currency).
@@ -550,14 +564,25 @@ def parse_booleans(s: pl.Series) -> pl.Series:
 
 
 def excel_serial_to_datetime(s: pl.Series) -> pl.Series:
-    """Excel day numbers (45658 = 2025-01-01, fractions = time of day) -> Datetime. A day number
-    whose date is not in the years 1 to 9999 (after 2958465, which is 31.12.9999), NaN and
-    infinity become empty."""
+    """Excel day numbers (45658 = 2025-01-01, fractions = time of day) -> Datetime, as Excel counts
+    them: 1 is 1900-01-01, 59 is 1900-02-28 and 61 is 1900-03-01 (see ``_EXCEL_EPOCH``). Day 60,
+    Excel's 1900-02-29, doesn't exist: it stops with an OutsideRange (so does a time on that day).
+    A day number whose date is not in the years 1 to 9999 (before -693594, which is 0001-01-01,
+    or after 2958465, which is 9999-12-31), NaN and infinity become empty. Before, the days 1 to
+    60 came out one day earlier: 1 as 1899-12-31, 60 as 1900-02-28."""
     days = s.alias("days").cast(pl.Float64)  # a fixed name, as in _clean_text
-    ms = (pl.col("days") * 86_400_000).round(0)
-    inside = ms.is_between(_FIRST_DAY * 86_400_000, (_LAST_DAY + 1) * 86_400_000, closed="left")  # not NaN or inf
-    moment = pl.lit(_EXCEL_EPOCH) + pl.duration(milliseconds=pl.when(inside).then(ms).cast(pl.Int64))
-    return days.to_frame().select(moment.alias(s.name)).to_series()
+    low = days.min()
+    if low is None or low >= 61:  # a quick look: mostly all days are from 1900-03-01 on
+        return days.to_frame().select(_LATER_DAYS.alias(s.name)).to_series()
+    out = days.to_frame().select(_ALL_DAYS.alias("moment"), _ON_DAY_60.alias("day_60"))
+    if count := out["day_60"].sum():
+        example = s.filter(out["day_60"])[0]
+        raise OutsideRange(
+            f"{s.name}: Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although "
+            f"Excel counts it: {count:,} value{'s' if count > 1 else ''} (e.g. {example}). Correct "
+            f"{'them' if count > 1 else 'it'} before this step"
+        )
+    return out["moment"].alias(s.name)
 
 
 def numbers_to_datetimes(s: pl.Series, fmt: str = "") -> pl.Series:

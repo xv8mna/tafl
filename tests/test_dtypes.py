@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 from polars.testing import assert_series_equal
 
-from tafl.api import ActionError, dtypes
+from tafl.api import ActionError, dtypes, ranges
 
 
 @pytest.mark.parametrize(
@@ -916,14 +916,44 @@ def test_the_functions_of_a_series_work_for_a_name_like_a_pattern(function, valu
 
 def test_day_numbers_beyond_the_years_1_to_9999_become_empty():
     """Before, 20250101 became a day in the year 57342 (which no export can write), and very big
-    numbers, NaN and infinity stopped with "conversion from f64 to i64 failed"."""
-    days = [2958465.5, 2958466, -693593, -693593.5, 20250101, 1e300, math.nan, math.inf, -math.inf, None, 1.5]
+    numbers, NaN and infinity stopped with "conversion from f64 to i64 failed". -693594 is
+    0001-01-01: the days before Excel's day 60 count from 1899-12-31 (before, -693593 was)."""
+    days = [2958465.5, 2958466, -693594, -693594.5, 20250101, 1e300, math.nan, math.inf, -math.inf, None, 1.5]
     out = dtypes.excel_serial_to_datetime(pl.Series("Amount", days))
     assert out.name == "Amount" and out.dtype == pl.Datetime("us")
     first, last = dt.datetime(1, 1, 1), dt.datetime(9999, 12, 31, 12)
-    assert out.to_list() == [last, None, first, None, None, None, None, None, None, None, dt.datetime(1899, 12, 31, 12)]
+    assert out.to_list() == [last, None, first, None, None, None, None, None, None, None, dt.datetime(1900, 1, 1, 12)]
     whole = dtypes.excel_serial_to_datetime(pl.Series([2**63 - 1, 2958465, None], dtype=pl.Int64))
     assert whole.to_list() == [None, dt.datetime(9999, 12, 31), None]
+
+
+def test_excel_day_numbers_count_as_excel_counts_them():
+    """Day 1 is 1900-01-01, day 59 1900-02-28 and day 61 1900-03-01: the days before 60 count from
+    1899-12-31 (0 is Excel's 1900-01-00, lower numbers go on backwards), the days from 61 on from
+    1899-12-30. Day 60, Excel's 1900-02-29, doesn't exist: it stops, also with a time; to the
+    millisecond, 59.9999999999 is that day too, and 60.99999999999 is 1900-03-01. Before, the days 1
+    to 60 came out one day earlier."""
+    days = [-1, -0.5, 0, 1, 1.25, 59, 59.99999999, 60.99999999999, 61, 45658]
+    out = dtypes.excel_serial_to_datetime(pl.Series("Day", days, dtype=pl.Float64))
+    assert out.to_list() == [
+        dt.datetime(1899, 12, 30),
+        dt.datetime(1899, 12, 30, 12),
+        dt.datetime(1899, 12, 31),
+        dt.datetime(1900, 1, 1),
+        dt.datetime(1900, 1, 1, 6),
+        dt.datetime(1900, 2, 28),
+        dt.datetime(1900, 2, 28, 23, 59, 59, 999000),
+        dt.datetime(1900, 3, 1),
+        dt.datetime(1900, 3, 1),
+        dt.datetime(2025, 1, 1),
+    ]
+    for values, shown in (([60], "1 value (e.g. 60). Correct it"), ([1, 60.5, 59.9999999999], "2 values (e.g. 60.5). Correct them")):
+        with pytest.raises(ranges.OutsideRange) as raised:
+            dtypes.excel_serial_to_datetime(pl.Series("Day", values, strict=False))  # whole numbers, or decimal numbers
+        assert str(raised.value) == (
+            "Day: Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel "
+            f"counts it: {shown} before this step"
+        )
 
 
 _ENDS = [2**63 - 1, 2**63 - 1 - 3600 * 10**9, 2**63 - 1 - 2 * 86_400 * 10**9, -(2**63) + 1, -(2**63) + 7200 * 10**9, 0, -1500, -(10**18) - 7, 10**18 + 999]

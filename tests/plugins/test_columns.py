@@ -178,6 +178,59 @@ def test_excel_day_numbers_to_dates(act):
     assert change(act, df, "serial", "date").to_list() == [dt.date(2025, 1, 1), dt.date(2025, 1, 2)]
 
 
+def test_excel_day_numbers_before_march_1900_are_the_days_that_excel_shows(act):
+    """Excel's day 1 is 1900-01-01 and day 59 1900-02-28; day 60 is its 1900-02-29, which doesn't
+    exist, and day 61 1900-03-01. Below 60 the days count from 1899-12-31 (0 is Excel's 1900-01-00),
+    lower numbers backwards. Before, the days 1 to 60 came out one day earlier: 1 as 1899-12-31."""
+    df = pl.DataFrame(
+        {
+            "Day": [-1, 0, 1, 59, 61, 45658, None],
+            "At": [-0.5, 0.25, 1.5, 59.99998842592, 61.75, 45658.5, None],
+            "Exact": pl.Series([D("1.00"), D("59.50"), D("61.00"), None, None, None, None], dtype=pl.Decimal(10, 2)),
+            "Late": [61.0, 59.5, None, None, None, None, None],  # the lowest one below 61, not below 59
+        }
+    )
+    days = [dt.date(1899, 12, 30), dt.date(1899, 12, 31), dt.date(1900, 1, 1), dt.date(1900, 2, 28), dt.date(1900, 3, 1)]
+    assert change(act, df, "Day", "date").to_list() == [*days, dt.date(2025, 1, 1), None]
+    assert change(act, df, "At", "datetime").to_list() == [
+        dt.datetime(1899, 12, 30, 12),
+        dt.datetime(1899, 12, 31, 6),
+        dt.datetime(1900, 1, 1, 12),
+        dt.datetime(1900, 2, 28, 23, 59, 59),
+        dt.datetime(1900, 3, 1, 18),
+        dt.datetime(2025, 1, 1, 12),
+        None,
+    ]
+    assert change(act, df, "Exact", "datetime").to_list()[:3] == [
+        dt.datetime(1900, 1, 1),
+        dt.datetime(1900, 2, 28, 12),
+        dt.datetime(1900, 3, 1),
+    ]
+    assert change(act, df, "Late", "datetime").to_list()[:2] == [dt.datetime(1900, 3, 1), dt.datetime(1900, 2, 28, 12)]
+
+
+@pytest.mark.parametrize(
+    ("values", "shown"),
+    [
+        ([1, 60, 61], "1 value (e.g. 60). Correct it"),
+        ([60.5, 60.99998842592, 59], "2 values (e.g. 60.5). Correct them"),
+        ([59.9999999999], "1 value (e.g. 59.9999999999). Correct it"),  # 1900-02-29 00:00:00 to the millisecond
+        ([61.0, 60.5], "1 value (e.g. 60.5). Correct it"),  # the lowest one is on that day
+    ],
+)
+@pytest.mark.parametrize("type_", ["date", "datetime"])
+@pytest.mark.parametrize("on_error", ["empty", "fail"])
+def test_excels_day_number_60_stops_change_type(act, values, shown, type_, on_error):
+    """Excel's 1900-02-29 doesn't exist: the step stops, also where values that can't be converted
+    become empty. Before, 60 became 1900-02-28 without a message."""
+    with pytest.raises(ActionError) as raised:
+        change(act, pl.DataFrame({"Day": values}), "Day", type_, on_error=on_error)
+    assert str(raised.value) == (
+        "Day: Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel "
+        f"counts it: {shown} before this step"
+    )
+
+
 def test_numbers_to_dates_with_a_format_of_digits(act):
     """20260131 with yyyymmdd: its digits are read with the format, as the text "20260131" is.
     Before, every number was an Excel day number: 20260131 became a day in the year 57370, without
