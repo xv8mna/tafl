@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from tafl.api import ActionError, dtypes
+from tafl.api import ActionError, dtypes, ranges
 from tafl.api.parameters import DateTimeText
 from tafl.api.testing import StubContext
 
@@ -947,6 +947,60 @@ def test_today_and_now_are_the_local_date_and_time_of_a_columns_time_zone(act, z
     empty = df.with_columns(pl.lit(None, dtype=pl.Datetime("ns", zone)).alias("At"))
     filled = act("rows.fill", empty, {"columns": ["At"], "method": "value", "value": "now"})["At"]
     assert filled.dtype == pl.Datetime("ns", zone) and abs(filled[0] - dt.datetime.now(dt.UTC)) < hour
+
+
+VANCOUVER = "America/Vancouver"  # from 2026-11-01 on -07:00 all year; Tafl's rules still have its clock changes
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-12-01 12:00",  # a local time there, which Tafl would make 20:00 in UTC (it is 19:00)
+        "2026-12-01T20:00:00Z",  # a moment there, whose local time the grid would show as 12:00 (it is 13:00)
+        DateTimeText(" 2026-12-01 12:00:00 ", dt.datetime(2026, 12, 1, 12)),  # a parameter: a moment of this PC's clock
+        "2027-03-14 01:59:59.999999",  # the last microsecond of the period, by Tafl's rules
+    ],
+    ids=["local", "moment", "parameter", "last"],
+)
+def test_a_typed_date_time_in_a_period_of_older_rules_of_the_columns_time_zone_stops(act, value):
+    """Filter rows and Fill empty values in a column with a time zone. The advice works: without
+    the time zone, the column keeps the local times that the grid shows, and the typed value is one."""
+    at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone(VANCOUVER)
+    df = pl.DataFrame({"Name": ["a", "b"], "Start": at})
+    message = (
+        rf"^'{re.escape(value.strip())}' \(column 'Start'\) is in a period in which Tafl's rules of the time zone "
+        r"America/Vancouver are older than its current rules and give other local times: from 2026-11-01 09:00:00 to "
+        r"2027-03-14 10:00:00 in UTC\. Before this step, change the column with Change type / format to Date and time, "
+        r"which has no time zone and keeps the local times that the grid shows$"
+    )
+    for operator in ("=", "<", "in"):
+        with pytest.raises(ranges.OutsideRange, match=message):
+            flt(act, df, ("Start", operator, value))
+    with pytest.raises(ranges.OutsideRange, match=message):
+        act("rows.fill", df, {"columns": ["Start"], "method": "value", "value": value})
+    naive = act("columns.change_type", df, {"columns": [{"column": "Start", "type": "datetime"}]})
+    assert naive["Start"].to_list() == [dt.datetime(2026, 7, 1, 12), None]
+    if not isinstance(value, DateTimeText) and not value.endswith("Z"):
+        filled = act("rows.fill", naive, {"columns": ["Start"], "method": "value", "value": value})
+        assert filled["Start"][1] == dt.datetime.fromisoformat(value)
+        assert names(flt(act, filled, ("Start", "=", value))) == ["b"]
+
+
+def test_a_typed_date_time_just_outside_such_a_period_is_taken(act):
+    """The moment just before it and its end, and a local time after it. (Tafl's rules repeat
+    01:00 to 01:59 on 2026-11-01 there: such a local time stops as one that a clock change repeats.)"""
+    at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone(VANCOUVER)
+    df = pl.DataFrame({"Name": ["a", "b"], "Start": at})
+    for value, moment in (
+        ("2026-11-01T08:59:59.999999Z", dt.datetime(2026, 11, 1, 8, 59, 59, 999999)),
+        ("2027-03-14T10:00:00Z", dt.datetime(2027, 3, 14, 10)),
+        ("2027-03-14 03:00", dt.datetime(2027, 3, 14, 10)),
+    ):
+        filled = act("rows.fill", df, {"columns": ["Start"], "method": "value", "value": value})
+        assert filled["Start"].dt.convert_time_zone("UTC")[1] == moment.replace(tzinfo=dt.UTC)
+        assert names(flt(act, df, ("Start", "<", value))) == ["a"]
+    with pytest.raises(ActionError, match="happens twice in the time zone of column 'Start'"):
+        act("rows.fill", df, {"columns": ["Start"], "method": "value", "value": "2026-11-01 01:30"})
 
 
 @pytest.mark.parametrize("operator", ["=", "in", "not_in"])

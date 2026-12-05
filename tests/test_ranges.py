@@ -352,3 +352,118 @@ def test_the_cut_of_a_time_zone_names_the_moments_that_are_inside(zone, first, l
     assert warnings == [f"2 values of [At] were cut: 1 to {first} in {zone} and 1 to {last} in {zone}"]
     lowest, highest = ranges._ends(pl.Datetime("us", zone))
     assert out["At"].to_physical().to_list() == [highest, lowest, 0]
+
+
+# --- time zones whose rules in Tafl are older than their current rules ---------------------------------
+
+VANCOUVER = "America/Vancouver"
+WINTER = (1793523600, 1805018400)  # its first such period: 2026-11-01 09:00 to 2027-03-14 10:00 in UTC, in seconds
+PER_SECOND = {"ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
+LAST_OF_WINTER = {"ms": "2027-03-14 09:59:59.999", "us": "2027-03-14 09:59:59.999999", "ns": "2027-03-14 09:59:59.999999999"}
+
+
+def _zone_stop(count: int, example: str, period: str, advice: str, name: str = "Start", zone: str = VANCOUVER) -> str:
+    values = f"{count} value{'s are' if count != 1 else ' is'}"
+    return (
+        f"Column “{name}”: Tafl's rules of the time zone {zone} are older than its current rules, and give other local "
+        f"times in some periods. {values} in such a period, e.g. {example} in UTC (the period from {period} in UTC). {advice}"
+    )
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+def test_a_date_time_in_a_period_of_older_rules_of_its_time_zone_stops(unit):
+    """From the first moment of the period to the last one, in the column's unit; not just before
+    it, nor at its end. The step's setting to cut doesn't help: there is no limit to cut to."""
+    per = PER_SECOND[unit]
+    start, end = WINTER[0] * per, WINTER[1] * per
+    outside = _times([start - 1, end, None], unit, VANCOUVER, "Start")
+    assert ranges.check_frame(outside).equals(outside)
+    assert ranges.check_values(outside["Start"], "Start").equals(outside["Start"])
+    period = "2026-11-01 09:00:00 to 2027-03-14 10:00:00"
+    for value, shown in ((start, "2026-11-01 09:00:00"), (end - 1, LAST_OF_WINTER[unit])):
+        inside = _times([start - 1, end, value, None], unit, VANCOUVER, "Start")
+        with pytest.raises(OutsideRange) as stop:
+            ranges.check_frame(inside, cuttable=True, cut=True)
+        assert str(stop.value) == _zone_stop(1, shown, period, ranges.ZONE_FILE)
+        assert stop.value.remedy is None
+        with pytest.raises(OutsideRange) as stop:
+            ranges.check_values(inside["Start"], "Start")
+        assert str(stop.value) == _zone_stop(1, shown, period, ranges.ZONE_STEP)
+
+
+def test_the_stop_counts_the_values_of_all_periods_and_shows_the_first():
+    seconds = [WINTER[0] - 1, 1828000000, WINTER[0] + 86_400, None, WINTER[0] + 3600]  # 1828000000: in the next winter
+    df = _times([s * 1_000_000 if s is not None else None for s in seconds], zone=VANCOUVER, name="Start")
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(df)
+    assert str(stop.value) == _zone_stop(3, "2027-12-05 09:46:40", "2027-11-07 09:00:00 to 2028-03-12 10:00:00", ranges.ZONE_FILE)
+
+
+def test_date_times_before_after_and_between_the_periods_come_in():
+    """Also those beyond the days of the periods, which the quick look by day doesn't hold."""
+    seconds = [
+        int(dt.datetime(year, month, day, tzinfo=dt.UTC).timestamp())
+        for year, month, day in ((1, 1, 2), (1990, 1, 1), (2026, 10, 31), (2027, 7, 1), (2099, 7, 1), (2100, 1, 1), (9999, 12, 31))
+    ]
+    df = _times([s * 1_000_000 for s in seconds], zone=VANCOUVER, name="Start")
+    assert ranges.check_frame(df).equals(df)
+    inside = _times([s * 1_000_000 for s in [*seconds, WINTER[0]]], zone=VANCOUVER, name="Start")
+    with pytest.raises(OutsideRange, match=r"1 value is in such a period, e\.g\. 2026-11-01 09:00:00 in UTC"):
+        ranges.check_frame(inside)
+
+
+@pytest.mark.parametrize("zone", ["Europe/Berlin", None, "UTC"])
+def test_a_column_of_another_time_zone_or_without_one_has_no_such_periods(zone):
+    df = _times([WINTER[0] * 1_000_000, None], zone=zone, name="Start")
+    assert ranges.check_frame(df).equals(df)
+    assert ranges.check_values(df["Start"], "Start").equals(df["Start"])
+
+
+def test_a_period_from_the_year_1_in_nanoseconds():
+    """CST6CDT had -06:00 before 1883 in Python's rules; Polars has the local mean time of Chicago
+    there. Nanoseconds start in 1677: the period is named from the year 1, as it is."""
+    df = _times([ranges.NANOSECONDS[0], None], "ns", "CST6CDT", "Start")
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(df)
+    assert str(stop.value) == _zone_stop(
+        1, "1677-09-22 00:00:00", "0001-01-01 00:00:00 to 1883-11-18 18:00:00", ranges.ZONE_FILE, zone="CST6CDT"
+    )
+
+
+def test_the_quick_look_by_day_finds_what_a_look_at_each_value_finds():
+    """20,000 moments of 2020 to 2099 in Vancouver (many near the clock changes): those whose local
+    time Polars and Python give differently are the values that stop, no other. (After 2099 they
+    differ too: Polars knows clock changes only up to 2099, a known limit of its own.)"""
+    import random
+    import zoneinfo
+
+    rng = random.Random(7)
+    zone = zoneinfo.ZoneInfo(VANCOUVER)
+    low, high = int(dt.datetime(2020, 1, 1, tzinfo=dt.UTC).timestamp()), int(dt.datetime(2100, 1, 1, tzinfo=dt.UTC).timestamp())
+    near = [min(s + rng.randrange(-7200, 7200), high - 1) for s in rng.choices(ranges._zone_ends(VANCOUVER), k=10_000)]
+    seconds = [rng.randrange(low, high) for _ in range(10_000)] + near
+    moments = pl.Series("Start", [s * 1_000_000 for s in seconds], dtype=pl.Int64).cast(pl.Datetime("us", VANCOUVER))
+    polars = moments.dt.replace_time_zone(None).to_list()
+    python = [dt.datetime.fromtimestamp(s, zone).replace(tzinfo=None) for s in seconds]
+    differ = [a != b for a, b in zip(polars, python, strict=True)]
+    assert 0 < sum(differ) < len(seconds)
+    with pytest.raises(OutsideRange, match=rf"Column “Start”: .* {sum(differ):,} values are in such a period"):
+        ranges.check_values(moments, "Start")
+    agree = moments.filter(~pl.Series(differ))
+    assert ranges.check_values(agree, "Start").equals(agree)
+
+
+def test_a_typed_date_time_in_such_a_period():
+    first, last = WINTER[0] * 1_000_000, WINTER[1] * 1_000_000 - 1
+    message = (
+        "'2026-12-01 12:00' (column 'Start') is in a period in which Tafl's rules of the time zone America/Vancouver "
+        "are older than its current rules and give other local times: from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 "
+        f"in UTC. {ranges.ZONE_STEP}"
+    )
+    for moment in (first, last):
+        assert ranges.typed_period_problem(" 2026-12-01 12:00 ", VANCOUVER, moment, "Start") == message
+    assert ranges.typed_period_problem("x", VANCOUVER, first, None).startswith("'x' is in a period in which")
+    for moment in (first - 1, last + 1):
+        assert ranges.typed_period_problem("x", VANCOUVER, moment, "Start") is None
+    assert ranges.typed_period_problem("x", "Europe/Berlin", first, "Start") is None
+    assert ranges.typed_period_problem("x", None, first, "Start") is None

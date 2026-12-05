@@ -355,3 +355,26 @@ def test_decimals_beyond_38_digits_only_by_zeros_of_their_scale_come_in(act, tmp
     df = act("parquet.import", None, {"file": str(tmp_path / "zeros.parquet")}, ctx)
     assert df.schema == {"x": pl.Decimal(38, 9)} and df["x"].to_list() == [decimal.Decimal("1" * 29 + ".12"), decimal.Decimal("1.5")]
     assert ctx.warnings == []
+
+
+def test_a_date_time_in_a_period_of_older_rules_of_its_time_zone_stops_the_import(act, tmp_path):
+    """America/Vancouver keeps -07:00 from 2026-11-01 on; Tafl's rules still have its clock changes,
+    so the grid would show 12:00 for 13:00 there. The setting to cut values doesn't help. The
+    advice works: the same moments in UTC, or as local times without a time zone, come in."""
+    moments = [dt.datetime(2026, 7, 1, 19), dt.datetime(2026, 12, 1, 20), None]  # in UTC
+    utc = pl.Series("Start", moments).dt.replace_time_zone("UTC")
+    pl.DataFrame({"Start": utc.dt.convert_time_zone("America/Vancouver")}).write_parquet(tmp_path / "times.parquet")
+    for cut in ("stop", "cut"):
+        with pytest.raises(ActionError) as stop:
+            act("parquet.import", None, {"file": str(tmp_path / "times.parquet"), "outside": cut})
+        assert str(stop.value) == (
+            "Column “Start”: Tafl's rules of the time zone America/Vancouver are older than its current rules, and give "
+            "other local times in some periods. 1 value is in such a period, e.g. 2026-12-01 20:00:00 in UTC (the period "
+            "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC). Save the column in UTC, or as date-times without a "
+            "time zone, in the file"
+        )
+    pl.DataFrame({"Start": utc}).write_parquet(tmp_path / "utc.parquet")
+    assert act("parquet.import", None, {"file": str(tmp_path / "utc.parquet")})["Start"].equals(utc)
+    local = pl.Series("Start", [dt.datetime(2026, 7, 1, 12), dt.datetime(2026, 12, 1, 13), None])  # the zone's local times
+    pl.DataFrame({"Start": local}).write_parquet(tmp_path / "local.parquet")
+    assert act("parquet.import", None, {"file": str(tmp_path / "local.parquet")})["Start"].equals(local)

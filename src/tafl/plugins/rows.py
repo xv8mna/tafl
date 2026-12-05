@@ -609,6 +609,9 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
         value = typed[key]
     if value is _TOO_LONG:  # the same: a number of more digits than Tafl takes in, read before they were written
         raise ranges.OutsideRange(ranges.typed_too_long(text, column))
+    if isinstance(value, _Moment) and dtype == pl.Datetime and dtype.time_zone is not None:  # also today, now, parameters
+        if (problem := ranges.typed_period_problem(text, dtype.time_zone, value.ns // 1000, column)) is not None:
+            raise ranges.OutsideRange(problem)
     if dtype.is_float():  # the decimal number is the value (a whole-number column compares the digits: see _condition)
         plain = None if typed is None else typed.get(("plain", text.strip()))  # as _read_numbers read it
         _number_in_range(text.strip(), value, dtype, column, plain)

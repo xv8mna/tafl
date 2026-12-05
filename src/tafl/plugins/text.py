@@ -640,7 +640,10 @@ def _check_clock(name: str, zone: str, pairs, typed) -> dict[dt.datetime, int]:
         physical = moments.to_physical().to_list()
         for index, moment in enumerate(physical):  # in UTC too: Python holds no moment beyond the years 1 to 9999
             text = pairs[index // 2][index % 2]
-            if moment is not None and (problem := ranges.typed_moment_problem(text, zone, moment, name)) is not None:
+            if moment is None:
+                continue
+            problem = ranges.typed_moment_problem(text, zone, moment, name) or ranges.typed_period_problem(text, zone, moment, name)
+            if problem is not None:
                 raise ranges.OutsideRange(f"{('Find', 'Replace with')[index % 2]}: {problem}")
         return {local: moment for local, moment in zip(typed_texts, physical, strict=True) if local is not None}
     index = unclear[0]
@@ -813,8 +816,13 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
                 raise ranges.OutsideRange(f"'{text.strip()}' is outside the years 1 to 9999 that Tafl takes in")
             if isinstance(value, _Typed) and value.offset is not None:  # its moment: in UTC too (see _check_clock)
                 moment = (value.local - _EPOCH) // _MICROSECOND - value.offset * 60_000_000
-                if (problem := ranges.typed_moment_problem(text, value.zone, moment)) is not None:
+                problem = ranges.typed_moment_problem(text, value.zone, moment) or ranges.typed_period_problem(
+                    text, dtype.time_zone, moment
+                )
+                if problem is not None:
                     raise ranges.OutsideRange(problem)
+            if isinstance(value, _Moment) and (problem := ranges.typed_period_problem(text, dtype.time_zone, value.micros)):
+                raise ranges.OutsideRange(problem)  # a date-time parameter's moment (local times: see _check_clock)
             if value is None:
                 return None
             converted.append(value)

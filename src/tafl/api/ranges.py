@@ -29,12 +29,18 @@ Replace, Aggregate, Pivot), not on every result.
 - Sizes: a formula of at most 1,000,000 characters (and ``FORMULA_DEPTH`` levels), Calculate
   columns with at most 1,000 formulas, Filter rows with at most 4,000 conditions.
 - Time spans: at most 10,000 years either way (the longest span between two dates that Tafl takes in).
+- Date-times with a time zone: not in a period in which Tafl's rules of that zone (Polars' own
+  copy) are older than the zone's current rules (Python's, from the tzdata package) and give
+  other local times, such as the winters from November 2026 in Vancouver (``_zone_periods``,
+  written by tools/zone_periods.py).
 """
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import contextvars
+import functools
 import re
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -44,6 +50,7 @@ from typing import Any, NamedTuple
 import polars as pl
 
 from . import params as P
+from ._zone_periods import PERIODS as _ZONE_PERIODS
 from .errors import ActionError
 from .names import col
 
@@ -133,7 +140,7 @@ def check_frame(
     lows, highs = physical.min().row(0), physical.max().row(0)
     changed = []
     for k, (name, _dtype) in enumerate(columns):
-        fitted = _fitted(df.get_column(name), name, lows[k], highs[k], cuttable=cuttable, cut=cut, warn=warn)
+        fitted = _fitted(df.get_column(name), name, lows[k], highs[k], cuttable=cuttable, cut=cut, warn=warn, advice=ZONE_FILE)
         if fitted is not None:
             changed.append(fitted.alias(name))
     return df.with_columns(changed) if changed else df
@@ -148,7 +155,7 @@ def check_values(s: pl.Series, column: str | None = None) -> pl.Series:
     if s.dtype not in (pl.Date, pl.Datetime, pl.Duration):
         return s
     physical = s.alias("value").to_physical()  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
-    fitted = _fitted(s, column, physical.min(), physical.max(), cuttable=False)
+    fitted = _fitted(s, column, physical.min(), physical.max(), cuttable=False, advice=ZONE_STEP)
     return s if fitted is None else fitted.alias(s.name)
 
 
@@ -161,10 +168,11 @@ def _fitted(
     cuttable: bool,
     cut: bool = False,
     warn: Callable[[str], None] | None = None,
+    advice: str,
 ) -> pl.Series | None:
     """The checks of ``check_frame`` for one column, whose lowest and highest physical values are
     ``low`` and ``high``: None when they are all inside, else the column changed, or an
-    OutsideRange."""
+    OutsideRange. ``advice``: what to do about a date-time in a period of ``check_zone_periods``."""
     if low is None or high is None:
         return None
     dtype = values.dtype
@@ -172,8 +180,15 @@ def _fitted(
         check_spans(values, name, low, high)
         return None
     if isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns":
-        return _nanoseconds(values, name, low, high)
-    return _dates(values, name, low, high, cuttable=cuttable, cut=cut, warn=warn)
+        fitted = _nanoseconds(values, name, low, high)
+    else:
+        fitted = _dates(values, name, low, high, cuttable=cuttable, cut=cut, warn=warn)
+    if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+        if fitted is None:
+            check_zone_periods(values, name, advice, low, high)
+        else:  # in microseconds now, or cut to the years 1 to 9999
+            check_zone_periods(fitted, name, advice)
+    return fitted
 
 
 def _dates(
@@ -447,6 +462,113 @@ def typed_moment_problem(text: str, zone: str, moment: int, column: str | None =
         f"'{_short(text.strip())}' is {text_of(moment, pl.Datetime('us'))} in UTC ({where}), outside the years "
         f"{FIRST_YEAR} to {LAST_YEAR} that Tafl takes in"
     )
+
+
+# --- time zones whose rules in Tafl are older than their current rules -----------------------------
+
+# What to do about date-times in such a period: those of a file; those of a column that a step changes,
+# which had none (Change type keeps the local times of the other values, which are right)
+ZONE_FILE = "Save the column in UTC, or as date-times without a time zone, in the file"
+ZONE_STEP = (
+    "Before this step, change the column with Change type / format to Date and time, which has no time zone and keeps "
+    "the local times that the grid shows"
+)
+
+
+@functools.cache
+def _zone_ends(zone: str) -> tuple[int, ...]:
+    """The starts and ends of the periods of ``zone`` (see ``_zone_periods``) in seconds since 1970
+    in UTC, in order: a moment is in a period when an odd number of them are at or before it. A
+    period starts and ends at a whole second, so the second a moment is in tells it."""
+    return tuple(end for period in _ZONE_PERIODS.get(zone, ()) for end in period)
+
+
+@functools.cache
+def _zone_days(zone: str) -> tuple[int, pl.Series]:
+    """For a quick look at many values: the first day of the periods of ``zone`` (in days since
+    1970), and for each day from it to the last day of a period: 0 when the whole day is
+    outside the periods, 1 when it is inside one, 2 when one starts or ends within it."""
+    ends = pl.Series("ends", _zone_ends(zone), dtype=pl.Int64)
+    first, last = ends[0] // _DAY_SECONDS, (ends[-1] - 1) // _DAY_SECONDS
+    starts = pl.int_range(first, last + 1, eager=True, dtype=pl.Int64) * _DAY_SECONDS
+    before = ends.search_sorted(starts, side="right")  # the ends at or before the start of each day
+    within = ends.search_sorted(starts + _DAY_SECONDS, side="left") - before  # and those after it within the day
+    kinds = pl.select(pl.when(pl.lit(within) > 0).then(2).otherwise(pl.lit(before) % 2).cast(pl.UInt8)).to_series()
+    return first, kinds
+
+
+def check_zone_periods(values: pl.Series, name: str | None, advice: str, low: int | None = None, high: int | None = None) -> None:
+    """For date-times with a time zone: an OutsideRange when one is in a period in which Tafl's
+    rules of the zone give other local times than the zone's current rules (see the module),
+    with ``advice``, what to do (``ZONE_FILE``, ``ZONE_STEP``); ``name``: the column. Nothing to do
+    for the other zones (most of them), nor for values all before or after the periods, told by
+    the lowest and the highest physical value (``low`` and ``high``, if they are known), or for
+    values whose days have no period. Else each value's day tells whether it is outside them, and
+    only the values of the other days are looked at to the second (a million values took 30 ms to
+    the second, 6 ms by their days)."""
+    dtype = values.dtype
+    if not isinstance(dtype, pl.Datetime) or dtype.time_zone not in _ZONE_PERIODS:
+        return
+    ends, per_second = _zone_ends(dtype.time_zone), _PER_SECOND[dtype.time_unit]
+    physical = values.alias("value").to_physical()  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
+    if low is None or high is None:
+        low, high = physical.min(), physical.max()
+    if low is None or high is None or high // per_second < ends[0] or low // per_second >= ends[-1]:
+        return
+    first, kinds = _zone_days(dtype.time_zone)  # the days from the first (in days since 1970)
+    per_day = _DAY_SECONDS * per_second
+    low_day, high_day = max(low // per_day - first, 0), min(high // per_day - first, kinds.len() - 1)
+    if not kinds.slice(low_day, high_day - low_day + 1).max():  # no period within the days of the values
+        return
+    if physical.null_count():
+        physical = physical.drop_nulls()
+    day = physical // per_day - first  # the day of each value (toward the earlier one)
+    if low_day != low // per_day - first or high_day != high // per_day - first:  # some values are on days without a kind
+        maybe = day.is_between(0, kinds.len() - 1) & (kinds.gather(day.clip(0, kinds.len() - 1)) > 0)
+    else:
+        maybe = kinds.gather(day) > 0
+    if not maybe.any():
+        return
+    rows = maybe.arg_true()
+    seconds = physical.gather(rows) // per_second  # the second each of them is in (toward the earlier one)
+    places = pl.Series("ends", ends, dtype=pl.Int64).search_sorted(seconds, side="right")
+    inside = (places % 2) == 1
+    count = int(inside.sum())
+    if not count:
+        return
+    first_inside = inside.arg_true()[0]
+    example, place = physical[rows[first_inside]], places[first_inside]
+    values_text = f"{count:,} value{'s are' if count != 1 else ' is'}"
+    raise OutsideRange(
+        f"{_subject(name)}Tafl's rules of the time zone {dtype.time_zone} are older than its current rules, and give "
+        f"other local times in some periods. {values_text} in such a period, e.g. {text_of(example, dtype)} in UTC "
+        f"(the period from {_period(ends, place)}). {advice}"
+    )
+
+
+def typed_period_problem(text: str, zone: str | None, moment: int, column: str | None = None) -> str | None:
+    """For a typed date-time whose moment is ``moment`` (microseconds since 1970 in UTC) in a column
+    with the time zone ``zone`` (named when ``column`` is given): the message when it is in a
+    period of ``check_zone_periods``, else None. A typed local time there is read by Tafl's older
+    rules: its moment may be another one."""
+    if zone not in _ZONE_PERIODS:
+        return None
+    ends = _zone_ends(zone)
+    place = bisect.bisect_right(ends, moment // 1_000_000)
+    if place % 2 == 0:
+        return None
+    where = f" (column '{column}')" if column is not None else ""
+    return (
+        f"'{_short(text.strip())}'{where} is in a period in which Tafl's rules of the time zone {zone} are older than "
+        f"its current rules and give other local times: from {_period(ends, place)}. {ZONE_STEP}"
+    )
+
+
+def _period(ends: tuple[int, ...], place: int) -> str:
+    """The period that ends at ``ends[place]`` (in seconds) as text: 2026-11-01 09:00:00 to
+    2027-03-14 10:00:00 in UTC."""
+    start, end = (text_of(ends[k] * 1_000_000, pl.Datetime("us")) for k in (place - 1, place))
+    return f"{start} to {end} in UTC"
 
 
 # --- decimal numbers ---------------------------------------------------------------------------------
