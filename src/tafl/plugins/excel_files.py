@@ -7,6 +7,7 @@ import datetime as dt
 import fnmatch
 import logging
 import re
+import unicodedata
 from pathlib import Path
 
 import fastexcel
@@ -457,15 +458,21 @@ def export_excel(df, p, ctx):
         ctx.warn(_rounded_message(rounded))
 
 
+def _blank(written: str) -> bool:
+    """A format of only whitespace and format characters (Unicode category Cf, such as U+200B and
+    U+FEFF, which nothing shows) counts as no format: Excel would show only those characters."""
+    return all(c.isspace() or unicodedata.category(c) == "Cf" for c in written)
+
+
 def _formats_twice(rows) -> list[str]:
     """A column in several rows of the formats for single columns with different formats (a project
     file can have them): which one is meant is not clear, so the export stops; before, the last row
-    counted. The same format in several rows counts once; a row without a format (or with spaces
-    only) is left out, as the export leaves it out."""
+    counted. The same format in several rows counts once; a row without a format (see ``_blank``)
+    is left out, as the export leaves it out."""
     formats: dict[str, dict[str, list[int]]] = {}  # column -> format -> its rows
     for number, row in enumerate(rows if isinstance(rows, list) else [], start=1):
         column, written = row.get("column"), row.get("format")
-        if isinstance(column, str) and column and isinstance(written, str) and written.strip():
+        if isinstance(column, str) and column and isinstance(written, str) and not _blank(written):
             formats.setdefault(column, {}).setdefault(written, []).append(number)
     problems = []
     for column, found in formats.items():
@@ -554,13 +561,13 @@ def _write(df: pl.DataFrame, workbook, sheet: str, p) -> None:
     own = not isinstance(workbook, xlsxwriter.Workbook)
     book = xlsxwriter.Workbook(str(workbook), xlsx.BOOK_OPTIONS) if own else workbook  # (its dates: see write_frame)
     # an empty format is the default one, as when the setting is missing (Excel would get an empty format code)
-    fmt = {key: getattr(p, key) if getattr(p, key).strip() else default for key, default in _FORMATS.items()}
+    fmt = {key: default if _blank(getattr(p, key)) else getattr(p, key) for key, default in _FORMATS.items()}
     dtype_formats: dict = {pl.Date: fmt["date_format"], pl.Datetime: fmt["datetime_format"], pl.Duration: "[h]:mm:ss"}
     dtype_formats |= {t: fmt["integer_format"] for t in _INTEGER_TYPES}
     dtype_formats |= {pl.Float32: fmt["number_format"], pl.Float64: fmt["number_format"], pl.Decimal: fmt["number_format"]}
     # exact decimals without decimal places, such as IDs of a database, are whole numbers (by their own type)
     dtype_formats |= {t: fmt["integer_format"] for t in df.schema.values() if isinstance(t, pl.Decimal) and not t.scale}
-    own_formats = {row.column: row.format for row in p.column_formats if row.column and row.format.strip()}
+    own_formats = {row.column: row.format for row in p.column_formats if row.column and not _blank(row.format)}
     xlsx.write_frame(
         df,
         book,

@@ -83,8 +83,8 @@ def formats(*rows):
 def test_a_column_with_two_formats_stops_the_export(registry, act, tmp_path):
     """A project file can give a column several rows of Formats for single columns: the last row
     counted, without a word. Different formats stop the export now, before it writes; the same
-    format twice counts once, and a row without a format (or with spaces only) is left out, as
-    before."""
+    format twice counts once, and a row without a format (or with spaces only, see
+    test_a_format_of_only_invisible_characters_counts_as_none) is left out, as before."""
     df = pl.DataFrame({"Rate": [0.19], "Qty": [3]})
     path = tmp_path / "out.xlsx"
     action = registry.actions["excel.export"]
@@ -103,6 +103,24 @@ def test_a_column_with_two_formats_stops_the_export(registry, act, tmp_path):
     act("excel.export", df, same, StubContext(mode="run"))
     cells = openpyxl.load_workbook(path)["Sheet1"]
     assert [cells["A2"].number_format, cells["B2"].number_format] == ["0%", "0.0"]
+
+
+@pytest.mark.parametrize("blank", ["\u200b", "\ufeff", " \u200b\t\ufeff\u3000"], ids=["zero-width space", "byte order mark", "mixed"])
+def test_a_format_of_only_invisible_characters_counts_as_none(registry, act, tmp_path, blank):
+    """Whitespace and format characters (Unicode category Cf) show nothing: such a format counts
+    as none, as an empty one does. Beside another row of the column it is left out, and as the
+    format of a type the default counts. Before, the step stopped for two formats, or wrote the
+    characters as the format code (Excel then showed only them)."""
+    df = pl.DataFrame({"Rate": [0.19], "Qty": [3], "Day": [dt.date(2025, 12, 31)]})
+    path = tmp_path / "out.xlsx"
+    action = registry.actions["excel.export"]
+    rows = formats(("Rate", blank), ("Rate", "0%"), ("Qty", blank))
+    params = {"file": str(path), "column_formats": rows, "date_format": blank, "integer_format": blank}
+    assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == []
+    act("excel.export", df, params, StubContext(mode="run"))
+    cells = openpyxl.load_workbook(path)["Sheet1"]
+    assert [cells["A2"].number_format, cells["B2"].number_format, cells["C2"].number_format] == ["0%", "0", "dd.mm.yyyy"]
+    assert cells["C2"].value == dt.datetime(2025, 12, 31)
 
 
 def test_a_column_with_two_formats_is_a_warning_while_editing_and_stops_a_run(registry, tmp_path):
@@ -454,6 +472,22 @@ def test_write_frame_gives_day_numbers_the_format_of_the_other_date_times(tmp_pa
     cells = openpyxl.load_workbook(path)["S"]
     assert cells["A2"].value == dt.datetime(1900, 1, 1, 8)  # openpyxl counts as Excel does
     assert [cells["A2"].number_format, cells["B2"].number_format] == [expected, expected]
+
+
+@pytest.mark.parametrize("unit", ["us", "ns"])
+def test_write_frame_gives_zoned_day_numbers_the_format_of_the_other_date_times(tmp_path, unit):
+    """Polars writes date-times with a time zone as their local times, those of nanoseconds in
+    microseconds (see xlsx._local_type): the day numbers of such a column get the format of the
+    key that Polars uses for the later date-times of the same type."""
+    path = tmp_path / "book.xlsx"
+    moments = [dt.datetime(1900, 1, 1, 8), dt.datetime(2025, 1, 1, 8)]
+    zoned = pl.Series(moments, dtype=pl.Datetime(unit)).dt.replace_time_zone("Europe/Berlin")
+    frame = pl.DataFrame({"Early": zoned[:1], "Later": zoned[1:]})
+    with xlsxwriter.Workbook(str(path)) as book:
+        xlsx.write_frame(frame, book, "S", dtype_formats={pl.Datetime("us"): "dd.mm.yyyy hh:mm"})
+    cells = openpyxl.load_workbook(path)["S"]
+    assert [cells["A2"].value, cells["B2"].value] == moments  # local times
+    assert [cells["A2"].number_format, cells["B2"].number_format] == ["dd.mm.yyyy hh:mm"] * 2
 
 
 def test_a_row_without_a_format_leaves_a_day_number_column_the_steps_format(act, tmp_path):

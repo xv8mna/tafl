@@ -325,6 +325,26 @@ def test_cut_text_keeps_32767_units_of_utf16(text, cut):
     assert cut == text or xlsx.text_units(text[: len(cut) + 1]) > xlsx.MAX_TEXT
 
 
+EDGE = "\U0001f600" * 16_384  # 16,384 characters, 32,768 units of UTF-16
+
+
+def test_write_frame_cuts_a_text_of_16384_emoji(tmp_path):
+    """A text of up to 16,383 characters always fits (32,766 units at most) and is written as it
+    is; one of 16,384 characters can be more than 32,767 units: it is cut."""
+    path = tmp_path / "book.xlsx"
+    with xlsxwriter.Workbook(str(path)) as book:
+        xlsx.write_frame(pl.DataFrame({"T": [EDGE]}), book, "S")
+    assert openpyxl.load_workbook(path)["S"]["A2"].value == "\U0001f600" * 16_383
+
+
+def test_the_export_cuts_a_text_of_16384_emoji_with_a_warning(act, tmp_path):
+    path = tmp_path / "out.xlsx"
+    ctx = StubContext(mode="run")
+    act("excel.export", pl.DataFrame({"T": [EDGE, "x"]}), {"file": str(path)}, ctx)
+    assert openpyxl.load_workbook(path).active["A2"].value == "\U0001f600" * 16_383
+    assert ctx.warnings == ["1 text was cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds"]
+
+
 def test_long_texts_counts_the_texts_that_a_cell_doesnt_hold_whole():
     """Also in a column named like a pattern, and in categories."""
     long = ["x" * 32_768, "\U0001f600" * 16_384, "a" * 32_766 + "\U0001f600"]
