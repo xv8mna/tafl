@@ -347,7 +347,10 @@ def _run(engine: Engine, args: argparse.Namespace, console: Console, stop: threa
 
 
 def _print_table(engine: Engine, table: Table, result: TableResult, console: Console) -> bool:
-    """Prints a table's steps with their results; True if it has an error."""
+    """Prints a table's steps with their results; True if it has an error. Programs that run
+    projects read these lines (the table's name at column 0, a failed step's line with the symbol
+    first, its error on the next lines, indented by 10 spaces, see ``Console.step``): change their
+    layout only together with test_the_console_lines_that_programs_read in tests/test_cli.py."""
     console.print(table.name)
     if result.skipped:
         console.print(f"  {console.symbol(Status.DISABLED)} skipped: {result.skipped}")
@@ -717,7 +720,7 @@ class Console:
             details = f"   (skipped: {result.skip_reason})" if result.skip_rest else "   (runs only when the project is run)"
         self.print(f" {marker}{self.symbol(result.status)} {number}. {description}{details}")
         if result.error and result.status == Status.ERROR and result.error != shown:
-            for line in result.error.splitlines():
+            for line in result.error.splitlines():  # programs read it here, below the step (see _print_table)
                 self.print(f"          {line}")
         self.notes((level, text) for level, text in result.messages if level == "warning" or result.status != Status.SKIPPED)
 

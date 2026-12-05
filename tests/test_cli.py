@@ -1257,3 +1257,108 @@ def test_a_run_follows_the_choice_to_cut_values_outside_tafls_ranges(tmp_path, c
     project.save(path)
     assert main(["run", str(path)]) == 0
     assert "1 value of [Due] was cut to 9999-12-31" in capsys.readouterr().out
+
+
+CONSOLE_STEPS = '''
+from tafl.api import ActionError, action
+
+
+@action("demo.fails", "Fails")
+def fails(df, p, ctx):
+    raise ActionError("The server did not answer\\nIt was asked twice")
+
+
+@action("demo.warns_then_fails", "Warns, then fails")
+def warns_then_fails(df, p, ctx):
+    ctx.log("Read 1 row")
+    ctx.warn("Row 2 was empty")
+    raise ActionError("Column 'x' is missing")
+'''
+
+
+def _read_as_a_program(lines: list[str], symbol: str) -> list[tuple[str | None, str, str | None]]:
+    """What a program that runs tafl takes from its console: for each line whose first word is the
+    symbol of an error, the table (the last line before it at column 0), the rest of the line
+    without the seconds, and the error (the next line, when it is indented by at least 6 spaces;
+    else None)."""
+    found, table = [], None
+    for k, line in enumerate(lines):
+        if line[:1] not in ("", " "):
+            table = line
+            continue
+        words = line.split(maxsplit=1)
+        if words[:1] == [symbol]:
+            following = lines[k + 1] if k + 1 < len(lines) else ""
+            error = following.strip() if following.startswith(" " * 6) and following.strip() else None
+            found.append((table, re.sub(r"   \d+\.\d\ds$", "", words[1]), error))
+    return found
+
+
+@pytest.mark.parametrize(("encoding", "symbol"), [("utf-8", "✗"), ("cp1252", "ERR")])
+def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
+    """Programs that run projects with tafl run read its console (stdout and stderr in one stream,
+    without a console window) to show why a run failed: the table's name at column 0; the failed
+    step's line, indented, whose first word is ✗ (ERR where the console can't show Unicode, as in a
+    pipe in the Windows code page); the error on the next line, indented by at least 6 spaces (each
+    of its lines by 10; the step's notes and warnings come after it). Its layout changes only
+    together with this test."""
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    (plugins / "steps.py").write_text(CONSOLE_STEPS, encoding="utf-8")
+    (plugins / "quits.py").write_text("import sys\nsys.exit('plugin says bye')\n", encoding="utf-8")  # a warning first
+    (tmp_path / "orders.csv").write_text("Id\n1\n", encoding="utf-8")
+    project = Project(name="Console")
+    for name, actions in (("Works", []), ("Fails at step 2", ["demo.fails", "csv.export"]), ("Warns, then fails", ["demo.warns_then_fails"])):
+        table = project.add_table(name)
+        project.add_step(table, "csv.import", {"file": "orders.csv"})
+        for action_id in actions:
+            project.add_step(table, action_id, {"file": "out.csv"} if action_id == "csv.export" else {})
+    project.add_table("Empty")
+    project.add_step(project.add_table("Maybe"), "csv.import", {"file": "orders.csv"})
+    off = project.add_table("Off")
+    project.add_step(off, "csv.import", {"file": "orders.csv"})
+    off.enabled = False
+    path = project.save(tmp_path / "console.tafl")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    next(table for table in data["tables"] if table["name"] == "Maybe")["enabled"] = "maybe"  # neither on nor off
+    path.write_text(json.dumps(data), encoding="utf-8")
+    environment = {**os.environ, "APPDATA": str(tmp_path / "appdata"), "PYTHONIOENCODING": encoding}
+    for name in ("TAFL_PLUGINS", "PYTHONUTF8"):
+        environment.pop(name, None)
+    done = subprocess.run(
+        [sys.executable, "-m", "tafl", "--plugins", str(plugins), "run", str(path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=environment,
+        timeout=120,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    lines = done.stdout.decode(encoding).splitlines()
+    assert done.returncode == 1, lines
+    assert [line for line in lines if line[:1] not in ("", " ")][:-1] == [
+        "Warning: Plugin 'quits' failed to load: SystemExit: plugin says bye",
+        "Works",
+        "Fails at step 2",
+        "Warns, then fails",
+        "Empty",
+        "Maybe",
+        "Off",
+    ]
+    assert re.fullmatch(r"Failed in \d+\.\d\ds", lines[-1])
+    assert _read_as_a_program(lines, symbol) == [
+        ("Fails at step 2", "2. Fails", "The server did not answer"),
+        ("Warns, then fails", "2. Warns, then fails", "Column 'x' is missing"),
+        # Here the rules don't hold: a table's own error is on the line of the symbol, and the next
+        # line is the next table's name (or "Failed in"), not an error indented by 6 spaces
+        ("Empty", "The table has no steps yet", None),
+        # Nor here: a table whose "on" value is neither true nor false has its own error on the line
+        # of the symbol, then its first step's line, with the symbol and the same error, which is not
+        # printed again: the next table's name comes after it
+        ("Maybe", 'Table is on: "maybe" is not true or false', None),
+        ("Maybe", "1. Import orders.csv", None),
+    ]
+    failed = lines.index("Fails at step 2") + 3  # the table's name, step 1 and its note, step 2
+    assert lines[failed + 1 : failed + 3] == ["          The server did not answer", "          It was asked twice"]
+    warned = lines.index("Warns, then fails") + 3
+    assert lines[warned + 1 : warned + 4] == ["          Column 'x' is missing", "          i Read 1 row", "          ! Row 2 was empty"]
+    assert lines[lines.index("Off") + 1] == ("  ○ skipped: turned off" if symbol == "✗" else "  OFF  skipped: turned off")
