@@ -866,11 +866,13 @@ def _bytes(text: str, column: str) -> bytes:
 def _number_in_range(text: str, number: float, dtype: pl.DataType, column: str, plain: str | None = None) -> None:
     """A number typed for a column, read as the decimal number ``number``: beyond decimal numbers
     it stops the step (1e400 would be infinite); for a column of decimal numbers also when they
-    don't keep its digits, which would compare with other rows or fill in another value. ``plain``:
-    the number as the step read it (see ``_read_numbers``), else None."""
-    problem = ranges.typed_float_problem(text, number, column, plain=plain)
-    if problem is None and dtype == pl.Float64:
-        problem = ranges.typed_digits_problem(text, number, column, plain=plain)
+    don't keep its digits, which would compare with other rows or fill in another value; a plugin's
+    column of decimal numbers of 32 bits by their own range and digits. ``plain``: the number as
+    the step read it (see ``_read_numbers``), else None."""
+    kind = pl.Float32 if dtype == pl.Float32 else pl.Float64  # a whole-number column that it makes decimal numbers: 64 bits
+    problem = ranges.typed_float_problem(text, number, column, plain=plain, dtype=kind)
+    if problem is None and dtype.is_float():
+        problem = ranges.typed_digits_problem(text, number, column, plain=plain, dtype=kind)
     if problem is not None:
         raise ranges.OutsideRange(problem)
 

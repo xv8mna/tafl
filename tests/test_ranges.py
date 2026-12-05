@@ -205,6 +205,58 @@ def test_digits_of_a_decimal_number():
     )
 
 
+_BIG_32 = "is too big for a decimal number of 32 bits (column 'Net'): decimal numbers of 32 bits reach up to 3.4028235e+38"
+_SMALL_32 = (
+    "is too close to 0 for a decimal number of 32 bits (column 'Net'): a value other than 0 needs to be at least "
+    "1.1754944e-38"
+)
+
+
+def test_numbers_typed_for_decimal_numbers_of_32_bits_reach_as_far_as_those_do():
+    """A plugin's column of decimal numbers of 32 bits (Float32): the largest one and a number that
+    becomes it fit, one that becomes infinite there doesn't; the smallest that keeps all its digits
+    fits, one below it (fewer digits, or 0) doesn't; 0, nan and the word inf are what they say.
+    Before, the limits of 64 bits applied: 3.5e38 became infinity, 1e-46 became 0."""
+    f32 = pl.Float32
+    for text in ["3.4028234663852886e38", "3,4028235e38", "-3,4028235e38", "1.1754943508222875e-38", "0", "0e5 €", "nan", "inf", "1,5"]:
+        number = float(text.replace(",", ".").replace(" €", ""))
+        assert ranges.typed_float_problem(text, number, "Net", dtype=f32) is None, text
+    for text, number, message in [
+        ("3,4028236e38", 3.4028236e38, _BIG_32),  # beyond the largest (and the halfway point to the next power of 2)
+        ("-3,5e38", -3.5e38, _BIG_32),
+        ("1e300", 1e300, _BIG_32),
+        ("1e400", float("inf"), _BIG_32),
+        ("1,1754942e-38", 1.1754942e-38, _SMALL_32),  # below the smallest: fewer digits
+        ("-1e-46", -1e-46, _SMALL_32),  # becomes 0
+        ("1e-400", 0.0, _SMALL_32),
+    ]:
+        assert ranges.typed_float_problem(text, number, "Net", dtype=f32) == f"'{text}' {message}", text
+    assert ranges.typed_float_problem("3,5e38", 3.5e38, "Net") is None  # in 64 bits as before
+    assert ranges.typed_float_problem("1e-400 €", 0.0, "Net", plain="1e-400", dtype=f32) == f"'1e-400 €' {_SMALL_32}"
+
+
+def test_digits_of_a_decimal_number_of_32_bits():
+    """Every number of up to 6 significant digits keeps them in 32 bits, many of 7 or more do (as the
+    grid shows them); one that doesn't stops, as in 64 bits. Before, 16777217 became 16777216."""
+    f32 = pl.Float32
+    kept = [("999999", 999999.0), ("1234567", 1234567.0), ("16777216", 16777216.0), ("123456,7", 123456.7), ("0,1", 0.1),
+            ("3,4028235e38", 3.4028235e38), ("1,1754944e-38", 1.1754944e-38)]  # fmt: skip
+    for text, number in kept:  # the limits as the message names them, too
+        assert ranges.typed_digits_problem(text, number, "Net", ",", dtype=f32) is None, text
+    assert ranges.typed_digits_problem("1,1754943508222875e-38", 1.1754943508222875e-38, None, ",", dtype=f32) == (
+        "'1,1754943508222875e-38' has more digits than a decimal number of 32 bits keeps (about 7), so it would be "
+        "0.000000000000000000000000000000000000011754944"
+    )
+    assert ranges.typed_digits_problem("16777217", 16777217.0, "Net", ",", dtype=f32) == (
+        "'16777217' has more digits than a decimal number of 32 bits keeps (about 7), so in column 'Net' it would be 16777216"
+    )
+    assert ranges.typed_digits_problem("0,12345678", 0.12345678, None, ",", dtype=f32) is None  # the grid shows 0.12345678
+    assert ranges.typed_digits_problem("8589973000", 8589973000.0, None, ",", dtype=f32) == (  # 7 significant digits
+        "'8589973000' has more digits than a decimal number of 32 bits keeps (about 7), so it would be 8589974000"
+    )
+    assert ranges.typed_digits_problem("16777217", 16777217.0, "Net", ",") is None  # 64 bits keep it
+
+
 def test_exact_decimals_of_up_to_38_digits():
     fits = [D("1" * 30 + ".12345678"), D("-0.5"), None]
     assert ranges.fit_decimals("Amount", fits) == (fits, 8)

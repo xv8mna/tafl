@@ -1019,12 +1019,13 @@ def _number_in_range(text: str, number: float | None, dtype: pl.DataType, plain:
     it stops the step (1e400 would be infinite; a column of whole numbers takes only whole
     numbers); for a column of decimal numbers also when they don't keep its digits: Find
     would find other cells, Replace with write another value. (``_typed_pairs``' caller names the
-    column.) ``plain``: the number as the step read it (see ``_numbers``), else None."""
+    column.) A plugin's column of decimal numbers of 32 bits: by their own range and digits.
+    ``plain``: the number as the step read it (see ``_numbers``), else None."""
     if number is None or not dtype.is_float():  # a whole-number column takes only whole numbers (else it becomes text)
         return
-    problem = ranges.typed_float_problem(text.strip(), number, None, plain=plain)  # as the number was read (_numbers)
-    if problem is None and dtype == pl.Float64:
-        problem = ranges.typed_digits_problem(text, number, None, plain=plain)
+    problem = ranges.typed_float_problem(text.strip(), number, None, plain=plain, dtype=dtype)  # as read (_numbers)
+    if problem is None:
+        problem = ranges.typed_digits_problem(text, number, None, plain=plain, dtype=dtype)
     if problem is not None:
         raise ranges.OutsideRange(problem)
 

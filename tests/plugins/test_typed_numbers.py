@@ -41,6 +41,7 @@ import pytest
 import tafl.plugins.rows as rows_plugin
 from tafl.api import ActionError, dtypes
 from tafl.api.testing import StubContext
+from tafl.core import Registry
 
 GOLDEN = Path(__file__).resolve().parent / "golden_typed_numbers.json"
 UPDATE = "TAFL_UPDATE_GOLDEN"
@@ -535,3 +536,56 @@ def test_the_list_covers_the_kinds_of_typed_numbers():
     assert all(set(by_text) == set(TEXTS) for by_text in golden.values())
     for kind in ("1,5", "1.5", "1.000", "1,234.5", "1e3", "1e400", "", "x", "€7", "18446744073709551615"):
         assert kind in TEXTS
+
+
+_SMALL_NUMBERS = """
+import polars as pl
+
+from tafl.api import action
+
+
+@action("my.small_numbers", "Small numbers")
+def small_numbers(df, p, ctx):
+    return pl.DataFrame({"V": pl.Series([1.5, None, 0.1], dtype=pl.Float32)})
+"""
+
+
+def test_a_plugins_decimal_numbers_of_32_bits_take_typed_numbers_of_their_range(tmp_path):
+    """A plugin's column of decimal numbers of 32 bits (Float32): Fill empty values, Filter rows (> and
+    is one of) and Replace (Find and Replace with) take a typed number up to the largest of 32 bits,
+    down to the smallest that keeps its digits, and with as many digits as it keeps; beyond, the step
+    stops with a message that names the limits of 32 bits. Before, 3.5e38 became infinity, 1e-46
+    became 0 and 16777217 became 16777216, without a message."""
+    (tmp_path / "small.py").write_text(_SMALL_NUMBERS, encoding="utf-8")
+    registry = Registry()
+    registry.load_builtin()
+    registry.load_folder(tmp_path)
+    assert not registry.errors, registry.errors
+    df = registry.actions["my.small_numbers"](None, {}, StubContext())
+    assert df.schema["V"] == pl.Float32
+
+    def step(action_id, params):
+        return lambda text: registry.actions[action_id](df, params(text), StubContext())
+
+    steps = {
+        "fill": step("rows.fill", lambda text: {"columns": ["V"], "method": "value", "value": text}),
+        "filter": step("rows.filter", lambda text: {"conditions": [{"column": "V", "operator": ">", "value": text}]}),
+        "one of": step("rows.filter", lambda text: {"conditions": [{"column": "V", "operator": "in", "value": f"{text}; 7"}]}),
+        "find": step("text.replace", lambda text: {"columns": ["V"], "match": "whole", "replacements": [{"find": text, "replace": "7"}]}),
+        "new": step("text.replace", lambda text: {"columns": ["V"], "match": "whole", "replacements": [{"find": "", "replace": text}]}),
+    }
+    for text, value in (("3,4028235e38", 3.4028234663852886e38), ("-3,4028235e38", -3.4028234663852886e38),
+                        ("1,1754944e-38", 1.1754943508222875e-38), ("1234567", 1234567.0), ("0", 0.0)):  # fmt: skip
+        assert steps["fill"](text)["V"].to_list()[1] == value
+        assert steps["new"](text)["V"].to_list()[1] == value
+        for name in ("filter", "one of", "find"):
+            assert steps[name](text).schema["V"] == pl.Float32, (name, text)
+    for text, words in (("3,4028236e38", "too big for"), ("-1e39", "too big for"), ("1,1754942e-38", "too close to 0 for"),
+                        ("1e-46", "too close to 0 for")):  # fmt: skip
+        for run in steps.values():
+            with pytest.raises(ActionError, match=f"'{re.escape(text)}' is {words} a decimal number of 32 bits"):
+                run(text)
+    for run in steps.values():
+        with pytest.raises(ActionError, match=r"'16777217' has more digits than a decimal number of 32 bits keeps \(about 7\), so "):
+            run("16777217")
+

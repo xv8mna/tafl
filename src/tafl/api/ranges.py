@@ -17,9 +17,11 @@ Replace, Aggregate, Pivot), not on every result.
   column microseconds, when no value has digits below a microsecond.
 - Decimal numbers read from text: finite, at most 1.7976931348623157e308, and a value other
   than 0 at least 2.2250738585072014e-308 (a smaller one keeps fewer digits, or becomes 0). The
-  words nan and inf are read as they are.
+  words nan and inf are read as they are. For a plugin's column of decimal numbers of 32 bits:
+  at most 3.4028235e38, and a value other than 0 at least 1.1754944e-38.
 - A value that becomes a decimal number keeps its digits (a decimal number keeps every
-  number of up to 15 significant digits): checked where the digits decide which rows match.
+  number of up to 15 significant digits, one of 32 bits of up to 6): checked where the digits
+  decide which rows match.
 - Exact decimals: at most 38 digits, decimal places included.
 - Typed numbers (in a step's settings, and fixed parameters kept exactly): at most 1,000 digits
   before the decimal separator and 1,000 after it, written out (1e400 has 401). Up to them, a
@@ -42,6 +44,7 @@ import contextlib
 import contextvars
 import functools
 import re
+import struct
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from decimal import ROUND_HALF_UP, Context, Decimal
@@ -60,6 +63,12 @@ NANOSECONDS = (-9_223_286_400_000_000_000, 9_223_286_399_999_999_999)
 SPAN_DAYS = 3_652_425  # of time spans: 10,000 years of 365.2425 days
 FLOAT_LARGEST = sys.float_info.max  # 1.7976931348623157e308
 FLOAT_SMALLEST = sys.float_info.min  # 2.2250738585072014e-308, the smallest that keeps all its digits
+# Decimal numbers of 32 bits (Float32, only a plugin's columns have them): the largest (shown as 3.4028235e+38), and
+# the smallest that keeps all its digits (1.1754944e-38); every number of up to 6 significant digits keeps its digits
+# there (of up to 15 in 64 bits)
+FLOAT32_LARGEST = 3.4028234663852886e38
+FLOAT32_SMALLEST = 1.1754943508222875e-38
+_KEPT_DIGITS = {pl.Float32: 6, pl.Float64: 15}
 DECIMAL_DIGITS = 38
 NAME_CHARACTERS = 1_000
 FORMULA_CHARACTERS = 1_000_000
@@ -608,16 +617,23 @@ def floats_outside(texts: pl.Series, numbers: pl.Series) -> pl.Series:
     return outside.scatter(rows, found)
 
 
-def typed_float_problem(text: str, number: float | None, column: str | None, plain: str | None = None) -> str | None:
+def typed_float_problem(
+    text: str, number: float | None, column: str | None, plain: str | None = None, dtype: pl.DataType = pl.Float64
+) -> str | None:
     """For one number typed in a setting (``number``: its decimal number) for the column
     ``column`` (None: no column): the message when it is beyond decimal numbers, else None.
     Only a number that its decimal number can't hold (1e400, 1e-400, 4e-320) needs the rules of
     ``floats_outside`` (a query): the others are told by their decimal number and their digits in
     Python, as those rules tell them. A step can read thousands of values: 0 took a query each.
     ``plain``: the number as ``dtypes.parse_typed_numbers`` read it with the other values of a step
-    (without spaces and currency signs): a 0 is told by it, 0e5 € and 0e5- too; None: by the text."""
+    (without spaces and currency signs): a 0 is told by it, 0e5 € and 0e5- too; None: by the text.
+    ``dtype``: the column's type, Float32 for decimal numbers of 32 bits (``FLOAT32_LARGEST``,
+    ``FLOAT32_SMALLEST``): before, 3.5e38 became infinity there and 1e-46 became 0, without a message."""
     if number is None or number != number:  # no number; nan is what it says
         return None
+    if dtype == pl.Float32 and number != 0 and abs(number) != float("inf"):  # 0, 1e-400, 1e400, inf: as below
+        value = _float32(number)
+        return None if FLOAT32_SMALLEST <= abs(value) < float("inf") else float_problem(text.strip(), value, column, dtype=dtype)
     if FLOAT_SMALLEST <= abs(number) < float("inf"):  # by far the most
         return None
     digits = text if plain is None else plain
@@ -627,47 +643,78 @@ def typed_float_problem(text: str, number: float | None, column: str | None, pla
         return None
     if not floats_outside(pl.Series([text]), pl.Series([number], dtype=pl.Float64))[0]:
         return None
-    return float_problem(text.strip(), number, column)
+    return float_problem(text.strip(), number, column, dtype=dtype)
 
 
-def float_problem(text: str, number: float, column: str | None, count: int = 1) -> str:
-    """The message for numbers beyond decimal numbers: ``text`` the first, ``count`` of them."""
+def _float32(number: float) -> float:
+    """The decimal number of 32 bits nearest to ``number``, as Polars makes it: infinite beyond them."""
+    try:
+        return struct.unpack("<f", struct.pack("<f", number))[0]
+    except OverflowError:  # a finite number beyond them
+        return float("inf") if number > 0 else float("-inf")
+
+
+def _float32_text(value: float) -> str:
+    """The shortest text of the decimal number of 32 bits ``value`` that is read back as it, as the
+    grid shows such a number (0.1 for 0.10000000149011612): 9 digits are always enough."""
+    for digits in range(1, 10):
+        text = f"{value:.{digits}g}"
+        if _float32(float(text)) == value:
+            return text
+    return repr(value)
+
+
+def float_problem(text: str, number: float, column: str | None, count: int = 1, dtype: pl.DataType = pl.Float64) -> str:
+    """The message for numbers beyond decimal numbers: ``text`` the first, ``count`` of them;
+    ``dtype``: Float32 for decimal numbers of 32 bits (their own limits)."""
     what = f"'{_short(text)}'" if count == 1 else f"{count:,} values, e.g. '{_short(text)}',"
     verb = "is" if count == 1 else "are"
     where = f" (column '{column}')" if column is not None else ""
+    if dtype == pl.Float32:  # the limits as such a number shows them, so that each can be typed as it is named
+        kind, kinds = "decimal number of 32 bits", "decimal numbers of 32 bits"
+        largest, smallest = _float32_text(FLOAT32_LARGEST), _float32_text(FLOAT32_SMALLEST)
+    else:
+        kind, kinds, largest, smallest = "decimal number", "decimal numbers", repr(FLOAT_LARGEST), repr(FLOAT_SMALLEST)
     if number != number or abs(number) == float("inf"):
-        return f"{what} {verb} too big for a decimal number{where}: decimal numbers reach up to {FLOAT_LARGEST!r}"
-    return (
-        f"{what} {verb} too close to 0 for a decimal number{where}: a value other than 0 needs to be at least "
-        f"{FLOAT_SMALLEST!r}"
-    )
+        return f"{what} {verb} too big for a {kind}{where}: {kinds} reach up to {largest}"
+    return f"{what} {verb} too close to 0 for a {kind}{where}: a value other than 0 needs to be at least {smallest}"
 
 
 def typed_digits_problem(
-    text: str, number: float | None, column: str | None, decimal: str | None = None, plain: str | None = None
+    text: str,
+    number: float | None,
+    column: str | None,
+    decimal: str | None = None,
+    plain: str | None = None,
+    dtype: pl.DataType = pl.Float64,
 ) -> str | None:
     """For one number typed in a setting that is compared with (or written into) the column
     ``column`` of decimal numbers (None: a value of its own): the message when its decimal number
     ``number`` doesn't keep its digits (a decimal number keeps about 15), else None. ``decimal``:
     its decimal separator (None: as ``dtypes.decimal_separator`` reads it, only when needed).
     ``plain``: the number as ``dtypes.parse_typed_numbers`` read it with the other values of a step;
-    None: it is read here, a query for each value (4,000 numbers of 16 digits took 9 s)."""
+    None: it is read here, a query for each value (4,000 numbers of 16 digits took 9 s). ``dtype``:
+    Float32 for a column of decimal numbers of 32 bits, which keep about 7 digits (before, 16777217
+    became 16777216 there without a message)."""
     from .dtypes import decimal_separator, plain_numbers, text_expr
 
     if number is None or number != number or abs(number) == float("inf"):
         return None
-    if sum(character.isdigit() for character in text) <= 15:  # a decimal number keeps up to 15 digits
+    if sum(character.isdigit() for character in text) <= _KEPT_DIGITS[dtype]:  # each such number keeps its digits
         return None
     if plain is None:
         plain = plain_numbers(pl.Series([text.strip()]), decimal or decimal_separator(text))[0]
-    try:  # the digits as typed, and those of the shortest text of its decimal number (1.7976931348623157e308 keeps them)
-        if plain is None or Decimal(plain) == Decimal(repr(number)):
+    # the digits as typed, and those of the shortest text of its decimal number (1.7976931348623157e308 keeps them)
+    kept = _float32_text(_float32(number)) if dtype == pl.Float32 else repr(number)
+    try:
+        if plain is None or Decimal(plain) == Decimal(kept):
             return None
     except ArithmeticError:  # no number after all
         return None
-    shown = pl.select(text_expr(pl.lit(number, dtype=pl.Float64), pl.Float64)).item()
+    shown = pl.select(text_expr(pl.lit(number, dtype=dtype), dtype)).item()  # as the grid shows it
+    kind, digits = ("a decimal number of 32 bits", 7) if dtype == pl.Float32 else ("a decimal number", 15)
     where = f"in column '{column}' " if column is not None else ""
-    return f"'{_short(text.strip())}' has more digits than a decimal number keeps (about 15), so {where}it would be {_short(shown)}"
+    return f"'{_short(text.strip())}' has more digits than {kind} keeps (about {digits}), so {where}it would be {_short(shown)}"
 
 
 # --- exact decimals -------------------------------------------------------------------------------------
