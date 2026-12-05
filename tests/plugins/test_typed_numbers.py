@@ -24,7 +24,10 @@ that Fill empty values gives it with that number (decimal numbers; more decimal 
 or stops the step with the message of Fill. Before, the column became text, with a warning. And 1_000
 or digits of other scripts are no number in a column of exact decimals either, as in all other
 columns (before, Replace there read them as Python does). A text that is no number makes a column
-of whole numbers text with the warning that it "isn't a number" (before: "isn't an integer").
+of whole numbers text with the warning that it "isn't a number" (before: "isn't an integer"). The
+characters that count as spaces around a typed number, \\x1c to \\x1f too, are no part of it in
+Replace either: \\x1c1.000 is 1000, as in Fill empty values and Filter rows (before, Replace read
+it as 1).
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""

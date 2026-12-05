@@ -21,6 +21,11 @@ def replace(act, df, columns, pairs, ctx=None, **options):
     return act("text.replace", df, params, ctx)
 
 
+def unchanged(out: pl.DataFrame, df: pl.DataFrame) -> bool:
+    """Whether the table is as it was, with its types (DataFrame.equals doesn't compare them)."""
+    return out.schema == df.schema and out.equals(df)
+
+
 def test_replace_whole_values(act):
     df = pl.DataFrame({"s": ["open", "OPEN", "done", None, " "]})
     out = replace(act, df, ["s"], [("open", "o"), ("", "missing"), ("done", "")], case_sensitive=False)
@@ -698,7 +703,7 @@ def test_replace_with_a_whole_number_beyond_the_column_s_type_widens_it_as_fill_
         filled = act("rows.fill", df, {"columns": ["n"], "method": "value", "value": value})
         assert out.schema["n"] == filled.schema["n"] != dtype and not ctx.warnings
         assert out["n"].to_list() == [1, filled["n"][2], None]
-        assert replace(act, df, ["n"], [(value, "7")], match="whole").equals(df)  # as a Find: in no cell
+        assert unchanged(replace(act, df, ["n"], [(value, "7")], match="whole"), df)  # as a Find: in no cell
     other = replace(act, df, ["n"], [("2", beyond[0]), ("x", "y")], match="whole")  # text anyway: then its text
     assert other["n"].to_list() == ["1", beyond[0], None]
 
@@ -708,7 +713,7 @@ def test_replace_widens_a_whole_number_column_only_for_values_it_writes(act):
     empty cells: a Find in no cell, or a row after one with the same Find. Several new values: the
     type that holds them all, here with a sign and up to 300."""
     df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=pl.UInt8)})
-    assert replace(act, df, ["n"], [("5", "300")], match="whole").equals(df)
+    assert unchanged(replace(act, df, ["n"], [("5", "300")], match="whole"), df)
     kept = replace(act, df, ["n"], [("2", "5"), ("2", "300")], match="whole")
     assert kept.schema == df.schema and kept["n"].to_list() == [1, 5, None]
     both = replace(act, df, ["n"], [("1", "300"), ("2", "-1"), ("", "7")], match="whole")
@@ -766,6 +771,47 @@ def test_replace_with_values_that_the_wider_type_doesnt_keep_stops(act):
     assert unused.schema["n"] == pl.Int64 and unused["n"].to_list() == [5, -1, None]
 
 
+@pytest.mark.parametrize(
+    ("values", "new"),
+    [
+        (pl.Series([1, 2], dtype=pl.Int64), "1,5"),
+        (pl.Series([1, 2], dtype=pl.UInt8), "300"),
+        (pl.Series([Decimal("1.25"), Decimal("2")], dtype=pl.Decimal(10, 2)), "0,005"),
+    ],
+)
+def test_an_empty_find_leaves_the_type_of_a_column_without_empty_cells(act, values, new):
+    """An empty Find changes no cell there, so the column keeps its type, as Fill empty values
+    leaves such a column."""
+    df = pl.DataFrame({"n": values})
+    assert unchanged(replace(act, df, ["n"], [("", new)], match="whole"), df)
+    assert unchanged(act("rows.fill", df, {"columns": ["n"], "method": "value", "value": new}), df)
+
+
+def test_a_stop_names_the_new_value_that_made_the_column_decimal_numbers(act):
+    """300 alone would make a column of 0 to 255 one of 0 to 65,535, but 1,5 makes it decimal numbers,
+    which don't keep the third new value: the message names 1,5 as the cause."""
+    df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=pl.UInt8)})
+    message = (
+        "Replace with: '9007199254740993' doesn't fit column 'n': with '1,5' the column holds decimal numbers, which "
+        "keep about 15 digits, so it would become 9007199254740992"
+    )
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        replace(act, df, ["n"], [("1", "300"), ("2", "1,5"), ("", "9007199254740993")], match="whole")
+
+
+@pytest.mark.parametrize("dtype", [pl.Int64, pl.Float64, pl.Float32, pl.Decimal(10, 2)])
+def test_find_reads_a_typed_number_without_the_spaces_around_it_as_fill_and_filter_do(act, dtype):
+    """Characters that count as spaces around a typed number, such as the separators \\x1c to \\x1f,
+    are no part of it, as in Fill empty values and Filter rows: 1.000 is 1000 there. Before,
+    Replace read \\x1c1.000 as 1."""
+    df = pl.DataFrame({"n": pl.Series([1, 1000], dtype=dtype)})
+    find = "\x1c1.000\x1f"
+    out = replace(act, df, ["n"], [(find, "5")], match="whole")
+    assert out.schema == df.schema and out["n"].cast(pl.Float64).to_list() == [1.0, 5.0]
+    kept = act("rows.filter", df, {"conditions": [{"column": "n", "operator": "=", "value": find}]})
+    assert kept["n"].cast(pl.Float64).to_list() == [1000.0]
+
+
 def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):
     """As Filter rows: the highest value of a column of unsigned 64-bit numbers is found and kept in
     its type. Before, the column became text, "because '18446744073709551615' isn't an integer"."""
@@ -794,7 +840,7 @@ def test_replace_reads_decimal_places_that_a_decimal_number_loses_as_no_whole_nu
     numbers, which don't keep it)."""
     df = pl.DataFrame({"V": pl.Series([0, 5, 7], dtype=dtype), "E": pl.Series([None, None, None], dtype=dtype)})
     ctx = StubContext()
-    assert replace(act, df, ["V"], [(text, "1")], ctx, match="whole").equals(df) and not ctx.warnings
+    assert unchanged(replace(act, df, ["V"], [(text, "1")], ctx, match="whole"), df) and not ctx.warnings
     assert act("rows.filter", df, {"conditions": [{"column": "V", "operator": "=", "value": text}]}).is_empty()
     if text == "1e-400":
         fill = f"'{text}' is too close to 0 for a decimal number (column 'E'): a value other than 0 needs to be at least 2.2250738585072014e-308"
@@ -824,7 +870,7 @@ def test_replace_with_a_number_with_decimal_places_in_whole_numbers_does_what_fi
     out = replace(act, df, ["n"], [("", value)], ctx)
     assert out.equals(fill(act, df, "n", value)) and out.schema["n"] == pl.Float64 and not ctx.warnings
     ctx = StubContext()
-    assert replace(act, df, ["n"], [(value, "7")], ctx).equals(df) and not ctx.warnings
+    assert unchanged(replace(act, df, ["n"], [(value, "7")], ctx), df) and not ctx.warnings
     assert act("rows.filter", df, {"conditions": [{"column": "n", "operator": "=", "value": value}]}).is_empty()
 
 
@@ -833,7 +879,7 @@ def test_replace_makes_whole_numbers_decimal_numbers_only_for_values_that_it_wri
     with the same Find, keeps the type. A number with decimal places and one beyond the column's
     type: decimal numbers."""
     df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=pl.Int8)})
-    assert replace(act, df, ["n"], [("5", "1,5")]).equals(df)
+    assert unchanged(replace(act, df, ["n"], [("5", "1,5")]), df)
     kept = replace(act, df, ["n"], [("2", "5"), ("2", "1,5")])
     assert kept.schema == df.schema and kept["n"].to_list() == [1, 5, None]
     both = replace(act, df, ["n"], [("1", "300"), ("2", "1,5"), ("", "7")])
@@ -897,7 +943,7 @@ def test_replace_with_a_number_beyond_decimal_numbers_in_whole_numbers_stops_as_
             replace(act, df, ["n"], pairs)
     with pytest.raises(ActionError, match=f"^'{re.escape(value)}' is {words} a decimal number \\(column 'n'\\): "):
         fill(act, df.drop_nulls(), "n", value)
-    assert replace(act, df, ["n"], [(value, "7")]).equals(df)
+    assert unchanged(replace(act, df, ["n"], [(value, "7")]), df)
 
 
 @pytest.mark.parametrize(
@@ -921,7 +967,7 @@ def test_replace_with_more_digits_than_exact_decimals_have_does_what_fill_does(a
     assert out.equals(fill(act, df, "n", value)) and out.schema["n"] == wider and not ctx.warnings
     assert out["n"].to_list() == [0, Decimal(value.replace(",", "."))]
     ctx = StubContext()
-    assert replace(act, df, ["n"], [(value, "7")], ctx).equals(df) and not ctx.warnings
+    assert unchanged(replace(act, df, ["n"], [(value, "7")], ctx), df) and not ctx.warnings
 
 
 @pytest.mark.parametrize(
@@ -944,7 +990,7 @@ def test_replace_with_a_number_that_no_exact_decimal_holds_stops_as_fill_does(ac
         replace(act, df, ["n"], [("", value)])
     with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
         fill(act, df, "n", value)
-    assert replace(act, df, ["n"], [("5", value)]).equals(df)
+    assert unchanged(replace(act, df, ["n"], [("5", value)]), df)
 
 
 def test_replace_with_values_of_exact_decimals_that_need_more_digits_together_stops(act):

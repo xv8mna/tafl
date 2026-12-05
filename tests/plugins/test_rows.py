@@ -1537,6 +1537,16 @@ def test_the_text_of_a_decimal_number_column_is_written_once(act, monkeypatch):
     assert len(calls) == 1
 
 
+def test_is_one_of_finds_the_decimal_numbers_of_32_bits_that_equals_finds(act):
+    """A plugin's column of decimal numbers of 32 bits holds 0.1 as another number than one of 64
+    bits: is one of compares in the column's type, as equals does. Before, is one of 0,1 found no
+    row there."""
+    df = pl.DataFrame({"Name": list("abc"), "Small": pl.Series([0.1, 7.0, None], dtype=pl.Float32)})
+    assert names(flt(act, df, ("Small", "=", "0,1"))) == ["a"]
+    assert names(flt(act, df, ("Small", "in", "0,1; 7"))) == ["a", "b"]
+    assert names(flt(act, df, ("Small", "not_in", "0,1"))) == ["b", "c"]
+
+
 DECIMALS = pl.DataFrame(
     {
         "Name": list("abcdefg"),

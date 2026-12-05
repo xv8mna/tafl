@@ -316,7 +316,9 @@ def _condition(
         elif dtype.is_integer():  # the same for whole numbers: not 1,5, and 300 not for an Int8
             low, high = _limits(dtype)
             values = [v for v in values if isinstance(v, int) and low <= v <= high]
-        listed = pl.Series(values, dtype=dtype).implode() if dtype.is_integer() else values
+        # in the column's type: whole numbers, and decimal numbers of 32 bits, whose 0.1 is another number
+        # than that of 64 bits (equals compares in the column's type too)
+        listed = pl.Series(values, dtype=dtype).implode() if dtype.is_integer() or dtype == pl.Float32 else values
         if dtype in (pl.Time, pl.Datetime) and values:  # in the column's unit: those it can't hold aren't in it
             held = [number for number in (_held(v, dtype) for v in values) if number is not None]
             listed = pl.Series(held, dtype=pl.Int64).cast(dtype).implode()

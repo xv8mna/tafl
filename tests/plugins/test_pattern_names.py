@@ -391,6 +391,21 @@ case("text.replace whole values of S", "S")(
 case("text.replace in K", "K")(
     lambda r: r.step("text.replace", table(r), {"columns": [r["K"]], "match": "contains", "replacements": [{"find": "2", "replace": "9"}]})
 )
+case("text.replace whole values of K with a number that its type can't hold", "K")(
+    lambda r: r.step("text.replace", table(r), {"columns": [r["K"]], "match": "whole", "replacements": [{"find": "2", "replace": "1,5"}]})
+)
+case("text.replace whole values of K with a Find in no cell", "K")(
+    lambda r: r.step("text.replace", table(r), {"columns": [r["K"]], "match": "whole", "replacements": [{"find": "99", "replace": "1,5"}]})
+)
+
+
+@case("text.replace whole values of K of 0 to 255 with 300", "K")
+def _(r):
+    frame = table(r)
+    frame = frame.with_columns(frame.get_column(r["K"]).cast(pl.UInt8))
+    return r.step("text.replace", frame, {"columns": [r["K"]], "match": "whole", "replacements": [{"find": "2", "replace": "300"}]})
+
+
 case("text.clean S", "S")(lambda r: r.step("text.clean", table(r), {"columns": [r["S"]], "case": "upper"}))
 case("text.clean all text columns", "S")(lambda r: r.step("text.clean", table(r), {"columns": [], "case": "upper"}))
 case("text.split S into columns", "S")(

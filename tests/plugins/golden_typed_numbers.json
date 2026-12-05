@@ -5697,6 +5697,10 @@
 "1\n000": {
 "find": "String  | 'V' was converted to text because '1\n000' isn't a number",
 "new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
+},
+"\u001c1.000": {
+"find": "Int64 6=7",
+"new": "Int64 2=1000"
 }
 },
 "UInt8": {
@@ -6007,6 +6011,10 @@
 "1\n000": {
 "find": "String  | 'V' was converted to text because '1\n000' isn't a number",
 "new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
+},
+"\u001c1.000": {
+"find": "UInt8 ",
+"new": "UInt16 2=1000"
 }
 },
 "UInt64": {
@@ -6279,6 +6287,10 @@
 "1\n000": {
 "find": "String  | 'V' was converted to text because '1\n000' isn't a number",
 "new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
+},
+"\u001c1.000": {
+"find": "UInt64 4=7",
+"new": "UInt64 2=1000"
 }
 },
 "Int128": {
@@ -6529,6 +6541,10 @@
 "1\n000": {
 "find": "String  | 'V' was converted to text because '1\n000' isn't a number",
 "new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
+},
+"\u001c1.000": {
+"find": "Int128 5=7",
+"new": "Int128 2=1000"
 }
 },
 "Float64": {
@@ -6683,6 +6699,10 @@
 "fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
 "find": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
 "new": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"\u001c1.000": {
+"find": "Float64 7=7.0",
+"new": "Float64 2=1000.0"
 }
 },
 "Decimal(38, 2)": {
@@ -6782,6 +6802,10 @@
 "\u0661\u0662\u0663": {
 "find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
 "new": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+},
+"\u001c1.000": {
+"find": "Decimal(precision=38, scale=2) 7=d7.00",
+"new": "Decimal(precision=38, scale=2) 2=d1000.00"
 }
 },
 "Decimal(10, 0)": {
@@ -7014,6 +7038,10 @@
 "\u0661\u0662\u0663": {
 "find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
 "new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+},
+"\u001c1.000": {
+"find": "Decimal(precision=10, scale=0) 4=d7",
+"new": "Decimal(precision=10, scale=0) 2=d1000"
 }
 }
 }

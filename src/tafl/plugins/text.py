@@ -871,8 +871,8 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
     (``dtypes.parse_typed_numbers``), for the columns of other types."""
     read = {} if read is None else read
     texts = [text for text in dict.fromkeys(texts) if text.strip()]
-    if missing := [text for text in texts if text not in read]:
-        parsed = dtypes.parse_typed_numbers(missing)
+    if missing := [text for text in texts if text not in read]:  # without spaces around them (\x1c too), as Fill and Filter
+        parsed = dtypes.parse_typed_numbers([text.strip() for text in missing])
         read.update(zip(missing, zip(parsed["number"], parsed["integer"], parsed["plain"], strict=True), strict=True))
     found: dict[str, object] = {}
     for text in texts:
@@ -938,6 +938,7 @@ def _widened(values: pl.Series, name: str, pairs, typed, read: dict) -> pl.DataT
     and 1,5 for whole numbers or 0,005 for 2 decimal places made the column text."""
     if not any(isinstance(new, _Beyond) for _, new in typed):
         return None
+    values = values.alias("value")  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
     dtype = values.dtype
     first: dict = {}  # each Find: the row whose value a cell with it gets (the first one)
     for index, (find, _) in enumerate(typed):
