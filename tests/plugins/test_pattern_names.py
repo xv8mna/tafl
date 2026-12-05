@@ -338,6 +338,30 @@ def _(r):
     return r.step("parquet.import", None, {"file": str(path), "outside": "cut"})
 
 
+for _in_period in (False, True):
+
+    @case(
+        f"parquet.import D of lists of records of date-times of Vancouver, {'one' if _in_period else 'none'} in a period",
+        "D",
+        *(("R",) if _in_period else ()),
+        refused=_in_period,
+    )
+    def _(r, in_period=_in_period):
+        """Tafl's rules of the zone are older than its current rules from 2026-11-01: a value in such
+        a period stops the import, also in the field R of records in lists (fields by their place).
+        The stop only for R: the table keeps the field's name, which the comparison doesn't map back."""
+        zone = pl.Datetime("us", "America/Vancouver")
+
+        def records(seconds: list[int]) -> pl.Series:
+            return pl.DataFrame({"n": list(range(len(seconds))), r["R"]: pl.Series([s * 1_000_000 for s in seconds]).cast(zone)}).to_struct()
+
+        last = 1_796_115_600 if in_period else 1_782_932_400  # 2026-12-01 09:00 or 2026-07-01 19:00 in UTC
+        path = r.folder / "in.parquet"
+        lists = pl.Series("D", [records([1_782_932_400]), records([1_782_932_460, last])])
+        named(pl.DataFrame({"abc": [1, 2], "D": lists, "x": ["a", "b"]}), r).write_parquet(path)
+        return r.step("parquet.import", None, {"file": str(path)})
+
+
 # rows
 
 for _operator, _value in (("=", "2"), (">", "1"), ("empty", ""), ("in", "1;3")):

@@ -1,3 +1,4 @@
+import bisect
 import datetime as dt
 import re
 import subprocess
@@ -995,18 +996,22 @@ def test_a_typed_date_time_in_a_period_of_older_rules_of_the_columns_time_zone_s
         "2026-12-01T20:00:00Z",  # a moment
         DateTimeText(" 2026-12-01 12:00:00 ", dt.datetime(2026, 12, 1, 12)),  # a parameter: a moment of this PC's clock
         "now",
-        "2026-11-02 01:00",  # a day after the period's start, by Tafl's rules (09:00 in UTC)
-        "2027-03-13 01:59:59",  # a day and a second before its end
+        "2026-11-01 03:00",  # two hours after the period's start, by Tafl's rules (11:00 in UTC; by the current ones 10:00)
+        "2026-11-02 00:59:59",  # a second less than a day after it
+        "2027-03-13 02:00",  # a day before its end
+        "2027-03-13 23:59:59",  # two hours and a second before its end (07:59:59 in UTC by Tafl's rules)
         "2026-11-01T09:30:00Z",  # a moment near its start
         "parameter near the start",
         "now near the start",
     ],
-    ids=["local", "moment", "parameter", "now", "a day after its start", "a day before its end", "moment near the start", "parameter near the start", "now near the start"],
+    ids=["local", "moment", "parameter", "now", "two hours after its start", "a day after its start", "a day before its end",
+         "two hours before its end", "moment near the start", "parameter near the start", "now near the start"],
 )
 def test_filter_rows_compares_a_date_time_in_such_a_period_exactly(act, value, monkeypatch):
     """No value of the column is in the period (every step stops at one), so a moment there, and a
-    local time that is one there by both rules, compare the same with each value: the rows are
-    right. Before, these stopped too."""
+    local time two hours or more inside it (by both rules a moment in it), compare the same with
+    each value: the rows are right. Before, these stopped too (in 0.7.1 all of them, then those
+    within a day of an end)."""
     start = dt.datetime(2026, 11, 1, 9, 30, tzinfo=dt.UTC)  # half an hour after the period's start
     if value == "parameter near the start":  # that moment, as this PC's clock shows it
         local = start.astimezone().replace(tzinfo=None)
@@ -1026,17 +1031,20 @@ def test_filter_rows_compares_a_date_time_in_such_a_period_exactly(act, value, m
     ("value", "zone", "period"),
     [
         ("2026-11-01 02:30", VANCOUVER, VANCOUVER_PERIOD),  # 10:30 in UTC by Tafl's rules: an hour and a half after its start
-        ("2026-11-02 00:59:59", VANCOUVER, VANCOUVER_PERIOD),  # a second less than a day after it
-        ("2027-03-13 02:00", VANCOUVER, VANCOUVER_PERIOD),  # a day before its end
+        ("2026-11-01 02:59:59", VANCOUVER, VANCOUVER_PERIOD),  # a second less than two hours after it
+        ("2027-03-14 00:00", VANCOUVER, VANCOUVER_PERIOD),  # two hours before its end (08:00 in UTC)
         ("2027-03-14 01:59:59.999999", VANCOUVER, VANCOUVER_PERIOD),  # its last microsecond
-        ("today", VANCOUVER, VANCOUVER_PERIOD),  # a local time too: here 2026-11-02 00:00, 08:00 in UTC by Tafl's rules
+        ("today", VANCOUVER, VANCOUVER_PERIOD),  # here 2026-11-02 00:00, 08:00 in UTC by Tafl's rules: within a day of the start
         ("2026-03-29 03:30", "Europe/Chisinau", "from 2026-03-29 00:00:00 to 2026-03-29 01:00:00 in UTC"),  # an hour long
     ],
-    ids=["start", "within a day of the start", "a day before the end", "end", "today", "Chisinau"],
+    ids=["start", "within two hours of the start", "two hours before the end", "end", "today", "Chisinau"],
 )
-def test_filter_rows_stops_at_a_local_time_within_a_day_of_the_ends_of_such_a_period(act, value, zone, period, monkeypatch):
-    """By the current rules such a local time can be a moment on the other side of the period's
-    start or end, where the column can hold values."""
+def test_filter_rows_stops_at_a_local_time_within_two_hours_of_the_ends_of_such_a_period(act, value, zone, period, monkeypatch):
+    """Near the period's start or end Tafl doesn't compare a typed local time: by the current rules
+    it can be a moment on the other side (both rules differ by up to an hour there), or none at all
+    (the current rules skip Chisinau's 03:30). These Vancouver local times are moments in the
+    period by both rules too, but the margin doesn't ask the current rules. 'today' has a margin of
+    a day (see the next test)."""
     if value == "today":  # this PC's clock at 2026-11-02 20:00 in UTC
         now = pl.Series([dt.datetime(2026, 11, 2, 20)]).dt.replace_time_zone("UTC")
         monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))
@@ -1045,6 +1053,141 @@ def test_filter_rows_stops_at_a_local_time_within_a_day_of_the_ends_of_such_a_pe
     for operator in ("=", "<", "in"):
         with pytest.raises(ranges.OutsideRange, match=_period_stop(value, period, zone)):
             flt(act, df, ("Start", operator, value))
+
+
+_START, _END = dt.datetime(2026, 11, 1, 9), dt.datetime(2027, 3, 14, 10)  # Vancouver's period, in UTC
+_AROUND = [_START - dt.timedelta(hours=3), _START - dt.timedelta(hours=2), _START - dt.timedelta(seconds=1), _END,
+           _END + dt.timedelta(minutes=30), _END + dt.timedelta(hours=23), dt.datetime(2026, 7, 1, 19)]  # outside the period
+
+
+@pytest.mark.parametrize(
+    ("clock", "stops"),
+    [
+        (dt.datetime(2026, 11, 2, 7, 30), True),  # 00:30 by the current rules, 23:30 the day before by Tafl's: see below
+        (dt.datetime(2026, 11, 2, 20), True),  # Tafl's today starts at 08:00 in UTC, within a day of the start
+        (dt.datetime(2026, 12, 6, 7, 30), False),  # 00:30 / 23:30 deep in the period: both starts of the day are in it
+        (dt.datetime(2027, 3, 14, 19), True),  # on the end's day: Tafl's today starts at 08:00 in UTC, before the end
+        (dt.datetime(2027, 3, 15, 7, 30), False),  # 00:30 after the end: both rules are the same again
+        (dt.datetime(2026, 10, 31, 7, 30), False),  # 00:30 the day before the start
+    ],
+    ids=["after midnight after the start", "the day after the start", "deep", "the end's day", "after the end", "before the start"],
+)
+def test_filter_rows_with_today_near_such_a_period_gives_the_right_rows_or_stops(act, clock, stops, monkeypatch):
+    """'today' is the start of this PC's day in the column's time zone. In the hour after midnight
+    Tafl's rules put this PC's clock on the day before: after 2026-11-02 00:00 by the current rules
+    (07:00 in UTC) Tafl's today starts at 07:00 in UTC on 2026-11-01, two hours before the period,
+    and the right one a day later, in it: the values between them gave other rows (in 0.7.2 before
+    this repair too). So 'today' stops within a day of an end, also before a period's start. The
+    right rows: those of the start of the day by the current rules (Python's tzdata)."""
+    now = pl.Series([clock]).dt.replace_time_zone("UTC")
+    monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))
+    df = pl.DataFrame({"Name": [str(k) for k in range(len(_AROUND))], "Start": pl.Series(_AROUND).dt.replace_time_zone("UTC").dt.convert_time_zone(VANCOUVER)})
+    local = clock.replace(tzinfo=dt.UTC).astimezone(ZoneInfo(VANCOUVER))
+    today = dt.datetime(local.year, local.month, local.day, tzinfo=ZoneInfo(VANCOUVER)).astimezone(dt.UTC).replace(tzinfo=None)
+    compare = {"<": lambda v: v < today, ">=": lambda v: v >= today, "=": lambda v: v == today, ">": lambda v: v > today}
+    for operator, right in compare.items():
+        if stops:
+            with pytest.raises(ranges.OutsideRange, match=r"^'today' \(column 'Start'\) is (in|near) a period"):
+                flt(act, df, ("Start", operator, "today"))
+        else:
+            assert names(flt(act, df, ("Start", operator, "today"))) == [str(k) for k, v in enumerate(_AROUND) if right(v)]
+
+
+def test_filter_rows_with_today_on_a_day_whose_midnight_tafls_rules_skip_stops(act, monkeypatch):
+    """America/Havana on 2027-03-14: at the end of a period Tafl's rules skip 00:00 to 00:59, so their
+    today starts at the end (05:00 in UTC, outside the period), the current rules' an hour earlier, in
+    it. A value at 05:00 in UTC would be today by Tafl's rules only: Filter stops all that day."""
+    zone = "America/Havana"
+    now = pl.Series([dt.datetime(2027, 3, 14, 12)]).dt.replace_time_zone("UTC")
+    monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))
+    at = pl.Series([dt.datetime(2027, 3, 14, 5), dt.datetime(2027, 3, 15, 5)]).dt.replace_time_zone("UTC").dt.convert_time_zone(zone)
+    df = pl.DataFrame({"Name": ["a", "b"], "Start": at})
+    assert names(flt(act, df, ("Start", ">", "2027-03-14 12:00"))) == ["b"]  # the values are outside the period
+    for operator in ("=", ">", "<"):
+        with pytest.raises(ranges.OutsideRange, match=r"^'today' \(column 'Start'\) is near a period .*: from 2026-11-01 05:00:00 to 2027-03-14 05:00:00 in UTC\. "):
+            flt(act, df, ("Start", operator, "today"))
+
+
+_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+
+
+def _current_rules():
+    """Skips unless Python's rules of the time zones (the tzdata package) are those that the table
+    of the periods was made with: they are the current rules of the oracles below."""
+    tzdata = pytest.importorskip("tzdata")
+    from tafl.api import _zone_periods
+
+    if _zone_periods.TZDATA != tzdata.__version__:
+        pytest.skip(f"tzdata {tzdata.__version__}, the table is of {_zone_periods.TZDATA}")
+
+
+def _same_rows(ends: tuple[int, ...], a: int, b: int) -> bool:
+    """Whether two moments (seconds) compare the same with every value outside the periods ``ends``:
+    the same moment, or both in one period."""
+    low, high = min(a, b), max(a, b)
+    place = bisect.bisect_right(ends, low)
+    return low == high or (place % 2 == 1 and bisect.bisect_right(ends, high) == place)
+
+
+def test_a_typed_local_time_near_any_period_gives_the_right_rows_or_stops():
+    """An oracle of the margin (ranges.typed_period_problem), for every zone with periods and every
+    start and end: local times every 15 minutes from 3 hours outside to 3 hours inside, and those
+    that both rules give these moments, read as Filter rows reads them (Tafl's rules) and by the
+    current rules. Where Filter doesn't stop, the rows are those of the current rules. A local time
+    that the current rules skip stops; one that they repeat is no single moment (a known limit),
+    and the table ends in 2100. A few seconds."""
+    _current_rules()
+    from tafl.plugins.rows import _in_zones
+
+    looked = 0
+    for zone in ranges._ZONE_PERIODS:
+        ends, rules = ranges._zone_ends(zone), ZoneInfo(zone)
+        moments = sorted({end + quarter * 900 for end in ends for quarter in range(-12, 13)})
+        moments = [m for m in moments if -62_135_596_800 + 2 * 86_400 < m < 4_102_444_800]  # from the year 1 to 2100
+        local = {int((_EPOCH + dt.timedelta(seconds=m)).astimezone(rules).replace(tzinfo=dt.UTC).timestamp()) for m in moments}
+        tafls = (pl.Series(moments, dtype=pl.Int64) * 1_000_000).cast(pl.Datetime("us", "UTC")).dt.convert_time_zone(zone)
+        local.update(tafls.dt.replace_time_zone(None).dt.epoch("s").to_list())
+        local = sorted(t for t in local if t < 4_102_444_800 - 86_400)
+        for seconds, read in zip(local, _in_zones([t * 1_000_000 for t in local], zone), strict=True):
+            naive = (_EPOCH + dt.timedelta(seconds=seconds)).replace(tzinfo=None)
+            first, second = (int(naive.replace(tzinfo=rules, fold=fold).timestamp()) for fold in (0, 1))
+            text = naive.isoformat(sep=" ")
+            stops = isinstance(read, str) or ranges.typed_period_problem(text, zone, read, compared=True) is not None
+            if first != second:  # the current rules skip it (fold 0 is the later moment then) or repeat it
+                assert stops or first < second, f"{zone} {text}: the current rules skip it"
+                continue
+            looked += 1
+            assert stops or _same_rows(ends, read // 1_000_000, first), f"{zone} {text}: {read // 1_000_000} for {first}"
+    assert looked > 60_000
+
+
+def test_today_near_any_period_gives_the_right_rows_or_stops(monkeypatch):
+    """The oracle for 'today': for the periods from 2026 on (today is never earlier), clocks every
+    half hour from 30 hours before to 30 hours after each start and end. Filter's today is the
+    start of the day of the clock by Tafl's rules (rows._literal, checked here for one clock of
+    each zone), the right one the start of the day by the current rules. Where Filter doesn't
+    stop, no moment outside the periods lies between them (a value there would give other rows)."""
+    _current_rules()
+    from tafl.plugins import rows
+
+    looked = 0
+    for zone in ranges._ZONE_PERIODS:
+        ends, rules = ranges._zone_ends(zone), ZoneInfo(zone)
+        clocks = sorted({end + half * 1_800 for end in ends if 1_767_225_600 <= end < 4_102_444_800 for half in range(-60, 61)})
+        if not clocks:
+            continue
+        local = (pl.Series(clocks, dtype=pl.Int64) * 1_000_000).cast(pl.Datetime("us", "UTC")).dt.convert_time_zone(zone)
+        tafls = local.dt.truncate("1d").dt.epoch("us").to_list()  # as rows._literal reads today
+        now = pl.Series([clocks[0] * 1_000_000], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+        monkeypatch.setattr(rows, "_now", lambda dtype, now=now: now.dt.convert_time_zone(dtype.time_zone))
+        assert rows._literal("today", pl.Datetime("us", zone), "Start").ns == tafls[0] * 1_000
+        for clock, today in zip(clocks, tafls, strict=True):
+            day = (_EPOCH + dt.timedelta(seconds=clock)).astimezone(rules)
+            right = int(dt.datetime(day.year, day.month, day.day, tzinfo=rules).timestamp())
+            looked += 1
+            if ranges.typed_period_problem("today", zone, today, compared=True) is None:
+                assert _same_rows(ends, today // 1_000_000, right), f"{zone} at {clock}: {today // 1_000_000} for {right}"
+    assert looked > 100_000
 
 
 def test_a_typed_date_time_just_outside_such_a_period_is_taken(act):

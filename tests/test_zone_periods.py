@@ -39,8 +39,8 @@ def test_the_table_is_of_the_versions_of_polars_and_tzdata_that_tafl_runs_with()
 def test_the_comparison_finds_the_periods_of_the_table_again():
     """The tool compares all zones; a zone that the table leaves out has the same local times in
     both (with the versions above; the release compares all of them). Here only the zones of the
-    table, a third of a second each. In the periods both rules' local times differ by less than a
-    day: by that, Filter rows and Find take a typed local time a day or more inside a period
+    table, a third of a second each. In the periods both rules' local times differ by an hour at
+    most: by that, Filter rows and Find take a typed local time two hours or more inside a period
     (ranges.typed_period_problem)."""
     tool = _tool()
     zones = list(_zone_periods.PERIODS)
@@ -50,7 +50,7 @@ def test_the_comparison_finds_the_periods_of_the_table_again():
     assert {zone: tuple(periods) for zone, periods in found.items()} == _zone_periods.PERIODS
     assert tool.module_text(found) == (ROOT / "src" / "tafl" / "api" / "_zone_periods.py").read_text(encoding="utf-8")
     largest = max(abs(theirs - ours) for _, polars, python in compared.values() for theirs, ours in zip(polars, python, strict=True))
-    assert largest == 3600 and largest < ranges._PERIOD_MARGIN  # an hour (Africa/Casablanca, America/Vancouver, ...)
+    assert largest == 3600 and largest < ranges._TYPED_MARGIN  # an hour (Africa/Casablanca, America/Vancouver, ...)
 
 
 def test_the_zones_whose_formulas_have_the_older_rules_too_are_those_that_ranges_names():

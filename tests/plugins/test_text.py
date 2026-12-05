@@ -1247,8 +1247,9 @@ def test_replace_with_a_date_time_in_a_period_of_older_rules_of_the_columns_time
         "2026-12-01T20:00:00Z",  # a moment
         DateTimeText(" 2026-12-01 12:00:00 ", dt.datetime(2026, 12, 1, 12)),  # a parameter: a moment of this PC's clock
         "2026-11-01T09:30:00+00:00",  # a moment near the start
+        "2027-03-13 02:00",  # a local time a day before the end (10:00 in UTC by Tafl's rules, 09:00 by the current ones)
     ],
-    ids=["local", "moment", "parameter", "moment near the start"],
+    ids=["local", "moment", "parameter", "moment near the start", "a day before the end"],
 )
 def test_find_compares_a_date_time_in_such_a_period_exactly(act, find):
     """Find only compares: no value of the column is in the period (every step stops at one), so
@@ -1263,14 +1264,15 @@ def test_find_compares_a_date_time_in_such_a_period_exactly(act, find):
     ("find", "zone", "period"),
     [
         ("2026-11-01 02:30", "America/Vancouver", "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"),  # 10:30 in UTC
-        ("2027-03-13 02:00", "America/Vancouver", "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"),  # a day before its end
+        ("2027-03-14 01:00", "America/Vancouver", "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"),  # an hour before its end
         ("2026-03-29 03:30", "Europe/Chisinau", "from 2026-03-29 00:00:00 to 2026-03-29 01:00:00 in UTC"),  # an hour long
     ],
     ids=["start", "end", "Chisinau"],
 )
-def test_find_stops_at_a_local_time_within_a_day_of_the_ends_of_such_a_period(act, find, zone, period):
-    """By the current rules it can be a moment on the other side of the start or the end, where the
-    column can hold values."""
+def test_find_stops_at_a_local_time_within_two_hours_of_the_ends_of_such_a_period(act, find, zone, period):
+    """As in Filter rows: near the start or the end the current rules can read it as a moment on
+    the other side, or as none (the current rules skip Chisinau's 03:30). These Vancouver local
+    times are moments in the period by both rules too, but the margin doesn't ask the current rules."""
     df = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone(zone)})
     with pytest.raises(ActionError) as stop:
         replace(act, df, ["D"], [(find, "2026-07-01 13:00")], match="whole")

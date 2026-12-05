@@ -1821,7 +1821,8 @@ def import_database(df, p, ctx):
         out = _detect_types(out, ctx)
     elif p.detect_types:
         out = dtypes.infer_types(out, decimal=p.decimal, warn=ctx.warn)  # only numbers and dates, as version 1 with a point
-    return ranges.check_frame(out, cuttable=True, cut=ranges.cutting(p), warn=ctx.warn)
+    # a plugin's connection can give date-times of a time zone with periods: the advice is about the database
+    return ranges.check_frame(out, cuttable=True, cut=ranges.cutting(p), warn=ctx.warn, advice=ranges.ZONE_SOURCE)
 
 
 def _described_names(description) -> list[str]:

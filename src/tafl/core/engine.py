@@ -953,7 +953,7 @@ class _Evaluation:
             data = e.df if e.df is not None else df if df is not None else pl.DataFrame()
             if not isinstance(data, pl.DataFrame):
                 return _error(step, f"'{action.name}' did not return a table", messages=ctx.messages, seconds=seconds)
-            if data is not df and (zones := _zones(data, index)) is not None:
+            if data is not df and (zones := _zones(data, index, action)) is not None:
                 return _error(step, zones, messages=ctx.messages, seconds=time.perf_counter() - started)
             message = str(e.message).strip() or f"Step {index + 1} skips the rest of the table"
             read = _imported(ctx) if index == 0 else None
@@ -987,7 +987,7 @@ class _Evaluation:
         if not isinstance(out, pl.DataFrame):
             return _error(step, f"'{action.name}' did not return a table", messages=ctx.messages, seconds=seconds)
         if out is not df:  # new data (a table passed through unchanged was looked at before)
-            if (zones := _zones(out, index)) is not None:
+            if (zones := _zones(out, index, action)) is not None:
                 return _error(step, zones, messages=ctx.messages, seconds=time.perf_counter() - started)
             seconds = time.perf_counter() - started
         own = ctx.messages[len(warnings) :]
@@ -1206,17 +1206,26 @@ def _empty_and_skipped(deps: Mapping[str, TableResult]) -> str | None:
     return None
 
 
-def _zones(df: pl.DataFrame, index: int) -> str | None:
-    """The message when the data of the step ``index`` of a table has a date-time in a period in which
-    Tafl's rules of its time zone are older than the zone's current rules (``ranges.check_zones``):
-    every step that ran is looked at, as no step can tell all the ways in which it puts values into
-    such a column (Merge, Append, Unpivot, Aggregate, Pivot, a plugin's step). The first step's data
-    comes from a file or a database, which the advice is about."""
+def _zones(df: pl.DataFrame, index: int, action: Action) -> str | None:
+    """The message when the data of the step ``index`` of a table, of the action ``action``, has a
+    date-time in a period in which Tafl's rules of its time zone are older than the zone's current
+    rules (``ranges.check_zones``): every step that ran is looked at, as no step can tell all the
+    ways in which it puts values into such a column (Merge, Append, Unpivot, Aggregate, Pivot, a
+    plugin's step). The advice for the first step is about where its data comes from: the file of
+    a built-in import, else the database or the plugin of the step (a plugin's source, or the
+    Database import through a plugin's connection). Merge has an advice of its own for its keys."""
+    if index:
+        advice = ranges.ZONE_MERGE if action.id == "table.merge" else ranges.ZONE_RESULT
+    else:
+        advice = ranges.ZONE_FILE if action.id in _FILE_IMPORTS else ranges.ZONE_SOURCE
     try:
-        ranges.check_zones(df, ranges.ZONE_FILE if index == 0 else ranges.ZONE_RESULT)
+        ranges.check_zones(df, advice)
     except ranges.OutsideRange as e:
         return str(e)
     return None
+
+
+_FILE_IMPORTS = frozenset({"csv.import", "excel.import", "parquet.import"})  # the built-in imports that read files
 
 
 def _dependency_error(name: str, dependency: TableResult) -> str:

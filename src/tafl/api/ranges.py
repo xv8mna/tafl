@@ -35,11 +35,11 @@ of a time zone with periods (the last item) are checked in the data of every ste
 - Sizes: a formula of at most 1,000,000 characters (and ``FORMULA_DEPTH`` levels), Calculate
   columns with at most 1,000 formulas, Filter rows with at most 4,000 conditions.
 - Time spans: at most 10,000 years either way (the longest span between two dates that Tafl takes in).
-- Date-times with a time zone: not in a period in which Tafl's rules of that zone (Polars' own
-  copy) are older than the zone's current rules (Python's, from the tzdata package) and give
-  other local times, such as the winters from November 2026 in Vancouver (``_zone_periods``,
-  written by tools/zone_periods.py). Change type and formulas make no such values: their
-  date-times have no time zone.
+- Date-times with a time zone, also in lists, arrays and records: not in a period in which
+  Tafl's rules of that zone (Polars' own copy) are older than the zone's current rules (Python's,
+  from the tzdata package) and give other local times, such as the winters from November 2026 in
+  Vancouver (``_zone_periods``, written by tools/zone_periods.py). Change type and formulas make
+  no such values: their date-times have no time zone.
 """
 
 from __future__ import annotations
@@ -143,6 +143,7 @@ def check_frame(
     cut: bool = False,
     warn: Callable[[str], None] | None = None,
     parts: Sequence[tuple[Any, Any, pl.DataFrame]] | None = None,
+    advice: str | None = None,
 ) -> pl.DataFrame:
     """The data of an import step, checked: its column names, and the values of its dates
     and date-times and time spans, with the lowest and the highest value of all
@@ -151,29 +152,36 @@ def check_frame(
     date-times beyond the years 1 to 9999 become the first or the last moment of them instead,
     and ``warn`` is told how many of each column. A column in nanoseconds beyond 1677-09-22 to
     2262-04-10 becomes microseconds. A value is named as it is, also the highest of its type
-    (the last nanosecond is 2262-04-11 23:47:16.854775807, not infinity). ``parts``: for the data
-    of several files put together, the parts of ``files.combine`` (file, sheet, data): the message
-    for a date-time in a period of ``check_zone_periods`` names the file of the value (see
-    ``_in_file``)."""
+    (the last nanosecond is 2262-04-11 23:47:16.854775807, not infinity). Then the date-times in
+    a period of ``check_zone_periods``, of all columns at once (``check_zones``, also in lists and
+    records), with ``advice``, what to do (``ZONE_FILE`` when it is None; ``ZONE_SOURCE`` for data
+    that comes from a database or a plugin). ``parts``: for the data of several files put
+    together, the parts of ``files.combine`` (file, sheet, data): the message for such a date-time
+    names the file of the value (see ``_in_file``)."""
     check_names(df.columns)
-    columns = [(name, dtype) for name, dtype in df.schema.items() if dtype in (pl.Date, pl.Datetime, pl.Duration)]
-    if not columns or not df.height:
+    if not df.height:
         return df
-    # a frame's min: quick for thousands; with names of its own (its min and max name each column, and
-    # Polars reads a name like * or ^a.*$ as a pattern there)
-    physical = df.select(col(name).to_physical().alias(f"c{k}") for k, (name, _) in enumerate(columns))
-    lows, highs = physical.min().row(0), physical.max().row(0)
-    changed = []
-    for k, (name, _dtype) in enumerate(columns):
-        try:
-            fitted = _fitted(df.get_column(name), name, lows[k], highs[k], cuttable=cuttable, cut=cut, warn=warn, advice=ZONE_FILE)
-        except _InPeriod as e:
-            if parts is None or len(parts) < 2:
-                raise
-            raise _in_file(e, parts) from None
-        if fitted is not None:
-            changed.append(fitted.alias(name))
-    return df.with_columns(changed) if changed else df
+    out = df
+    columns = [(name, dtype) for name, dtype in df.schema.items() if dtype in (pl.Date, pl.Datetime, pl.Duration)]
+    if columns:
+        # a frame's min: quick for thousands; with names of its own (its min and max name each column, and
+        # Polars reads a name like * or ^a.*$ as a pattern there)
+        physical = df.select(col(name).to_physical().alias(f"c{k}") for k, (name, _) in enumerate(columns))
+        lows, highs = physical.min().row(0), physical.max().row(0)
+        changed = []
+        for k, (name, _dtype) in enumerate(columns):
+            fitted = _fitted(df.get_column(name), name, lows[k], highs[k], cuttable=cuttable, cut=cut, warn=warn)
+            if fitted is not None:
+                changed.append(fitted.alias(name))
+        if changed:
+            out = df.with_columns(changed)
+    try:  # the values as they come in (cut, or in microseconds); one column at a time took 1.4 s for 4,000 of them
+        check_zones(out, advice or ZONE_FILE)
+    except _InPeriod as e:
+        if parts is None or len(parts) < 2:
+            raise
+        raise _in_file(e, parts) from None
+    return out
 
 
 def check_values(s: pl.Series, column: str | None = None, *, infinity: bool = False) -> pl.Series:
@@ -200,13 +208,14 @@ def _fitted(
     cuttable: bool,
     cut: bool = False,
     warn: Callable[[str], None] | None = None,
-    advice: str,
+    advice: str | None = None,
     infinity: bool = False,
 ) -> pl.Series | None:
     """The checks of ``check_frame`` for one column, whose lowest and highest physical values are
     ``low`` and ``high``: None when they are all inside, else the column changed, or an
-    OutsideRange. ``advice``: what to do about a date-time in a period of ``check_zone_periods``.
-    ``infinity``: see ``check_values``."""
+    OutsideRange. ``advice``: what to do about a date-time in a period of ``check_zone_periods``
+    (None: not looked at here, as ``check_frame`` looks at all columns at once). ``infinity``:
+    see ``check_values``."""
     if low is None or high is None:
         return None
     dtype = values.dtype
@@ -217,7 +226,7 @@ def _fitted(
         fitted = _nanoseconds(values, name, low, high, infinity=infinity)
     else:
         fitted = _dates(values, name, low, high, cuttable=cuttable, cut=cut, warn=warn, infinity=infinity)
-    if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+    if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None and advice is not None:
         if fitted is None:
             check_zone_periods(values, name, advice, low, high)
         else:  # in microseconds now, or cut to the years 1 to 9999
@@ -510,11 +519,13 @@ def typed_moment_problem(text: str, zone: str, moment: int, column: str | None =
 
 # --- time zones whose rules in Tafl are older than their current rules -----------------------------
 
-# What to do about date-times in such a period: those of a file (an import step); a typed one (Fill, Replace,
-# Filter rows); those that a later step makes (Merge, Append, Unpivot, Aggregate, Pivot, a plugin's step).
-# Change type to Date and time keeps the local times that the grid shows, which are right outside the periods,
-# and a typed local time is then one too; but 'now', 'today' and a date-time parameter are this PC's time then.
+# What to do about date-times in such a period: those of a file (a built-in import), or of a database or a
+# plugin (another first step of a table); a typed one (Fill, Replace, Filter rows); those that a later step makes
+# (Append, Unpivot, Aggregate, Pivot, a plugin's step), and the keys of Merge. Change type to Date and time keeps
+# the local times that the grid shows, which are right outside the periods, and a typed local time is then one
+# too; but 'now', 'today' and a date-time parameter are this PC's time then.
 ZONE_FILE = "Save the column in UTC, or as date-times without a time zone, in the file"
+ZONE_SOURCE = "Read the column in UTC, or as date-times without a time zone, from the database or the plugin of this step"
 ZONE_STEP = (
     "Before this step, change the column with Change type / format to Date and time, which has no time zone and keeps "
     "the local times that the grid shows (then 'now', 'today' and date-time parameters are this PC's time)"
@@ -522,8 +533,16 @@ ZONE_STEP = (
 ZONE_RESULT = (
     "Before this step, change the columns of this time zone that it uses, also those of other tables, with Change type / "
     "format to Date and time, which has no time zone and keeps the local times that the grid shows (then 'now', 'today' "
-    "and date-time parameters are this PC's time). For a key of Merge whose other key has another time zone, save the "
-    "column in UTC in the file instead"
+    "and date-time parameters are this PC's time)"
+)
+# Merge (a full join gives the rows of the other table this key's time zone) compares a key without a time zone,
+# and dates, with this key's local times, but two time zones in UTC: Change type of this key then compares local
+# times with the times in UTC of the other key, and no rows match that should
+ZONE_MERGE = (
+    "If the other table's key has no time zone or holds dates: before this step, change this column with Change type / "
+    "format to Date and time, which has no time zone and keeps the local times that the grid shows (then 'now', 'today' "
+    "and date-time parameters are this PC's time). If the other table's key has another time zone, also UTC: save this "
+    "column in UTC in its file instead, or read it in UTC from its database or plugin"
 )
 # For a value of a folder's file that has the column without a time zone (see _in_file)
 _ZONE_FILES = (
@@ -532,7 +551,7 @@ _ZONE_FILES = (
 )
 # The zones whose rules in formulas (DuckDB's) are older too, in their periods: there timezone() and AT TIME ZONE
 # give other local times as well (tests/test_zone_periods.py compares them). An advice that names UTC says so for
-# them, and puts date-times without a time zone first.
+# them, and puts date-times without a time zone first where they do as well (not for a key of Merge).
 _OLD_IN_FORMULAS = frozenset(
     {
         "America/Araguaina", "America/Bahia", "America/Belem", "America/Boa_Vista", "America/Campo_Grande",
@@ -545,6 +564,9 @@ _OLD_IN_FORMULAS = frozenset(
 )
 _FORMULAS_TOO = " (formulas such as timezone() have the older rules of this time zone too)"
 _ZONE_FILE_LOCAL = "Save the column as date-times without a time zone, or in UTC, in the file" + _FORMULAS_TOO
+_ZONE_SOURCE_LOCAL = "Read the column as date-times without a time zone, or in UTC, from the database or the plugin of this step" + _FORMULAS_TOO
+_LOCAL_FIRST = {ZONE_FILE: _ZONE_FILE_LOCAL, ZONE_SOURCE: _ZONE_SOURCE_LOCAL}  # for those zones
+_NAMES_UTC = (ZONE_MERGE, _ZONE_FILES)  # the other advice that names UTC
 
 
 @functools.cache
@@ -572,9 +594,10 @@ def _zone_days(zone: str) -> tuple[int, pl.Series]:
 def check_zone_periods(values: pl.Series, name: str | None, advice: str, low: int | None = None, high: int | None = None) -> None:
     """For date-times with a time zone: an OutsideRange when one is in a period in which Tafl's
     rules of the zone give other local times than the zone's current rules (see the module),
-    with ``advice``, what to do (``ZONE_FILE``, ``ZONE_STEP``, ``ZONE_RESULT``); ``name``: the
-    column. Nothing to do for the other zones (most of them); ``low`` and ``high``: the lowest and
-    the highest physical value, if they are known (see ``_in_periods``)."""
+    with ``advice``, what to do (``ZONE_FILE``, ``ZONE_SOURCE``, ``ZONE_STEP``, ``ZONE_RESULT``,
+    ``ZONE_MERGE``); ``name``: the column. Nothing to do for the other zones (most of them);
+    ``low`` and ``high``: the lowest and the highest physical value, if they are known (see
+    ``_in_periods``)."""
     dtype = values.dtype
     if not isinstance(dtype, pl.Datetime) or dtype.time_zone not in _ZONE_PERIODS:
         return
@@ -587,21 +610,42 @@ def check_zone_periods(values: pl.Series, name: str | None, advice: str, low: in
 
 
 def check_zones(df: pl.DataFrame, advice: str) -> None:
-    """``check_zone_periods`` for each column of ``df`` whose time zone has periods, with ``advice``
-    (``ZONE_FILE`` for the data of an import step, else ``ZONE_RESULT``): the engine's look at the
-    data of each step that ran, so that a step that puts values of other types or tables into such
-    a column (Merge, Append, Unpivot), calculates new ones (Average and Median in Aggregate and
-    Pivot) or comes from a plugin stops at a value in a period too. The lowest and the highest
-    values of all such columns come from one query, and only the columns whose values reach a day
-    of a period are looked at further: those of one type put one after the other, a million values
-    at a time (a look at each of 4,000 columns of 1,000 values took 0.8 s, at all of them 0.09 s)."""
+    """``check_zone_periods`` for each column of ``df`` whose time zone has periods, and for such
+    date-times in lists, arrays and records (from Parquet files and plugins; the grid and the Excel
+    export show them too), with ``advice`` (``ZONE_FILE`` for the data of a built-in file import,
+    ``ZONE_SOURCE`` for another first step, ``ZONE_MERGE`` for Merge, else ``ZONE_RESULT``): the
+    engine's look at the data of each step that ran, so that a step that puts values of other types
+    or tables into such a column (Merge, Append, Unpivot), calculates new ones (Average and Median
+    in Aggregate and Pivot) or comes from a plugin stops at a value in a period too. The lowest and
+    the highest values of all such columns come from one query, and only the columns whose values
+    reach a day of a period are looked at further: those of one type put one after the other, a
+    million values at a time (a look at each of 4,000 columns of 1,000 values took 0.8 s, at all
+    of them 0.09 s). Columns of many small chunks (after Filter rows, Append) are put into one chunk
+    first (see ``_CHUNK_ROWS``)."""
     if not df.height:
         return
-    if df.width > _NARROW:  # the columns of such zones told by Polars: the types of 4,000 columns took 3 ms in Python
-        df = df.select(_ZONED)
-    columns = [(name, dtype) for name, dtype in df.schema.items() if isinstance(dtype, pl.Datetime) and dtype.time_zone in _ZONE_PERIODS]
-    if not columns:
+    # the columns of such zones told by Polars from the types alone: their types in Python took 3 ms for 4,000
+    # columns, a select of their data 0.2 s for 64 chunks each
+    schema = df.lazy().select(_ZONED | cs.nested()).collect_schema() if df.width > _NARROW else df.schema
+    columns, nested = [], []
+    for name, dtype in schema.items():
+        if isinstance(dtype, pl.Datetime) and dtype.time_zone in _ZONE_PERIODS:
+            columns.append((name, dtype))
+        elif dtype.is_nested() and any(leaf.time_zone in _ZONE_PERIODS for leaf in _leaf_types(dtype)):
+            nested.append((name, dtype))
+    if not columns and not nested:
         return
+    picked = pl.DataFrame([df.get_column(name) for name, _ in [*columns, *nested]])
+    if (chunks := max(picked.n_chunks("all"))) > 1 and picked.height < _CHUNK_ROWS * chunks:
+        picked = picked.rechunk()  # 4,000 columns of 64 chunks: 6 ms, and the look at them took 0.5 s instead of 0.1 s
+    if columns:
+        _check_columns(picked, columns, advice)
+    if nested:
+        _check_nested_columns(picked, nested, advice)
+
+
+def _check_columns(df: pl.DataFrame, columns: list[tuple[str, pl.Datetime]], advice: str) -> None:
+    """``check_zones`` for the columns ``columns`` of ``df``: date-times of zones with periods."""
     # with names of its own: a frame's min and max name each column, and Polars reads a name like * or ^a.*$ as a pattern
     physical = df.select(col(name).to_physical().alias(f"c{k}") for k, (name, _) in enumerate(columns))
     lows, highs = physical.min().row(0), physical.max().row(0)
@@ -623,10 +667,88 @@ def check_zones(df: pl.DataFrame, advice: str) -> None:
             raise _InPeriod(columns[k][0], dtype, count, values[first], ends[0], advice, row)
 
 
+def _leaf_types(dtype: pl.DataType) -> Iterator[pl.Datetime]:
+    """The types of the date-times in a value of ``dtype``: itself, or those in its lists, arrays
+    and records, at any depth."""
+    if isinstance(dtype, pl.Datetime):
+        yield dtype
+    elif isinstance(dtype, (pl.List, pl.Array)):
+        yield from _leaf_types(dtype.inner)
+    elif isinstance(dtype, pl.Struct):
+        for field in dtype.fields:
+            yield from _leaf_types(field.dtype)
+
+
+def _check_nested_columns(df: pl.DataFrame, nested: list[tuple[str, pl.DataType]], advice: str) -> None:
+    """``check_zones`` for the columns ``nested`` of ``df``: lists, arrays and records with
+    date-times of zones with periods. The lowest and the highest value of each kind in them come
+    from one query, and only the columns whose values reach a day of a period are looked at
+    further (a look at each of 4,000 columns of lists of 1,000 rows took 8 s, at all of them 0.2 s)."""
+    leaves = [(name, expr.to_physical(), leaf_type) for name, dtype in nested for expr, leaf_type in _leaf_exprs(col(name), dtype)]
+    bounds = df.select(
+        *(expr.min().alias(f"low{k}") for k, (_, expr, _) in enumerate(leaves)),
+        *(expr.max().alias(f"high{k}") for k, (_, expr, _) in enumerate(leaves)),
+    ).row(0)
+    near = {name for k, (name, _, leaf_type) in enumerate(leaves) if _period_days(leaf_type, bounds[k], bounds[len(leaves) + k]) is not None}
+    for name, dtype in nested:
+        if name in near:
+            _check_nested(df, name, dtype, advice)
+
+
+def _leaf_exprs(expr: pl.Expr, dtype: pl.DataType) -> Iterator[tuple[pl.Expr, pl.Datetime]]:
+    """The date-times of zones with periods in the values of ``dtype`` (``expr``): for each kind an
+    expression of all of them, one after the other, and its type. The fields of records by their
+    place, renamed (Polars reads a field's name like * as a pattern)."""
+    if isinstance(dtype, pl.Datetime):
+        if dtype.time_zone in _ZONE_PERIODS:
+            yield expr, dtype
+    elif isinstance(dtype, pl.List):
+        yield from _leaf_exprs(expr.list.explode(), dtype.inner)
+    elif isinstance(dtype, pl.Array):
+        yield from _leaf_exprs(expr.arr.explode(), dtype.inner)
+    elif isinstance(dtype, pl.Struct):
+        fields = expr.struct.rename_fields([f"f{index}" for index in range(len(dtype.fields))])
+        for index, field in enumerate(dtype.fields):
+            yield from _leaf_exprs(fields.struct.field(f"f{index}"), field.dtype)
+
+
+def _check_nested(df: pl.DataFrame, name: str, dtype: pl.DataType, advice: str) -> None:
+    """``check_zones`` for the date-times of zones with periods in the column ``name`` of lists,
+    arrays or records (``dtype``). The error's row is the row of the list or record (the import
+    of a folder names the file of that row, see ``_in_file``)."""
+    frame = df.select(pl.int_range(pl.len(), dtype=pl.Int64).alias("row"), col(name).alias("value"))
+    for leaf, leaf_type in _leaves(frame, dtype):
+        physical = leaf.get_column("value").to_physical()
+        if (found := _in_periods(physical, leaf_type, physical.min(), physical.max())) is not None:
+            rows, ends = found
+            raise _InPeriod(name, leaf_type, rows.len(), physical[rows[0]], ends[0], advice, leaf.get_column("row")[rows[0]])
+
+
+def _leaves(frame: pl.DataFrame, dtype: pl.DataType) -> Iterator[tuple[pl.DataFrame, pl.Datetime]]:
+    """The date-times of zones with periods in the column "value" (of ``dtype``) of ``frame``, each
+    kind in a frame of "row" and "value": the values of lists and arrays one a row, the fields of
+    records by their place (Polars reads a field's name like * as a pattern)."""
+    if isinstance(dtype, pl.Datetime):
+        if dtype.time_zone in _ZONE_PERIODS:
+            yield frame, dtype
+    elif isinstance(dtype, pl.List):
+        yield from _leaves(frame.explode("value"), dtype.inner)
+    elif isinstance(dtype, pl.Array):
+        yield from _leaves(frame.with_columns(col("value").arr.to_list()).explode("value"), dtype.inner)
+    elif isinstance(dtype, pl.Struct):
+        fields = frame.get_column("value").struct.unnest()
+        for index, field in enumerate(dtype.fields):
+            if any(leaf.time_zone in _ZONE_PERIODS for leaf in _leaf_types(field.dtype)):
+                yield from _leaves(pl.DataFrame([frame.get_column("row"), fields.to_series(index).alias("value")]), field.dtype)
+
+
 _TOGETHER = 1_000_000  # values that check_zones looks at together
 _NARROW = 50  # columns whose types check_zones looks at itself (a selector costs more for fewer)
 _ZONED = cs.datetime(time_zone=sorted(_ZONE_PERIODS))  # the date-times of the zones with periods, in each unit
-_PERIOD_MARGIN = _DAY_SECONDS  # of a compared local time (see typed_period_problem): more than both rules differ by
+_CHUNK_ROWS = 10_000  # fewer rows a chunk on average (Filter rows gives 16, Append one a part): check_zones puts them together
+_TYPED_MARGIN = 2 * 3600  # of a compared local time (see typed_period_problem)
+_TODAY_MARGIN = _DAY_SECONDS  # of a compared 'today' (the same)
+_TODAY = ("today", "heute")  # the words of Filter rows for the start of this PC's day (see rows._literal)
 
 
 def _period_days(dtype: pl.Datetime, low: int | None, high: int | None) -> tuple[int, pl.Series, int, int] | None:
@@ -677,14 +799,14 @@ class _InPeriod(OutsideRange):
     ``dtype``) are in a period, the first of them ``example`` (physical) in the row ``row``, in the
     period that ends at ``_zone_ends[place]``; ``advice``: what to do. ``file``: the file of the
     value (see ``_in_file``). For a zone whose formulas have older rules too, an advice that names
-    UTC says so, and puts date-times without a time zone first."""
+    UTC says so, and puts date-times without a time zone first where they do as well."""
 
     def __init__(
         self, name: str | None, dtype: pl.Datetime, count: int, example: int, place: int, advice: str, row: int, file: str | None = None
     ) -> None:
         shown = advice
         if dtype.time_zone in _OLD_IN_FORMULAS:
-            shown = _ZONE_FILE_LOCAL if advice == ZONE_FILE else advice + _FORMULAS_TOO if advice in (ZONE_RESULT, _ZONE_FILES) else advice
+            shown = _LOCAL_FIRST.get(advice) or (advice + _FORMULAS_TOO if advice in _NAMES_UTC else advice)
         values = f"{count:,} value{'s are' if count != 1 else ' is'}"
         source = f" from {file}" if file is not None else ""
         super().__init__(
@@ -703,8 +825,8 @@ def _in_file(error: _InPeriod, parts: Sequence[tuple[Any, Any, pl.DataFrame]]) -
     total = 0
     ends = [total := total + frame.height for _, _, frame in parts]  # the end of the rows of each file
     path, _sheet, frame = parts[bisect.bisect_right(ends, error.row)]
-    own = frame.schema.get(error.name)  # the column's type in that file
-    zoned = isinstance(own, pl.Datetime) and own.time_zone is not None
+    own = frame.schema.get(error.name)  # the column's type in that file (lists and records: the date-times in them)
+    zoned = own is not None and any(leaf.time_zone is not None for leaf in _leaf_types(own))
     advice = error.advice if zoned else _ZONE_FILES
     return _InPeriod(error.name, error.dtype, error.count, error.example, error.place, advice, error.row, PurePath(path).name)
 
@@ -718,23 +840,44 @@ def typed_period_problem(
     rules: its moment may be another one.
 
     ``compared``: a typed local time that is only compared with the column's values (Filter rows,
-    Find), not written: None also when it is in a period, but a day or more from both of its ends.
-    Read by the current rules, the local time is another moment, but in the same period too: the
-    two rules' local times differ by an hour at most (tests/test_zone_periods.py checks that it is
-    less than a day). No value of the column is in that period (every step stops at one, see
-    ``check_zones``), so each value is before both moments or after both: the same rows match,
-    exactly. A typed moment (now, a date-time parameter, one with a time zone) is compared exactly
-    anyway: it needn't be checked."""
+    Find), not written: None also when it is in a period, but two hours or more from both of its
+    ends. No value of the column is in that period (every step stops at one, see ``check_zones``),
+    and read by the current rules the local time is a moment in that period too, as both rules
+    differ by an hour at most there (tests/test_zone_periods.py): each value is before both moments
+    or after both, and the same rows match. Two hours: a local time that the current rules skip
+    (2026-03-29 03:30 in Europe/Chisinau) is no moment by them, and Tafl's rules read each such
+    time within two hours of an end. Outside the periods both rules read a local time as the same
+    moment. 'today' (as Filter rows reads it: the start of this PC's day in the zone, by Tafl's
+    rules) is checked within a day of both ends, also outside the period before its start, and
+    within two hours after its end: in the hour after midnight this PC's date by Tafl's rules can
+    be the day before, whose start is up to a day earlier than the current rules' one, and a day
+    whose midnight Tafl's rules skip starts at the period's end by them, but earlier, in the
+    period, by the current rules (America/Havana on 2027-03-14). Near every period
+    tests/plugins/test_rows.py compares the rows of both rules. A typed moment (now, a date-time
+    parameter, one with a time zone) is compared exactly anyway: it needn't be checked."""
     if zone not in _ZONE_PERIODS:
         return None
     ends = _zone_ends(zone)
     second = moment // 1_000_000
     place = bisect.bisect_right(ends, second)
-    if place % 2 == 0:
-        return None
-    if compared and ends[place - 1] + _PERIOD_MARGIN <= second < ends[place] - _PERIOD_MARGIN:
-        return None
+    today = compared and text.strip().lower() in _TODAY
     where = f" (column '{column}')" if column is not None else ""
+    if place % 2 == 0:  # outside the periods
+        if not today:
+            return None
+        if place < len(ends) and ends[place] - second <= _TODAY_MARGIN:  # a day or less before a period's start
+            near = place + 1
+        elif place and second - ends[place - 1] < _TYPED_MARGIN:  # less than two hours after its end
+            near = place - 1
+        else:
+            return None
+        return (
+            f"'{_short(text.strip())}'{where} is near a period in which Tafl's rules of the time zone {zone} are older "
+            f"than its current rules and give other local times: from {_period(ends, near)}. {ZONE_STEP}"
+        )
+    margin = _TODAY_MARGIN if today else _TYPED_MARGIN
+    if compared and ends[place - 1] + margin <= second < ends[place] - margin:
+        return None
     return (
         f"'{_short(text.strip())}'{where} is in a period in which Tafl's rules of the time zone {zone} are older than "
         f"its current rules and give other local times: from {_period(ends, place)}. {ZONE_STEP}"

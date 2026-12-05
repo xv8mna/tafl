@@ -557,7 +557,8 @@ def _typed(
     reads the numbers of a step before, all at once). ``compared``: the value is only compared
     with the column's (Filter rows), so in a period of the column's time zone (see
     ``ranges.typed_period_problem``) a moment is exact (now, a date-time parameter, a date-time
-    with a time zone), and a local time stops only within a day of the period's start or end."""
+    with a time zone), and a local time stops only within two hours of the period's start or end
+    ('today' within a day, also before the period's start, and up to two hours after its end)."""
     if typed is None:
         value = _literal(text, dtype, column)
     else:
@@ -687,7 +688,8 @@ def _read_dates(wanted: list[tuple[str, pl.DataType]], typed: dict[tuple[Any, ..
             typed.update(zip([("zone", stamp, zone) for stamp in stamps], _in_zones(stamps, zone), strict=True))
 
 
-_WORDS = ("today", "heute", "now", "jetzt")  # moments of this PC's clock: read alone (see _literal)
+_TODAY = ("today", "heute")  # the start of this PC's day (ranges.typed_period_problem: the same words)
+_WORDS = (*_TODAY, "now", "jetzt")  # moments of this PC's clock: read alone (see _literal)
 
 
 def _dates(values: list[str]) -> list[Any]:
@@ -804,7 +806,7 @@ def _literal(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, 
             raise ActionError(_not_a_number(text, column))
         return number
     if dtype == pl.Date or dtype == pl.Datetime:
-        if value.lower() in ("today", "heute"):
+        if value.lower() in _TODAY:
             return dt.date.today() if dtype == pl.Date else _moment(_now(dtype).dt.truncate("1d"))  # the start of the local day
         if value.lower() in ("now", "jetzt") and dtype == pl.Datetime:
             return _moment(_now(dtype))

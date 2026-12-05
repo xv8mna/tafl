@@ -1260,23 +1260,63 @@ def test_a_step_that_puts_a_date_time_into_a_period_of_older_rules_stops(zoned, 
     """Merge, Append and Unpivot put another table's or column's values into a column of the time
     zone, as its local times by Tafl's older rules; Average and Median calculate new moments. The
     engine looks at the data of every step that ran. The advice works: with the column changed to
-    Date and time before the step (in this table: the other one has none), the step runs."""
+    Date and time before the step (in this table: the other one has none), the step runs. Merge
+    has an advice of its own (see the next test)."""
     if other is not None:
         _table(zoned, "Other", other)
     table = _table(zoned, "Main", MAIN, (action_id, params))
     result = Engine(zoned.project, zoned.registry).evaluate("Main")
     assert [step.status for step in result.steps] == [Status.OK, Status.ERROR]
+    advice = ranges.ZONE_MERGE if action_id == "table.merge" else ranges.ZONE_RESULT
     assert result.steps[1].error == (
         f"Column “{column}”: Tafl's rules of the time zone America/Vancouver are older than its current rules, and give "
-        f"other local times in some periods. {example} in UTC {VANCOUVER_PERIOD}. {ranges.ZONE_RESULT}"
+        f"other local times in some periods. {example} in UTC {VANCOUVER_PERIOD}. {advice}"
     )
     zoned.project.add_step(table, "columns.change_type", {"columns": [{"column": "S", "type": "datetime"}]}, index=1)
     assert Engine(zoned.project, zoned.registry).evaluate("Main").ok
 
 
-def test_the_data_of_an_import_step_or_a_plugins_step_in_such_a_period_stops(zoned):
-    """The import's message is about the file; a later step's about the steps before it. Also the
-    data of a step that skips the rest of the table."""
+THIS_KEY = pl.DataFrame({"K": _vancouver(dt.datetime(2026, 7, 1, 19)), "a": [1]})  # 12:00 there
+UTC_ROWS = [(dt.datetime(2026, 7, 1, 19), 1, 2), (dt.datetime(2026, 12, 1, 20), None, 3)]  # the moments, in UTC
+
+
+@pytest.mark.parametrize(
+    ("other", "follow", "right"),
+    [
+        ([dt.datetime(2026, 7, 1, 12), dt.datetime(2026, 12, 1, 12)], "change", [(dt.datetime(2026, 7, 1, 12), 1, 2), (dt.datetime(2026, 12, 1, 12), None, 3)]),
+        ([dt.date(2026, 7, 1), dt.date(2026, 12, 1)], "change", [(dt.datetime(2026, 7, 1, 12), 1, None), (dt.datetime(2026, 7, 1), None, 2), (dt.datetime(2026, 12, 1), None, 3)]),
+        (pl.Series([dt.datetime(2026, 7, 1, 19), dt.datetime(2026, 12, 1, 20)]).dt.replace_time_zone("UTC"), "utc", UTC_ROWS),
+        (pl.Series([dt.datetime(2026, 7, 1, 19), dt.datetime(2026, 12, 1, 20)]).dt.replace_time_zone("UTC").dt.convert_time_zone("America/Los_Angeles"), "utc", UTC_ROWS),
+    ],
+    ids=["no time zone", "dates", "UTC", "another time zone"],
+)
+def test_merges_advice_gives_the_right_rows_when_it_is_followed(zoned, other, follow, right):
+    """A full join gives the rows of the other table this key's time zone. A key without a time zone,
+    and dates, are compared with this key's local times: with this key changed to Date and time,
+    Merge compares local times. Two time zones are compared in UTC: with this key in UTC in its
+    source (here the plugin's frame), the moments. The other way round no rows would match that
+    should (a local time compared with a time in UTC). The rows: each key's local time or moment
+    by the current rules (the other table's 12:00 in winter is 20:00 in UTC there)."""
+    _table(zoned, "Other", pl.DataFrame({"K": other, "b": [2, 3]}))
+    merge = ("table.merge", {"other": "Other", "match": [{"column": "K", "other_column": "K"}], "how": "full"})
+    table = _table(zoned, "Main", THIS_KEY, merge)
+    result = Engine(zoned.project, zoned.registry).evaluate("Main")
+    assert result.steps[1].error.startswith("Column “K”: ") and result.steps[1].error.endswith(f"{VANCOUVER_PERIOD}. {ranges.ZONE_MERGE}")
+    if follow == "change":
+        zoned.project.add_step(table, "columns.change_type", {"columns": [{"column": "K", "type": "datetime"}]}, index=1)
+    else:
+        zoned.frames["Main"] = THIS_KEY.with_columns(pl.col("K").dt.convert_time_zone("UTC"))
+    out = Engine(zoned.project, zoned.registry).evaluate("Main").df
+    if follow == "utc":
+        assert out.schema["K"] == pl.Datetime("us", "UTC")
+        out = out.with_columns(pl.col("K").dt.replace_time_zone(None))
+    assert out.rows() == right
+
+
+def test_the_data_of_an_import_step_or_a_plugins_step_in_such_a_period_stops(zoned, tmp_path):
+    """The message of a built-in import is about its file; that of another first step (a plugin's
+    source here) about its database or plugin; a later step's about the steps before it. Also the
+    data of a step that skips the rest of the table, and such date-times in a list."""
     module = types.ModuleType("winter")
 
     @action("demo.winter", "Winter")
@@ -1287,17 +1327,27 @@ def test_the_data_of_an_import_step_or_a_plugins_step_in_such_a_period_stops(zon
     def winter_and_stop(df, p, ctx):
         raise SkipRest("Nothing more to do", winter(df, p, ctx))
 
-    module.winter, module.winter_and_stop = winter, winter_and_stop
+    @action("demo.winter_list", "Winter in a list")
+    def winter_list(df, p, ctx):
+        return df.with_columns(pl.Series("S", [_vancouver(dt.datetime(2026, 7, 1, 19)), _vancouver(dt.datetime(2026, 12, 1, 20))]))
+
+    module.winter, module.winter_and_stop, module.winter_list = winter, winter_and_stop, winter_list
     zoned.registry.add_module(module)
     summer = pl.DataFrame({"S": _vancouver(dt.datetime(2026, 7, 1, 19), dt.datetime(2027, 7, 1, 19))})
-    _table(zoned, "Import", pl.DataFrame({"S": _vancouver(dt.datetime(2026, 7, 1, 19), dt.datetime(2026, 12, 1, 20))}))
+    winter_data = pl.DataFrame({"S": _vancouver(dt.datetime(2026, 7, 1, 19), dt.datetime(2026, 12, 1, 20))})
+    _table(zoned, "Import", winter_data)
     _table(zoned, "Plugin", summer, ("demo.winter", {}))
     _table(zoned, "Skipped", summer, ("demo.winter_and_stop", {}))
+    _table(zoned, "List", summer, ("demo.winter_list", {}))
+    for name, data in (("File", winter_data), ("File list", pl.DataFrame({"S": [None, winter_data["S"]]}))):
+        data.write_parquet(tmp_path / f"{name}.parquet")
+        zoned.project.add_step(zoned.project.add_table(name), "parquet.import", {"source": "file", "file": str(tmp_path / f"{name}.parquet")})
     engine = Engine(zoned.project, zoned.registry)
     stop = "1 value is in such a period, e.g. 2026-12-01 20:00:00 in UTC"
-    imported = engine.evaluate("Import").steps[0]
-    assert imported.status == Status.ERROR and stop in imported.error and imported.error.endswith(f". {ranges.ZONE_FILE}")
-    for name in ("Plugin", "Skipped"):
+    for name, advice in (("Import", ranges.ZONE_SOURCE), ("File", ranges.ZONE_FILE), ("File list", ranges.ZONE_FILE)):
+        imported = engine.evaluate(name).steps[0]
+        assert imported.status == Status.ERROR and stop in imported.error and imported.error.endswith(f". {advice}"), name
+    for name in ("Plugin", "Skipped", "List"):
         step = engine.evaluate(name).steps[1]
         assert step.status == Status.ERROR and stop in step.error and step.error.endswith(f". {ranges.ZONE_RESULT}")
 

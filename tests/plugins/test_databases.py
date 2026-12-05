@@ -14,6 +14,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
@@ -510,6 +511,42 @@ def test_exact_decimals_beyond_38_digits_stop_the_import_or_are_rounded(project,
     fitting.close()
     exact = import_table(project, registry, connection="plugin", table="amounts")
     assert exact.df.schema == {"amount": pl.Decimal(38, 19)} and exact.df["amount"].to_list() == [D("0.1234567890123456789"), D("12.5"), None]
+
+
+class _Vancouver(_SqliteFile):
+    """A plugin's connector whose driver gives date-times of America/Vancouver (from the texts of
+    the table, with their offsets), a time zone whose rules in Tafl are older from 2026-11-01 on."""
+
+    def connect(self, settings, ctx, *, create=False):
+        con = super().connect(settings, ctx, create=create)
+        zone = ZoneInfo("America/Vancouver")
+        con.row_factory = lambda _cursor, row: tuple(dt.datetime.fromisoformat(v).astimezone(zone) if isinstance(v, str) else v for v in row)
+        return con
+
+    def dtype_for(self, description):
+        return pl.Datetime("us", "America/Vancouver")
+
+
+def test_a_date_time_of_a_plugins_connection_in_a_period_of_older_rules_stops_with_advice_about_the_database(
+    project, registry, monkeypatch, tmp_path
+):
+    """Not about a file: the database or the plugin can give the column in UTC, or without a time
+    zone. No built-in connection gives such a column (SQL Server's datetimeoffset comes in UTC).
+    Polars reads the driver's 13:00 (20:00 in UTC by the current rules) by Tafl's rules: 21:00."""
+    con = sqlite3.connect(tmp_path / "data.db")
+    con.execute("CREATE TABLE times (at TEXT)")
+    con.executemany("INSERT INTO times VALUES (?)", [("2026-07-01T19:00:00+00:00",), ("2026-12-01T20:00:00+00:00",)])
+    con.commit()
+    con.close()
+    monkeypatch.setitem(registry.connectors, "plugin", _Vancouver())
+    project.add_connection("plugin", "plugin", file="data.db")
+    result = import_table(project, registry, connection="plugin", table="times")
+    assert result.first_error == (
+        "Column “at”: Tafl's rules of the time zone America/Vancouver are older than its current rules, and give other local "
+        "times in some periods. 1 value is in such a period, e.g. 2026-12-01 21:00:00 in UTC (the period from 2026-11-01 "
+        "09:00:00 to 2027-03-14 10:00:00 in UTC). Read the column in UTC, or as date-times without a time zone, from the "
+        "database or the plugin of this step"
+    )
 
 
 def test_an_import_gives_read_only_to_a_connector_that_overrides_connect_read_only(project, registry, monkeypatch):
