@@ -59,8 +59,10 @@ def replace(df, p, ctx):
     typed = {}  # Whole cell value: the values of the pairs in the type of a column, None when one doesn't fit
     read = {}  # the numbers of the pairs, read once for all types of columns (see _numbers)
     widened = {}  # Whole cell value: the wider type of a column of numbers for its new values (see _widened)
+    numbers = {}  # Whole cell value: columns of numbers made text, with the Finds that are numbers (see _number_finds)
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
+        finds = {}  # the same for the Finds of each type of column of numbers made text
         clocks = {}  # of a type of date-time column with a time zone: the moments of its typed local times
         moments = {}  # the same for each column of such a type (see _local_lit)
         units = {}  # of a type of date-time column: another unit that its new values need, with the first of them
@@ -84,14 +86,29 @@ def replace(df, p, ctx):
                 if typed[name] is not None and (dtype.is_integer() or isinstance(dtype, pl.Decimal)):
                     if wider := _widened(df[name], name, pairs, typed[name], read):  # as Fill empty values gives it
                         widened[name] = wider
+                if typed[name] is None and dtype.is_numeric():
+                    if dtype not in finds:
+                        try:
+                            finds[dtype] = _number_finds(pairs, dtype, read)
+                        except ranges.OutsideRange as e:
+                            raise ranges.OutsideRange(f"Column '{name}': {e}") from None
+                    if finds[dtype] is not None:
+                        numbers[name] = finds[dtype]
         df = _new_units(df, schema, changed, typed, moments)
+        taken = set(df.columns)
+        for name, found in numbers.items():  # a copy of their numbers, which the Finds that are numbers find
+            numbers[name] = (_free_name(f"{name} (number)", taken), found)
+            taken.add(numbers[name][0])
+        if numbers:
+            df = df.with_columns(col(name).alias(copy) for name, (copy, _) in numbers.items())
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
         misfits = {}  # the first value that doesn't fit, for each type of column (see _made_text)
         for name in columns:
             if schema[name] != pl.String and typed[name] is None and (warning := _made_text(name, schema[name], _each(pairs, ctx), misfits, read)):
                 ctx.warn(warning)
-        return _replace_whole_values(df, columns, schema, typed, pairs, p.case_sensitive, ctx, widened, moments)
+        df = _replace_whole_values(df, columns, schema, typed, pairs, p.case_sensitive, ctx, widened, moments, numbers)
+        return df.drop(selector(copy for copy, _ in numbers.values())) if numbers else df
     for start in range(0, len(pairs), _ROWS_AT_ONCE):  # each group on the result of the rows before it
         ctx.check_cancelled()  # a Stop doesn't wait for the end: many rows can take a minute
         updates = []
@@ -265,19 +282,32 @@ def _replace_whole_values(
     ctx,
     widened: dict,
     moments: dict | None = None,
+    numbers: dict | None = None,
 ) -> pl.DataFrame:
     """Whole cell values: a cell gets the value of the first row whose Find it is. In groups of
     rows (see ``_ROWS_AT_ONCE``), from the last group to the first: each group compares the column
     as it was, and a cell that none of its rows finds gets the result of the groups after it,
     which a column of its own holds in between. ``widened``: the wider types of columns of whole
     numbers or exact decimals for their new values (see ``_widened``); ``moments``: the moments of the typed local
-    times of columns with a time zone (see ``_local_lit``)."""
+    times of columns with a time zone (see ``_local_lit``); ``numbers``: the columns of numbers made
+    text whose Finds that are numbers find the cells by their numbers, each with the name of a
+    copy of its numbers and those Finds (see ``_number_finds``)."""
     moments = {} if moments is None else moments
+    numbers = {} if numbers is None else numbers
 
     def group(name: str, start: int, otherwise: pl.Expr) -> pl.Expr:
         rows = range(start, min(start + _ROWS_AT_ONCE, len(pairs)))
         return _replace_whole(
-            name, schema[name], typed.get(name), pairs, case_sensitive, rows, otherwise, widened.get(name), moments.get(name)
+            name,
+            schema[name],
+            typed.get(name),
+            pairs,
+            case_sensitive,
+            rows,
+            otherwise,
+            widened.get(name),
+            moments.get(name),
+            numbers.get(name),
         )
 
     starts = list(range(0, len(pairs), _ROWS_AT_ONCE)) or [0]
@@ -674,21 +704,26 @@ def _replace_whole(
     otherwise: pl.Expr,
     wider=None,
     moments: dict | None = None,
+    numbers: tuple[str, list] | None = None,
 ) -> pl.Expr:
     """The ``rows`` of ``pairs`` for the column ``name``; a cell that none of them finds gets
     ``otherwise``. ``typed``: the values of the ``pairs`` in the column's type ``dtype``, or None
     when the column is text (it was made text, if need be). ``wider``: the type of the new values of
     a column of whole numbers or exact decimals that gets a wider one (see ``_widened``); the cells are compared in
     their own type. ``moments``: the moments of the typed local times in the column's time zone
-    (see ``_local_lit``)."""
+    (see ``_local_lit``). ``numbers``: for a column of numbers made text, the name of a copy of its
+    numbers and the Finds that are numbers (see ``_number_finds``): those find the cells there."""
     column = col(name)
+    number_type = dtype
     if typed is None:
         dtype = pl.String
     branches = None
     for index in rows:
         find, new = pairs[index]
         if dtype == pl.String:
-            if find == "":
+            if numbers is not None and numbers[1][index] is not _AS_TEXT:  # by its number, as in the column's own type
+                condition = _found(col(numbers[0]), number_type, numbers[1][index]).fill_null(False)
+            elif find == "":
                 condition = column.is_null() | (column.str.strip_chars() == "")
             elif case_sensitive:
                 condition = column == find
@@ -725,6 +760,28 @@ def _replace_whole(
 
 
 _NOWHERE = pl.lit(False)  # a Find that finds no cell
+_AS_TEXT = object()  # see _number_finds
+
+
+def _number_finds(pairs, dtype: pl.DataType, read: dict) -> list | None:
+    """For a column of numbers of the type ``dtype`` that Replace makes text (a value of ``pairs``
+    is no number of it): each row's Find as a number of that type, as ``_typed_pairs`` reads it, so
+    that it finds the cells by their numbers, as when the column keeps its type: 1 finds 1.00 in a
+    column of exact decimals of 2 decimal places, 1,5 finds 1.5 in one of decimal numbers (their
+    texts differ). ``_AS_TEXT`` for an empty Find and for one that is no number: those are compared
+    with the texts of the cells, as before. A number beyond Tafl's ranges stops the step, as when
+    the column keeps its type. None when no Find is a number. ``read``: see ``_numbers``."""
+    texts = [find for find, _ in pairs]
+    numbers = _numbers(texts, dtype, read)
+    found = []
+    for text in texts:
+        value = numbers.get(text)
+        if value is None:
+            found.append(_AS_TEXT)
+            continue
+        _number_in_range(text, value, dtype, read[text][2])
+        found.append(value)
+    return found if any(value is not _AS_TEXT for value in found) else None
 
 
 def _found(column: pl.Expr, dtype: pl.DataType, find_value, moments: dict | None = None) -> pl.Expr:

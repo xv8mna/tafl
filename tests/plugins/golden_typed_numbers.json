@@ -6797,15 +6797,45 @@
 },
 "1_000": {
 "find": "String  | 'V' was converted to text because '1_000' isn't a number",
-"new": "String  | 'V' was converted to text because '1_000' isn't a number"
+"new": "String 2='1_000' | 'V' was converted to text because '1_000' isn't a number"
 },
 "\u0661\u0662\u0663": {
 "find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
-"new": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+"new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
 },
 "\u001c1.000": {
 "find": "Decimal(precision=38, scale=2) 7=d7.00",
 "new": "Decimal(precision=38, scale=2) 2=d1000.00"
+},
+"--3": {
+"new": "String 2='--3' | 'V' was converted to text because '--3' isn't a number"
+},
+"+-3": {
+"new": "String 2='+-3' | 'V' was converted to text because '+-3' isn't a number"
+},
+"\u20ac": {
+"new": "String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't a number"
+},
+"-": {
+"new": "String 2='-' | 'V' was converted to text because '-' isn't a number"
+},
+"x": {
+"new": "String 2='x' | 'V' was converted to text because 'x' isn't a number"
+},
+"1x": {
+"new": "String 2='1x' | 'V' was converted to text because '1x' isn't a number"
+},
+"1,2,3": {
+"new": "String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't a number"
+},
+"1.2.3": {
+"new": "String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't a number"
+},
+"0x10": {
+"new": "String 2='0x10' | 'V' was converted to text because '0x10' isn't a number"
+},
+"1\n000": {
+"new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
 }
 },
 "Decimal(10, 0)": {

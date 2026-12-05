@@ -27,7 +27,9 @@ columns (before, Replace there read them as Python does). A text that is no numb
 of whole numbers text with the warning that it "isn't a number" (before: "isn't an integer"). The
 characters that count as spaces around a typed number, \\x1c to \\x1f too, are no part of it in
 Replace either: \\x1c1.000 is 1000, as in Fill empty values and Filter rows (before, Replace read
-it as 1).
+it as 1). A Find that is a number finds the cells by their numbers also when a new value that is no
+number makes the column text (before, it was compared with their texts there: 1 found no cell
+1.00 in exact decimals of 2 decimal places).
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""

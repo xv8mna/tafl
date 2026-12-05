@@ -345,6 +345,7 @@ def test_clean_text_and_replace_of_lists_and_records_stop_the_step(act, values, 
 
 _WIDE = """
 import time
+from decimal import Decimal
 import polars as pl
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Parameter, Project
@@ -366,13 +367,18 @@ begin = time.perf_counter()
 out = registry.actions["text.replace"](whole, params, StubContext())
 assert time.perf_counter() - begin < 5, time.perf_counter() - begin  # 22 s when each column read the values again
 assert out.row(0) == (1,) * 4001 and out.row(1) == (7,) * 4001 and set(out.schema.values()) == {pl.Int64}, out
+cents = pl.DataFrame({f"C {i}": pl.Series([Decimal("1.00"), Decimal("7.00"), None], dtype=pl.Decimal(10, 2)) for i in range(4001)})
+params = {"columns": cents.columns, "match": "whole", "replacements": [{"find": "1", "replace": "abc"}]}  # made text: by number
+out = registry.actions["text.replace"](cents, params, StubContext())
+assert out.columns == cents.columns and out.row(0) == ("abc",) * 4001 and out.row(1) == ("7.00",) * 4001, out
 print(f"{time.perf_counter() - start:.2f} s")
 """
 
 
 def test_replace_and_clean_text_of_a_wide_table_of_numbers():
-    """4,000 decimal-number columns become text (17, not 17.0), each with its own expression: in a
-    process of its own, so that a stack overflow shows as a failed test."""
+    """4,000 decimal-number columns become text (17, not 17.0), each with its own expression, and
+    4,000 columns of exact decimals that a new value makes text, whose Find finds the cells by their
+    numbers: in a process of its own, so that a stack overflow shows as a failed test."""
     done = subprocess.run([sys.executable, "-c", _WIDE], capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-500:]}"
 
@@ -810,6 +816,58 @@ def test_find_reads_a_typed_number_without_the_spaces_around_it_as_fill_and_filt
     assert out.schema == df.schema and out["n"].cast(pl.Float64).to_list() == [1.0, 5.0]
     kept = act("rows.filter", df, {"conditions": [{"column": "n", "operator": "=", "value": find}]})
     assert kept["n"].cast(pl.Float64).to_list() == [1000.0]
+
+
+_CENTS = pl.Series([None, Decimal("1.00"), Decimal("7.00")], dtype=pl.Decimal(38, 2))
+
+
+@pytest.mark.parametrize(
+    ("values", "pairs", "expected"),
+    [
+        pytest.param(_CENTS, [("1", "abc")], [None, "abc", "7.00"], id="exact decimals"),
+        pytest.param(_CENTS, [("1", "x"), ("7", "8")], [None, "x", "8"], id="exact decimals, two rows"),
+        pytest.param(_CENTS, [("1", "1_000")], [None, "1_000", "7.00"], id="exact decimals, 1_000"),
+        pytest.param(_CENTS, [("1,005", "x"), ("7,00", "y")], [None, "1.00", "y"], id="exact decimals, a Find in no cell"),
+        pytest.param(pl.Series([None, 1.5, 7.0]), [("1,5", "abc")], [None, "abc", "7"], id="decimal numbers"),
+        pytest.param(pl.Series([-0.0, 2.5]), [("0", "zero")], ["zero", "2.5"], id="decimal numbers, -0"),
+        pytest.param(pl.Series([0.1, 2.0], dtype=pl.Float32), [("0,1", "a"), ("2", "b"), ("x", "c")], ["a", "b"], id="32 bits"),
+        pytest.param(pl.Series([None, 1, 7]), [("1", "abc"), ("1,5", "y")], [None, "abc", "7"], id="whole numbers"),
+        pytest.param(pl.Series([1, 255], dtype=pl.UInt8), [("300", "x"), ("1", "y")], ["y", "255"], id="0 to 255"),
+        pytest.param(pl.Series([1, 1000]), [("1.000", "a"), ("x", "b"), ("", "c")], ["1", "a"], id="thousands"),
+    ],
+)
+def test_a_number_in_find_finds_its_cells_also_when_the_column_becomes_text(act, values, pairs, expected):
+    """A Find that is a number finds the cells by their numbers, as Filter rows does, also when a
+    new value that is no number makes the column text: 1 finds 1.00 in exact decimals of 2 decimal
+    places, 1,5 finds 1.5 in decimal numbers. Before, it was compared with their texts there, and
+    found none of them (in 0.7.1, 1_000 was a number in exact decimals: 1 became 1000.00). A Find
+    that is no number is compared with the texts, as before."""
+    df = pl.DataFrame({"V": values})
+    ctx = StubContext()
+    out = replace(act, df, ["V"], pairs, ctx, match="whole")
+    assert out.columns == ["V"] and out["V"].to_list() == expected
+    misfit = next(text for pair in pairs for text in pair if text.strip() and not _is_number(act, df, text))
+    assert ctx.warnings == [f"'V' was converted to text because '{misfit}' isn't a number"]
+    for find, new in pairs:  # each row that a Find changed is one that Filter rows finds with it
+        if new in expected and _is_number(act, df, find):
+            kept = act("rows.filter", df.with_row_index(), {"conditions": [{"column": "V", "operator": "=", "value": find}]})
+            assert kept["index"].to_list() == [row for row, value in enumerate(expected) if value == new]
+
+
+def _is_number(act, df: pl.DataFrame, text: str) -> bool:
+    """Whether Filter rows reads the text as a number for the column V."""
+    try:
+        act("rows.filter", df, {"conditions": [{"column": "V", "operator": "=", "value": text}]})
+    except ActionError:
+        return False
+    return True
+
+
+def test_a_number_in_find_that_a_column_of_decimal_numbers_doesnt_keep_stops_also_when_it_becomes_text(act):
+    """As when the column keeps its type: 9007199254740993 would find the cell 9007199254740992."""
+    df = pl.DataFrame({"V": [9007199254740992.0, 1.0]})
+    with pytest.raises(ActionError, match="^Column 'V': '9007199254740993' has more digits than a decimal number keeps"):
+        replace(act, df, ["V"], [("1", "x"), ("9007199254740993", "y")], match="whole")
 
 
 def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):
