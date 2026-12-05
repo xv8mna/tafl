@@ -128,6 +128,16 @@ def test_export_checks_file_and_sheet_names(act, tmp_path):
         act("excel.export", df, {"file": str(tmp_path / "out.xlsx"), "sheet": "a/b"})
 
 
+def test_a_sheet_name_counts_as_excel_counts_it(act, tmp_path):
+    """An emoji is two characters for Excel (two units of UTF-16): 15 of them fit, 16 don't."""
+    df = pl.DataFrame({"a": [1]})
+    act("excel.export", df, {"file": str(tmp_path / "fits.xlsx"), "sheet": "\U0001f600" * 15 + "x"})
+    assert openpyxl.load_workbook(tmp_path / "fits.xlsx").sheetnames == ["\U0001f600" * 15 + "x"]
+    with pytest.raises(ActionError, match="31 characters"):
+        act("excel.export", df, {"file": str(tmp_path / "out.xlsx"), "sheet": "\U0001f600" * 16})
+    assert not (tmp_path / "out.xlsx").exists()
+
+
 @pytest.fixture
 def edges(tmp_path):
     """A workbook as other programs write it: merged cells, formulas without saved results,

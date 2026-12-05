@@ -112,6 +112,15 @@ def test_the_longest_cell_that_looks_like_rich_text_reads_back_exactly(registry,
     assert_frame_equal(read_back(registry, frame, tmp_path, ".xlsx"), frame)
 
 
+def test_a_cell_of_characters_of_two_utf16_units_reads_back_exactly(registry, tmp_path):
+    """32,767 characters fit, also where each one is two units of UTF-16 (xlsxwriter would cut
+    there by itself, at 32,767 units)."""
+    emoji = "\U0001f600" * 32_767
+    frame = text_frame({"Text": [emoji, "x"]})
+    assert format_problem(frame, ".xlsx") is None
+    assert_frame_equal(read_back(registry, frame, tmp_path, ".xlsx"), frame)
+
+
 def test_a_column_name_like_a_generated_one_stays(registry, tmp_path):
     frame = text_frame({"a": ["1"], "__UNNAMED__5": ["2"], "__UNNAMED__0": ["3"]})
     assert_frame_equal(read_back(registry, frame, tmp_path, ".xlsx"), frame)

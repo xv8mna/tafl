@@ -2,8 +2,8 @@
 workbook (.xlsx, .xlsm): everything else stays.
 
 ``write_frame`` writes a table with each text and each column name as a string, exactly as it
-is. ``cell_text`` and ``escaped`` are what xlsxwriter must get for that, also when it writes a
-sheet row by row.
+is. ``escaped`` takes the place of xlsxwriter's escapes of control characters for that, also when
+it writes a sheet row by row.
 
 An Excel file is a zip of XML parts. ``replace_sheet`` lets xlsxwriter write the new sheet
 into an empty workbook and moves that sheet and its Excel table into the existing workbook:
@@ -49,7 +49,10 @@ from .errors import ActionError
 from .files import _scratch_folder, read_error, replace_file
 
 MAX_TEXT = 32_767  # characters in a cell
-RICH_TEXT = 1 << 20  # what xlsxwriter may get for a cell: the XML of the longest cell fits
+# What xlsxwriter may get for a cell: more than any text that Tafl writes, which it cuts to
+# MAX_TEXT characters before, with a warning. xlsxwriter would cut such a text again, without a
+# message: it counts a character beyond U+FFFF, such as an emoji, as two.
+RICH_TEXT = 1 << 20
 BOOK_OPTIONS = {"strings_to_formulas": False, "strings_to_urls": False, "nan_inf_to_errors": True}
 
 _NAME_SHOWN = 60  # characters of a column's name in a message
@@ -98,21 +101,23 @@ def write_frame(
     """Adds the sheet to the workbook, with the frame as an Excel table: ``DataFrame.write_excel``
     with its ``options``. By itself, that makes a formula from a text like {=1+1} and a link from
     a text like http://... (or an empty cell, when the sheet has too many links or the address is
-    too long), it takes a text from <r> to </r> for XML, and when xlsxwriter can't make the table
-    it writes no cells, with only a Python warning. Here each text and each column name is a
-    string, exactly as it is, cut to ``MAX_TEXT`` characters, so no address is clickable, and a
-    table that can't be made is an ActionError (see ``table_names``)."""
+    too long), and when xlsxwriter can't make the table it writes no cells, with only a Python
+    warning. Here each text and each column name is a string, exactly as it is, cut to
+    ``MAX_TEXT`` characters, so no address is clickable, and a table that can't be made is an
+    ActionError (see ``table_names``)."""
     names = table_names(frame.columns)
     target = book.add_worksheet(sheet)
-    target.xls_strmax = RICH_TEXT  # the cut comes before ``cell_text``, whose XML is longer than the text
+    target.xls_strmax = RICH_TEXT  # the texts are cut before (see RICH_TEXT)
     target.add_write_handler(str, _write_text)
     if not frame.width:
         return
-    headers = dict(zip(frame.columns, map(cell_text, names)))  # add_table writes these without the handler
+    headers = dict(zip(frame.columns, names))  # add_table writes these without the handler
     formats = {headers.get(column, column): code for column, code in (column_formats or {}).items()}
     frame.rename(headers).write_excel(workbook=book, worksheet=target, column_formats=formats, **options)
-    if not target.tables:  # e.g. two names that are only the same as ``cell_text`` gives them
-        raise ActionError("An Excel table can't have these column names: rename the ones that look alike")
+    if not target.tables:  # e.g. a table name that Excel doesn't allow, from a plugin's options
+        raise ActionError(
+            "The Excel table can't be made: Excel doesn't allow its name or the name of one of its columns"
+        )
     for table in target.tables:  # its list of columns needs the names themselves, in the form of a cell's text
         for column, name in zip(table["columns"], names):
             column["name"] = escaped(name).replace("\t", "_x0009_")  # an XML reader makes a space of a tab here
@@ -143,14 +148,15 @@ def _quoted(name: str) -> str:
 def _write_text(sheet: Worksheet, row: int, column: int, value: str, cell_format: Any = None) -> int | None:
     """What xlsxwriter's ``write`` does with a text. An empty text goes on its usual way (None):
     an empty cell."""
-    return sheet.write_string(row, column, cell_text(value[:MAX_TEXT]), cell_format) if value else None
+    return sheet.write_string(row, column, value[:MAX_TEXT], cell_format) if value else None
 
 
 def cell_text(value: str) -> str:
-    """The text as xlsxwriter must get it. It writes a string from <r> to </r> into the file as it
-    is, as its own XML of rich text. Such a text goes in as that XML: one run of plain text, with
-    its characters escaped, which every program reads as the text."""
-    return f"<r><t>{escape(value)}</t></r>" if value.startswith("<r>") and value.endswith("</r>") else value
+    """The text as xlsxwriter must get it: the text itself. Before version 3.3.5, xlsxwriter wrote
+    a string from <r> to </r> into the file as it is, as its own XML of rich text, and this
+    function packed such a text into XML of one run of plain text. Now xlsxwriter escapes such a
+    string as any other, and the package would arrive in Excel as text. Kept for plugins."""
+    return value
 
 
 def escaped(data: Any) -> Any:
@@ -180,9 +186,9 @@ def replace_sheet(
 
     ``write`` gets an empty xlsxwriter workbook (with the target's date system) and adds one
     sheet to it, with ``write_frame``: this function copies what the sheet's parts hold, and a
-    text that xlsxwriter took for XML would become XML of the workbook. The target is replaced
-    only when all is written (see ``files.replace_file``); until then the new file is next to
-    it, with a name starting with ~$.
+    text that xlsxwriter took for a formula or a link would be one in the workbook. The target
+    is replaced only when all is written (see ``files.replace_file``); until then the new file
+    is next to it, with a name starting with ~$.
     """
     with replace_file(target, warn) as temporary:
         try:

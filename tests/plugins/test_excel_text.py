@@ -260,8 +260,8 @@ LONGEST = "<r>" + "&" * (32_767 - 7) + "</r>"
 
 
 @pytest.mark.parametrize("how", PATHS)
-def test_the_cut_comes_before_the_wrap(act, tmp_path, how):
-    """The XML of the longest cell is longer than the text, and it must stay whole."""
+def test_a_long_text_like_rich_text_is_cut_once_with_a_warning(act, tmp_path, how):
+    """Its XML in the file is longer than the text, and the text stays whole up to the cut."""
     too_long = "<r>" + "&" * 40_000 + "</r>"
     cut_at_the_end_tag = LONGEST + "the rest"
     ctx = StubContext()
@@ -276,6 +276,21 @@ def test_a_very_long_column_name_is_cut_in_the_cell_and_in_the_table(act, tmp_pa
     path, sheet = _export(act, "new file", tmp_path, pl.DataFrame({name: [1], LONGEST: [2]}))
     assert _read(path, sheet).columns == [name[:32_767], LONGEST]
     assert _table_names(path) == [name[:32_767], LONGEST]
+
+
+EMOJI = "\U0001f600" * 20_000  # 20,000 characters, and 40,000 units of UTF-16
+
+
+@pytest.mark.parametrize("how", ["new file", "sheet replaced", "formatted"])
+def test_only_tafl_cuts_a_text(act, tmp_path, how):
+    """xlsxwriter cuts a text at 32,767 units of UTF-16 by itself, without a message: a character
+    beyond U+FFFF counts twice there. Tafl cuts a text or a column name to 32,767 characters, with
+    a warning, and xlsxwriter cuts nothing more: the header cell and the table keep the same name."""
+    ctx = StubContext()
+    path, sheet = _export(act, how, tmp_path, pl.DataFrame({EMOJI: [EMOJI, "x"]}), ctx)
+    back = _read(path, sheet)
+    assert back.columns == [EMOJI] and back[EMOJI].to_list() == [EMOJI, "x"] and _table_names(path) == [EMOJI]
+    assert ctx.warnings == []
 
 
 SAME_FOR_EXCEL = [
@@ -378,12 +393,25 @@ def test_a_column_without_a_name_can_meet_the_name_it_gets(act, tmp_path, how, n
 
 
 @pytest.mark.parametrize("how", ["new file", "sheet replaced"])
-def test_no_success_without_a_table(act, tmp_path, how):
-    """Names that only xlsxwriter takes for the same: it compares the XML it gets for a cell."""
+def test_a_name_like_rich_text_and_its_xml_are_two_names(act, tmp_path, how):
+    """Each name goes to xlsxwriter as it is: these two differ, also for Excel."""
     frame = pl.DataFrame({"<r>x</r>": ["Anna"], "<R><t>&lt;r&gt;x&lt;/r&gt;</t></R>": ["Ben"]})
     with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        path, sheet = _export(act, how, tmp_path, frame)
+    back = _read(path, sheet)
+    assert back.columns == frame.columns and back.row(0) == ("Anna", "Ben") and _table_names(path) == frame.columns
+
+
+def test_no_success_without_a_table(tmp_path):
+    """When xlsxwriter can't make the table, it writes no cells, with only a Python warning: for
+    example for a table name that Excel doesn't allow, which a plugin can give."""
+    book = xlsxwriter.Workbook(tmp_path / "book.xlsx")
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        assert "rename" in _refused(act, how, tmp_path, frame)
+        with pytest.raises(ActionError, match="The Excel table can't be made"):
+            xlsx.write_frame(pl.DataFrame({"a": [1]}), book, "Data", table_name="A1")
+    book.close()
 
 
 @pytest.mark.parametrize("how", PATHS)

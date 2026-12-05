@@ -885,7 +885,7 @@ def _write_xlsx(
             },
         )
         sheet = book.add_worksheet("Sheet1")
-        sheet.xls_strmax = xlsx.RICH_TEXT  # format_problem has looked at the length of the cells
+        sheet.xls_strmax = xlsx.RICH_TEXT  # format_problem has looked at the length of the cells (see RICH_TEXT)
         sheet._escape_control_characters = xlsx.escaped
         try:
             if _big_xml(frame):
@@ -895,13 +895,13 @@ def _write_xlsx(
             sheet.ignore_errors({"number_stored_as_text": f"A1:XFD{height + 1}"})  # no green corners
             bold = book.add_format({"bold": True})
             for column, name in enumerate(frame.columns):
-                sheet.write_string(0, column, xlsx.cell_text(name), bold)
+                sheet.write_string(0, column, name, bold)
             part = max(_XLSX_PART // width, 1)
             for start in range(0, height, part):
                 for row, values in enumerate(frame.slice(start, part).iter_rows(), start + 1):
                     for column, value in enumerate(values):
                         if value is not None:
-                            sheet.write_string(row, column, xlsx.cell_text(value))
+                            sheet.write_string(row, column, value)
                 if cancelled is not None and cancelled():
                     raise Cancelled()
                 if progress is not None:

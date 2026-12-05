@@ -353,8 +353,12 @@ def export_excel(df, p, ctx):
     if suffix not in (".xlsx", ".xlsm"):
         raise ActionError("The file name must end with .xlsx (or .xlsm for a workbook with macros)")
     sheet = (p.sheet or "Sheet1").strip()
-    if len(sheet) > 31 or re.search(r"[\[\]:*?/\\]", sheet) or sheet.startswith("'") or sheet.endswith("'"):
-        raise ActionError("Sheet names have at most 31 characters, no [ ] : * ? / \\ and no ' at the start or end")
+    # Excel counts the characters of a name in units of UTF-16: a character beyond U+FFFF, such as an emoji, is two
+    units = len(sheet.encode("utf-16-le", "surrogatepass")) // 2
+    if units > 31 or re.search(r"[\[\]:*?/\\]", sheet) or sheet.startswith("'") or sheet.endswith("'"):
+        raise ActionError(
+            "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\ and no ' at the start or end"
+        )
     if problems := _formats_twice(p.column_formats):  # the engine reports them before the step runs
         raise ActionError("\n".join(problems))
     if p.skip_empty and df.height == 0:
