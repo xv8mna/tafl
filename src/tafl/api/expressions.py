@@ -530,7 +530,7 @@ def _evaluate(
     if _zoned.get() and result.dtype in (pl.Date, pl.Datetime):  # a parameter's: its own check says it as a parameter's
         return result  # value, by its moment in UTC (see core.parameters._outside_years)
     try:
-        return ranges.check_values(result)  # dates of the years 1 to 9999, nanoseconds within their days
+        return ranges.check_values(result, infinity=True)  # the years 1 to 9999, nanoseconds within their days
     except ranges.OutsideRange as e:
         raise ranges.OutsideRange(f"Formula error: {e}\nFormula: {formula}") from None
 

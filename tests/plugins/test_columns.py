@@ -1053,6 +1053,19 @@ def test_change_type_beyond_nanoseconds_with_digits_below_a_microsecond_stops(ac
     assert change(act, df, "At", "date").to_list() == [dt.date(2262, 4, 12), None]
 
 
+def test_change_type_names_the_last_nanosecond_as_it_is(act):
+    """Texts of the first and the last moment that nanoseconds hold (64 bits) are beyond the nanoseconds
+    that Tafl takes in, and their digits below a microsecond stop the step. Before, the message called
+    them infinity and -infinity, outside the years 1 to 9999."""
+    for text in ("2262-04-11 23:47:16.854775807", "1677-09-21 00:12:43.145224193"):
+        with pytest.raises(ActionError) as stop:
+            change(act, pl.DataFrame({"At": [text, None]}), "At", "datetime")
+        assert str(stop.value) == (
+            f"Column “At” holds date-times in nanoseconds, which Tafl takes in from 1677-09-22 to 2262-04-10, and 1 is beyond "
+            f"(e.g. {text}); in microseconds, which reach further, 1 value would lose its digits below a microsecond (e.g. {text})"
+        )
+
+
 def test_date_times_in_nanoseconds_keep_them(act):
     """Before, Date and time cut a column of nanoseconds to microseconds without a message."""
     df = pl.DataFrame({"At": pl.Series(["2025-12-31 08:30:00.000000001", None]).str.to_datetime(time_unit="ns")})

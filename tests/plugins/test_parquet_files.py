@@ -281,6 +281,22 @@ def test_nanoseconds_at_their_ends_become_microseconds_and_spans_reach_10000_yea
         act("parquet.import", None, {"file": str(tmp_path / "long.parquet"), "outside": "cut"})
 
 
+def test_the_last_nanosecond_is_named_as_it_is(act, tmp_path):
+    """The highest value of 64 bits in nanoseconds, 2262-04-11 23:47:16.854775807, which many programs
+    write as their latest date-time, is beyond the nanoseconds that Tafl takes in, and its digits below
+    a microsecond stop the import, also one that cuts. Before, the message called it infinity; so did
+    it the highest value of microseconds, which a cut makes 9999-12-31 23:59:59.999999, as before."""
+    last = pl.Series("At", [2**63 - 1, 0], dtype=pl.Int64)
+    for unit, shown in (("ns", "(e.g. 2262-04-11 23:47:16.854775807); "), ("us", ": e.g. 294247-01-10 04:00:54.775807. ")):
+        pl.DataFrame([last.cast(pl.Datetime(unit))]).write_parquet(tmp_path / f"{unit}.parquet")
+        for outside in ("stop", "cut") if unit == "ns" else ("stop",):
+            with pytest.raises(ActionError) as stop:
+                act("parquet.import", None, {"file": str(tmp_path / f"{unit}.parquet"), "outside": outside})
+            assert shown in str(stop.value) and "infinity" not in str(stop.value), str(stop.value)
+    cut = act("parquet.import", None, {"file": str(tmp_path / "us.parquet"), "outside": "cut"})
+    assert cut["At"].to_list() == [dt.datetime(9999, 12, 31, 23, 59, 59, 999999), dt.datetime(1970, 1, 1)]
+
+
 def test_a_column_name_with_a_control_character_stops_the_import(act, tmp_path):
     """Every formula on such a table ended with a crash of DuckDB (U+0000)."""
     pl.DataFrame({"A\x00B": [1], "Tab\there": [2]}).write_parquet(tmp_path / "names.parquet")

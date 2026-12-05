@@ -106,15 +106,45 @@ def test_a_time_zone_counts_by_its_moment_in_utc_too():
 
 
 @pytest.mark.parametrize("dtype", [pl.Date, pl.Datetime("ms"), pl.Datetime("us"), pl.Datetime("ns"), pl.Datetime("us", "UTC")])
-def test_duckdbs_infinity_is_named_in_the_message(dtype):
-    """Its physical value is the highest of the type (and -infinity its negative): 5881580-07-11 or
-    294247-01-10 04:00:54.775807 as a date told nothing."""
+def test_duckdbs_infinity_is_named_in_the_message_of_a_formula(dtype):
+    """A formula's highest value of the type (and -infinity its negative) is DuckDB's infinity:
+    5881580-07-11 or 294247-01-10 04:00:54.775807 as a date told nothing. Any other step's (a
+    file's, Change type's) is named as the date it is: before, infinity there too."""
     end = 2**31 - 1 if dtype == pl.Date else 2**63 - 1
     for physical, word in ((end, "infinity"), (-end, "-infinity")):
         values = pl.Series("At", [physical, None], dtype=pl.Int32 if dtype == pl.Date else pl.Int64).cast(dtype)
         with pytest.raises(OutsideRange) as stop:
-            ranges.check_values(values, "At")
+            ranges.check_values(values, "At", infinity=True)
         assert str(stop.value).endswith(f": e.g. {word}"), str(stop.value)
+        with pytest.raises(OutsideRange) as stop:
+            ranges.check_values(values, "At")
+        assert "infinity" not in str(stop.value)
+        with pytest.raises(OutsideRange) as stop:
+            ranges.check_frame(values.to_frame())
+        assert "infinity" not in str(stop.value)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "physical", "shown"),
+    [
+        (pl.Date, 2**31 - 1, ": e.g. 5881580-07-11. "),
+        (pl.Datetime("ms"), 2**63 - 1, ": e.g. 292278994-08-17 07:12:55.807. "),
+        (pl.Datetime("us"), 2**63 - 1, ": e.g. 294247-01-10 04:00:54.775807. "),
+        (pl.Datetime("us", "Asia/Tokyo"), 2**63 - 1, ": e.g. 294247-01-10 04:00:54.775807 in UTC. "),
+        (pl.Datetime("ns"), 2**63 - 1, " (e.g. 2262-04-11 23:47:16.854775807); "),
+        (pl.Datetime("ns"), -(2**63 - 1), " (e.g. 1677-09-21 00:12:43.145224193); "),
+        (pl.Datetime("ns", "UTC"), 2**63 - 1, " (e.g. 2262-04-11 23:47:16.854775807 in UTC); "),
+        (pl.Datetime("ns", "Asia/Tokyo"), -(2**63 - 1), " (e.g. 1677-09-21 00:12:43.145224193 in UTC); "),
+    ],
+)
+def test_the_highest_value_of_a_type_is_named_as_the_date_it_is(dtype, physical, shown):
+    """An import's (and Change type's) highest value of a type and its negative: the last
+    nanosecond, 2262-04-11 23:47:16.854775807, which many programs write as their latest
+    date-time; the date-time of a column with a time zone by its moment, in UTC."""
+    values = pl.Series("At", [physical, 0], dtype=pl.Int32 if dtype == pl.Date else pl.Int64).cast(dtype)
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_frame(values.to_frame(), cuttable=True)
+    assert shown in str(stop.value)
 
 
 def test_nanoseconds_beyond_their_days_become_microseconds_unless_digits_would_go():

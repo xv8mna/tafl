@@ -14,7 +14,9 @@ Replace, Aggregate, Pivot), not on every result.
   them).
 - Date-times in nanoseconds: from 1677-09-22 to 2262-04-10 (DuckDB keeps the ends of the
   nanoseconds for -infinity and infinity). A step that makes a value beyond them makes the
-  column microseconds, when no value has digits below a microsecond.
+  column microseconds, when no value has digits below a microsecond. Only a formula's highest
+  value of a type and its negative are named infinity and -infinity (they are DuckDB's); those
+  of a file are named as the dates they are.
 - Decimal numbers read from text: finite, at most 1.7976931348623157e308, and a value other
   than 0 at least 2.2250738585072014e-308 (a smaller one keeps fewer digits, or becomes 0). The
   words nan and inf are read as they are. For a plugin's column of decimal numbers of 32 bits:
@@ -138,7 +140,8 @@ def check_frame(
     setting ``OUTSIDE``, and the error tells to cut (its ``remedy``); with ``cut``, dates and
     date-times beyond the years 1 to 9999 become the first or the last moment of them instead,
     and ``warn`` is told how many of each column. A column in nanoseconds beyond 1677-09-22 to
-    2262-04-10 becomes microseconds."""
+    2262-04-10 becomes microseconds. A value is named as it is, also the highest of its type
+    (the last nanosecond is 2262-04-11 23:47:16.854775807, not infinity)."""
     check_names(df.columns)
     columns = [(name, dtype) for name, dtype in df.schema.items() if dtype in (pl.Date, pl.Datetime, pl.Duration)]
     if not columns or not df.height:
@@ -155,16 +158,18 @@ def check_frame(
     return df.with_columns(changed) if changed else df
 
 
-def check_values(s: pl.Series, column: str | None = None) -> pl.Series:
+def check_values(s: pl.Series, column: str | None = None, *, infinity: bool = False) -> pl.Series:
     """``check_frame`` for the values of one column that a step made (a formula's, Change type's,
     a filled or replaced column): an OutsideRange for dates beyond the years 1 to 9999 and time
     spans beyond 10,000 years; date-times in nanoseconds beyond 1677-09-22 to 2262-04-10 become
     microseconds. ``column``: the column's name in a message (None: the message names none,
-    e.g. for a formula's result)."""
+    e.g. for a formula's result). ``infinity``: the values are a formula's, whose highest value of
+    the type and its negative are infinity and -infinity (DuckDB's), and the message says so;
+    else they are named as the dates they are (before, always infinity)."""
     if s.dtype not in (pl.Date, pl.Datetime, pl.Duration):
         return s
     physical = s.alias("value").to_physical()  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
-    fitted = _fitted(s, column, physical.min(), physical.max(), cuttable=False, advice=ZONE_STEP)
+    fitted = _fitted(s, column, physical.min(), physical.max(), cuttable=False, advice=ZONE_STEP, infinity=infinity)
     return s if fitted is None else fitted.alias(s.name)
 
 
@@ -178,10 +183,12 @@ def _fitted(
     cut: bool = False,
     warn: Callable[[str], None] | None = None,
     advice: str,
+    infinity: bool = False,
 ) -> pl.Series | None:
     """The checks of ``check_frame`` for one column, whose lowest and highest physical values are
     ``low`` and ``high``: None when they are all inside, else the column changed, or an
-    OutsideRange. ``advice``: what to do about a date-time in a period of ``check_zone_periods``."""
+    OutsideRange. ``advice``: what to do about a date-time in a period of ``check_zone_periods``.
+    ``infinity``: see ``check_values``."""
     if low is None or high is None:
         return None
     dtype = values.dtype
@@ -189,9 +196,9 @@ def _fitted(
         check_spans(values, name, low, high)
         return None
     if isinstance(dtype, pl.Datetime) and dtype.time_unit == "ns":
-        fitted = _nanoseconds(values, name, low, high)
+        fitted = _nanoseconds(values, name, low, high, infinity=infinity)
     else:
-        fitted = _dates(values, name, low, high, cuttable=cuttable, cut=cut, warn=warn)
+        fitted = _dates(values, name, low, high, cuttable=cuttable, cut=cut, warn=warn, infinity=infinity)
     if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
         if fitted is None:
             check_zone_periods(values, name, advice, low, high)
@@ -209,6 +216,7 @@ def _dates(
     cuttable: bool,
     cut: bool,
     warn: Callable[[str], None] | None,
+    infinity: bool = False,
 ) -> pl.Series | None:
     """For a column of dates or date-times (not nanoseconds) whose lowest and highest physical
     values are ``low`` and ``high``: None when all are in the years 1 to 9999; with ``cut`` the
@@ -231,7 +239,7 @@ def _dates(
         return None
     if not cut:
         example = physical.filter(below | above)[0]
-        message = _dates_message(name, dtype, example, count_below + count_above, cuttable=cuttable)
+        message = _dates_message(name, dtype, example, count_below + count_above, cuttable=cuttable, infinity=infinity)
         raise OutsideRange(message, remedy=CUT if cuttable else None)
     lowest, highest = _ends(dtype)
     out = pl.select(
@@ -277,12 +285,15 @@ def _local_limit(dtype: pl.DataType, local: int) -> int:
     return local
 
 
-def _dates_message(name: str | None, dtype: pl.DataType, example: int, count: int, *, cuttable: bool) -> str:
+def _dates_message(
+    name: str | None, dtype: pl.DataType, example: int, count: int, *, cuttable: bool, infinity: bool = False
+) -> str:
     """The message for ``count`` dates or date-times of a column outside the years 1 to 9999, with
-    the first one (physical: in UTC for a column with a time zone)."""
+    the first one (physical: in UTC for a column with a time zone). ``infinity``: see
+    ``check_values``."""
     kind = "dates" if dtype == pl.Date else "date-times"
     zone = dtype.time_zone if isinstance(dtype, pl.Datetime) else None
-    shown = text_of(example, dtype)
+    shown = text_of(example, dtype, infinity=infinity)
     if zone and shown not in ("infinity", "-infinity"):
         local = _local_text(example, dtype)
         shown = f"{local} in {zone} ({shown} in UTC)" if local else f"{shown} in UTC"
@@ -351,25 +362,29 @@ def _end_text(dtype: pl.DataType, last: bool) -> str:
     return "9999-12-31 23:59:59." + "9" * {"ms": 3, "us": 6, "ns": 9}[dtype.time_unit]
 
 
-def _nanoseconds(values: pl.Series, name: str | None, low: int, high: int) -> pl.Series | None:
+def _nanoseconds(values: pl.Series, name: str | None, low: int, high: int, *, infinity: bool = False) -> pl.Series | None:
     """For a column of date-times in nanoseconds: None when all are from 1677-09-22 to
     2262-04-10; else the column in microseconds, when none of its values has digits below a
-    microsecond; else an OutsideRange."""
+    microsecond; else an OutsideRange. ``infinity``: see ``check_values``; else the highest
+    value and its negative are date-times like the others (2262-04-11 23:47:16.854775807)."""
     if NANOSECONDS[0] <= low and high <= NANOSECONDS[1]:
         return None
     physical = values.alias("value").to_physical()
-    infinite = physical.filter(physical.abs() == _INFINITY)  # DuckDB's: no date-time at all
-    if infinite.len():
-        raise OutsideRange(_dates_message(name, values.dtype, infinite[0], infinite.len(), cuttable=False))
+    if infinity:
+        infinite = physical.filter(physical.abs() == _INFINITY)  # DuckDB's: no date-time at all
+        if infinite.len():
+            raise OutsideRange(_dates_message(name, values.dtype, infinite[0], infinite.len(), cuttable=False, infinity=True))
     finer = physical.filter((physical % 1000) != 0)
     if finer.len():
         beyond = physical.filter((physical < NANOSECONDS[0]) | (physical > NANOSECONDS[1]))
+        utc = " in UTC" if values.dtype.time_zone else ""  # the moments, as in _dates_message
+        shown = [text_of(one, values.dtype, infinity=False) + utc for one in (beyond[0], finer[0])]
         raise OutsideRange(
             f"{f'Column “{name}”' if name is not None else 'The result'} holds date-times in nanoseconds, which Tafl takes in "
             "from 1677-09-22 to 2262-04-10, and "
-            f"{beyond.len():,} {'is' if beyond.len() == 1 else 'are'} beyond (e.g. {text_of(beyond[0], values.dtype)}); in "
+            f"{beyond.len():,} {'is' if beyond.len() == 1 else 'are'} beyond (e.g. {shown[0]}); in "
             f"microseconds, which reach further, {finer.len():,} value{'s' if finer.len() != 1 else ''} would lose "
-            f"{'its' if finer.len() == 1 else 'their'} digits below a microsecond (e.g. {text_of(finer[0], values.dtype)})"
+            f"{'its' if finer.len() == 1 else 'their'} digits below a microsecond (e.g. {shown[1]})"
         )
     return values.alias("value").dt.cast_time_unit("us").alias(values.name)  # a fixed name (see check_values)
 
@@ -400,11 +415,13 @@ def check_spans(values: pl.Series, name: str | None, low: int | None = None, hig
     )
 
 
-def text_of(physical: int, dtype: pl.DataType) -> str:
+def text_of(physical: int, dtype: pl.DataType, *, infinity: bool = True) -> str:
     """A date or a date-time (its physical value, in UTC for a column with a time zone) as text,
     also far beyond the years that Python and Polars write: 10000-01-01, -0001-12-31 08:30:00;
-    DuckDB's infinity (the highest value of the type, and its negative) as infinity."""
-    if abs(physical) == (_DATE_INFINITY if dtype == pl.Date else _INFINITY):
+    DuckDB's infinity (the highest value of the type, and its negative) as infinity. Without
+    ``infinity`` those too as the dates they are, e.g. for a file's values: 2262-04-11
+    23:47:16.854775807 for the last nanosecond."""
+    if infinity and abs(physical) == (_DATE_INFINITY if dtype == pl.Date else _INFINITY):
         return "infinity" if physical > 0 else "-infinity"
     if dtype == pl.Date:
         return _civil(physical)
