@@ -18,6 +18,7 @@ import ctypes
 import errno
 import io
 import os
+import re
 import signal
 import socket
 import sys
@@ -50,6 +51,9 @@ from tafl.crash import CRASHED
 
 STOPPED = 130  # Ctrl+C
 _SUMMARY = 300  # characters of a step's summary that are printed at most, as in the window
+# What ends a line for str.splitlines, as programs that read the console split it (see _print_table),
+# and as core/project.py shows it in messages: a table's name, its own error and a step's line show ⏎
+_LINE_BREAK = re.compile(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 
 def _codes(*codes: tuple[int, str]) -> str:
@@ -350,14 +354,15 @@ def _print_table(engine: Engine, table: Table, result: TableResult, console: Con
     """Prints a table's steps with their results; True if it has an error. Programs that run
     projects read these lines (the table's name at column 0, a failed step's line with the symbol
     first, its error on the next lines, indented by 10 spaces, see ``Console.step``): change their
-    layout only together with test_the_console_lines_that_programs_read in tests/test_cli.py."""
-    console.print(table.name)
+    layout only together with test_the_console_lines_that_programs_read in tests/test_cli.py. So a
+    line break in a table's name, its own error or a step's line shows as ⏎ (see ``_one_line``)."""
+    console.print(_one_line(table.name))
     if result.skipped:
-        console.print(f"  {console.symbol(Status.DISABLED)} skipped: {result.skipped}")
+        console.print(f"  {console.symbol(Status.DISABLED)} skipped: {_one_line(result.skipped)}")
         return False
     failed = result.error is not None
     if result.error:
-        console.print(f"  {console.symbol(Status.ERROR)} {result.error}")
+        console.print(f"  {console.symbol(Status.ERROR)} {_one_line(result.error)}")
     for number, (step, step_result) in enumerate(zip(table.steps, result.steps), start=1):
         console.step(number, engine.describe(step), step_result, shown=result.error)
         failed |= step_result.status == Status.ERROR
@@ -370,6 +375,12 @@ def _print_table(engine: Engine, table: Table, result: TableResult, console: Con
     return failed
 
 
+def _one_line(text: str) -> str:
+    """``text`` on one line of the console: ⏎ for each line break (``_LINE_BREAK``), \\n where the
+    console can't show Unicode."""
+    return _LINE_BREAK.sub("⏎", text)
+
+
 def _show(engine: Engine, args: argparse.Namespace, console: Console, stop: threading.Event) -> int:
     table = engine.project.table(args.table)
     if args.step is not None and not 1 <= args.step <= len(table.steps):
@@ -377,11 +388,11 @@ def _show(engine: Engine, args: argparse.Namespace, console: Console, stop: thre
         return 2
     result = engine.evaluate(table.id, until=None if args.step is None else args.step - 1, cancel=stop)
     _list_parameters(engine, console)
-    console.print(table.name)
+    console.print(_one_line(table.name))
     if result.skipped:
-        console.print(f"  {console.symbol(Status.DISABLED)} skipped: {result.skipped}")
+        console.print(f"  {console.symbol(Status.DISABLED)} skipped: {_one_line(result.skipped)}")
     if result.error:
-        console.print(f"  {console.symbol(Status.ERROR)} {result.error}")
+        console.print(f"  {console.symbol(Status.ERROR)} {_one_line(result.error)}")
     for number, step in enumerate(table.steps, start=1):
         step_result = result.steps[number - 1] if number <= len(result.steps) else None
         console.step(number, engine.describe(step), step_result, selected=number == len(result.steps), shown=result.error)
@@ -635,7 +646,7 @@ class Console:
         Status.DISABLED: ("○", "OFF "),
         Status.BLOCKED: ("·", "--  "),
     }
-    _WORDS = {"×": "x", "→": "->", "↓": "desc", "…": "...", "–": "-"}  # without Unicode
+    _WORDS = {"×": "x", "→": "->", "↓": "desc", "…": "...", "–": "-", "⏎": "\\n"}  # without Unicode
 
     def __init__(self) -> None:
         encoding = getattr(sys.stdout, "encoding", None) or "ascii"
@@ -702,6 +713,7 @@ class Console:
         ``shown``: an error that is printed above already (the table's: a first step that stops with
         the table's message doesn't say it again)."""
         marker = ">" if selected else " "
+        description = _one_line(description)  # e.g. a column name with a line break, a formula over two lines
         if len(description) > _SUMMARY:  # e.g. a filter with thousands of values
             description = description[: _SUMMARY - 1].rstrip() + "…"
         if stopped:
@@ -717,7 +729,7 @@ class Console:
         elif result.status == Status.ERROR and result.seconds:  # it ran, then failed
             details = f"   {result.seconds:.2f}s"
         elif result.status == Status.SKIPPED:
-            details = f"   (skipped: {result.skip_reason})" if result.skip_rest else "   (runs only when the project is run)"
+            details = f"   (skipped: {_one_line(result.skip_reason)})" if result.skip_rest else "   (runs only when the project is run)"
         self.print(f" {marker}{self.symbol(result.status)} {number}. {description}{details}")
         if result.error and result.status == Status.ERROR and result.error != shown:
             for line in result.error.splitlines():  # programs read it here, below the step (see _print_table)
@@ -725,9 +737,13 @@ class Console:
         self.notes((level, text) for level, text in result.messages if level == "warning" or result.status != Status.SKIPPED)
 
     def notes(self, messages: Iterable[tuple[str, str]]) -> None:
-        """A step's messages, below it."""
+        """A step's messages, below it, each of their lines indented: programs read the lines (see
+        _print_table), and to them a line at column 0 is a table's name."""
         for level, message in messages:
-            self.print(f"          {'!' if level == 'warning' else 'i'} {message}")
+            first, *rest = message.splitlines() or [""]
+            self.print(f"          {'!' if level == 'warning' else 'i'} {first}")
+            for line in rest:
+                self.print(f"            {line}")
 
 
 if __name__ == "__main__":

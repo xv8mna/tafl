@@ -1271,7 +1271,7 @@ def fails(df, p, ctx):
 @action("demo.warns_then_fails", "Warns, then fails")
 def warns_then_fails(df, p, ctx):
     ctx.log("Read 1 row")
-    ctx.warn("Row 2 was empty")
+    ctx.warn("Row 2 was empty\\nso was row 3")
     raise ActionError("Column 'x' is missing")
 '''
 
@@ -1300,8 +1300,10 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
     without a console window) to show why a run failed: the table's name at column 0; the failed
     step's line, indented, whose first word is ✗ (ERR where the console can't show Unicode, as in a
     pipe in the Windows code page); the error on the next line, indented by at least 6 spaces (each
-    of its lines by 10; the step's notes and warnings come after it). Its layout changes only
-    together with this test."""
+    of its lines by 10; the step's notes and warnings come after it, each of their lines indented).
+    A line break in a table's name or in a step's line (a column's name from a CSV header, a formula
+    over two lines) shows as ⏎ (\\n without Unicode), so no line starts at column 0 that isn't a
+    table's name. Its layout changes only together with this test."""
     plugins = tmp_path / "plugins"
     plugins.mkdir()
     (plugins / "steps.py").write_text(CONSOLE_STEPS, encoding="utf-8")
@@ -1313,6 +1315,14 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
         project.add_step(table, "csv.import", {"file": "orders.csv"})
         for action_id in actions:
             project.add_step(table, action_id, {"file": "out.csv"} if action_id == "csv.export" else {})
+    (tmp_path / "names.csv").write_text('"Customer\nName";Id\nA;1\n', encoding="utf-8", newline="\n")
+    names = project.add_table("Customer\u2028names")  # a line separator, one of the line breaks of str.splitlines
+    project.add_step(names, "csv.import", {"file": "names.csv"})
+    project.add_step(names, "columns.select", {"mode": "keep", "columns": ["Customer\nName"]})
+    project.add_step(names, "demo.fails")
+    formula = project.add_table("Formula")
+    project.add_step(formula, "csv.import", {"file": "orders.csv"})
+    project.add_step(formula, "rows.filter_formula", {"condition": "[Id] > 0\nAND [Nope] <> 1"})
     project.add_table("Empty")
     project.add_step(project.add_table("Maybe"), "csv.import", {"file": "orders.csv"})
     off = project.add_table("Off")
@@ -1335,11 +1345,14 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
     )
     lines = done.stdout.decode(encoding).splitlines()
     assert done.returncode == 1, lines
+    shown = "⏎" if symbol == "✗" else "\\n"  # a line break
     assert [line for line in lines if line[:1] not in ("", " ")][:-1] == [
         "Warning: Plugin 'quits' failed to load: SystemExit: plugin says bye",
         "Works",
         "Fails at step 2",
         "Warns, then fails",
+        f"Customer{shown}names",
+        "Formula",
         "Empty",
         "Maybe",
         "Off",
@@ -1348,17 +1361,26 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
     assert _read_as_a_program(lines, symbol) == [
         ("Fails at step 2", "2. Fails", "The server did not answer"),
         ("Warns, then fails", "2. Warns, then fails", "Column 'x' is missing"),
-        # Here the rules don't hold: a table's own error is on the line of the symbol, and the next
-        # line is the next table's name (or "Failed in"), not an error indented by 6 spaces
+        (f"Customer{shown}names", "3. Fails", "The server did not answer"),
+        ("Formula", f"2. Keep rows where [Id] > 0{shown}AND [Nope] <> 1", "Formula error: column [Nope] not found"),
+        # A table's own error is on the line of the symbol, and no error line follows (the next line
+        # is the next table's name, or "Failed in"): the table and the rest of that line are a right
+        # summary without an error line
         ("Empty", "The table has no steps yet", None),
-        # Nor here: a table whose "on" value is neither true nor false has its own error on the line
-        # of the symbol, then its first step's line, with the symbol and the same error, which is not
-        # printed again: the next table's name comes after it
+        # So here: a table whose "on" value is neither true nor false has its own error on the line of
+        # the symbol, and its first step's line follows, with the symbol, without the same error again
         ("Maybe", 'Table is on: "maybe" is not true or false', None),
         ("Maybe", "1. Import orders.csv", None),
     ]
     failed = lines.index("Fails at step 2") + 3  # the table's name, step 1 and its note, step 2
     assert lines[failed + 1 : failed + 3] == ["          The server did not answer", "          It was asked twice"]
     warned = lines.index("Warns, then fails") + 3
-    assert lines[warned + 1 : warned + 4] == ["          Column 'x' is missing", "          i Read 1 row", "          ! Row 2 was empty"]
+    assert lines[warned + 1 : warned + 5] == [
+        "          Column 'x' is missing",
+        "          i Read 1 row",
+        "          ! Row 2 was empty",
+        "            so was row 3",
+    ]
+    kept = lines.index(f"Customer{shown}names") + 3  # the table's name, step 1 and its note, step 2
+    assert re.fullmatch(rf"  \S+ +2\. Keep Customer{re.escape(shown)}Name   1 row .+", lines[kept]), lines[kept]
     assert lines[lines.index("Off") + 1] == ("  ○ skipped: turned off" if symbol == "✗" else "  OFF  skipped: turned off")
