@@ -344,6 +344,7 @@ def test_clean_text_and_replace_of_lists_and_records_stop_the_step(act, values, 
 
 
 _WIDE = """
+import datetime as dt
 import time
 from decimal import Decimal
 import polars as pl
@@ -371,14 +372,19 @@ cents = pl.DataFrame({f"C {i}": pl.Series([Decimal("1.00"), Decimal("7.00"), Non
 params = {"columns": cents.columns, "match": "whole", "replacements": [{"find": "1", "replace": "abc"}]}  # made text: by number
 out = registry.actions["text.replace"](cents, params, StubContext())
 assert out.columns == cents.columns and out.row(0) == ("abc",) * 4001 and out.row(1) == ("7.00",) * 4001, out
+days = pl.DataFrame({f"D {i}": pl.Series([dt.date(2026, 1, 1), dt.date(2026, 7, 1), None]) for i in range(4001)})
+params = {"columns": days.columns, "match": "whole", "replacements": [{"find": "1.1.2026", "replace": "abc"}]}  # made text: by date
+out = registry.actions["text.replace"](days, params, StubContext())
+assert out.columns == days.columns and out.row(0) == ("abc",) * 4001 and out.row(1) == ("2026-07-01",) * 4001, out
 print(f"{time.perf_counter() - start:.2f} s")
 """
 
 
 def test_replace_and_clean_text_of_a_wide_table_of_numbers():
     """4,000 decimal-number columns become text (17, not 17.0), each with its own expression, and
-    4,000 columns of exact decimals that a new value makes text, whose Find finds the cells by their
-    numbers: in a process of its own, so that a stack overflow shows as a failed test."""
+    4,000 columns of exact decimals and of dates that a new value makes text, whose Find finds the
+    cells by their numbers and dates: in a process of its own, so that a stack overflow shows as a
+    failed test."""
     done = subprocess.run([sys.executable, "-c", _WIDE], capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, f"exit code {done.returncode:#x}: {done.stderr[-500:]}"
 
@@ -659,7 +665,9 @@ def test_replace_of_a_whole_date_time_at_a_clock_change_stops_with_a_message(act
     """A time that a clock change skips (spring) or repeats (autumn) in the column's time zone is
     not one moment: the step stops with a message, as in Filter rows. Before, a Find stopped with a
     technical message, a new value that the clock skips too, and one that it repeats became the
-    first of the two times without a message. In a column in UTC, the same times are just times."""
+    first of the two times without a message. In a column in UTC, the same times are just times. A
+    Find stops so also when a new value makes the column text, also as the text of a cell (before,
+    it was compared with the texts there)."""
     df = pl.DataFrame({"D": ZONED.dt.convert_time_zone("Europe/Berlin"), "U": ZONED})
     with pytest.raises(ActionError) as error:
         replace(act, df, ["U", "D"], pairs, match="whole")
@@ -667,8 +675,14 @@ def test_replace_of_a_whole_date_time_at_a_clock_change_stops_with_a_message(act
     times = {"2026-03-29 02:30", "2026-10-25 02:30", "2026-03-29 02:00", "2026-10-25 02:59:59"}
     assert replace(act, df, ["U"], [(t, "2026-10-25 02:30") for t in times], match="whole")["U"].equals(ZONED)  # no such time in U
     assert replace(act, df, ["D"], [("2026-03-29 03:00", "2026-10-25 03:00")], match="whole").equals(df)  # after the clock changes
-    ctx = StubContext()  # a Replace with that is no date-time: the column becomes text, and Find is a text
-    assert replace(act, df, ["D"], [("2026-03-29 02:30", "x")], ctx, match="whole")["D"].dtype == pl.String
+    # a Replace with that is no date-time makes the column text, and a Find that is a date-time is still one
+    with pytest.raises(ActionError, match="^Find: '2026-03-29 02:30' doesn't happen in the time zone of column 'D'"):
+        replace(act, df, ["D"], [("2026-03-29 02:30", "x")], match="whole")
+    repeated = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 10, 25, 0, 30)]).dt.replace_time_zone("UTC").dt.convert_time_zone("Europe/Berlin")})
+    with pytest.raises(ActionError, match="^Find: '2026-10-25 02:30:00' happens twice in the time zone of column 'D'"):
+        replace(act, repeated, ["D"], [("2026-10-25 02:30:00", "x")], match="whole")  # the text of its cell (the first 02:30)
+    ctx = StubContext()
+    assert replace(act, df, ["D"], [("2026-03-29 03:00", "x")], ctx, match="whole")["D"].dtype == pl.String
     assert ctx.warnings == ["'D' was converted to text because 'x' isn't a date-time"]
 
 
@@ -1617,3 +1631,81 @@ def test_replace_with_a_number_of_more_digits_than_tafl_takes_in_stops(act, dtyp
         with pytest.raises(ActionError) as stop:
             act("text.replace", df, {"columns": ["x"], "match": "whole", "replacements": [{"find": find, "replace": new}]})
         assert str(stop.value).startswith(f"Column 'x': '{shown}' has more digits than Tafl takes in: a typed number"), str(stop.value)
+
+
+_DAYS = pl.Series([dt.date(2026, 1, 1), dt.date(2026, 7, 1), None])
+_STAMPS = pl.Series([dt.datetime(2026, 1, 1, 8, 30), dt.datetime(2026, 7, 1), None], dtype=pl.Datetime("us"))
+
+
+@pytest.mark.parametrize(
+    ("values", "pairs", "expected"),
+    [
+        pytest.param(_DAYS, [("1.1.2026", "abc")], ["abc", "2026-07-01", None], id="dates"),
+        pytest.param(_DAYS, [("x", "a"), ("01.07.2026", "b"), ("2026-01-01", "c")], ["c", "b", None], id="dates, three rows"),
+        pytest.param(_DAYS, [("1.1.2026 08:00", "a"), ("", "-")], ["2026-01-01", "2026-07-01", "-"], id="dates, a time of day"),
+        pytest.param(_STAMPS, [("1.1.2026 08:30", "abc")], ["abc", "2026-07-01 00:00:00", None], id="date-times"),
+        pytest.param(_STAMPS.dt.cast_time_unit("ns"), [("1.7.2026", "abc")], ["2026-01-01 08:30:00", "abc", None], id="nanoseconds"),
+        pytest.param(_STAMPS.dt.replace_time_zone("Europe/Berlin"), [("2026-01-01T07:30:00Z", "a"), ("1.7.2026", "b")], ["a", "b", None],
+                     id="a time zone"),
+        pytest.param(pl.Series([True, False, None]), [("TRUE", "abc"), ("0", "def")], ["abc", "def", None], id="true/false"),
+        pytest.param(pl.Series([dt.time(8, 30), dt.time(9, 0, 0, 500000), None]), [("8:30", "a"), ("09:00:00.5", "b")], ["a", "b", None],
+                     id="times"),
+        pytest.param(pl.Series([dt.time(8, 30, 0, 123456), None]), [("08:30:00.123456789", "a")], ["08:30:00.123456", None],
+                     id="times, nanoseconds"),
+    ],
+)
+def test_a_typed_find_finds_its_cells_also_when_the_column_becomes_text(act, values, pairs, expected):
+    """As for numbers, a Find that is a date, date-time, time or true/false value finds its cells by
+    their values when a new value makes the column text (a column of times always), as Filter rows
+    finds them. Before, it was compared with the texts of the cells: 1.1.2026 found no cell."""
+    df = pl.DataFrame({"V": values})
+    out = replace(act, df, ["V"], pairs, match="whole")
+    assert out.columns == ["V"] and out["V"].to_list() == expected
+    for find, new in pairs:
+        if find.strip() and new in expected:
+            kept = act("rows.filter", df.with_row_index(), {"conditions": [{"column": "V", "operator": "=", "value": find}]})
+            assert kept["index"].to_list() == [row for row, value in enumerate(expected) if value == new]
+
+
+def test_a_typed_find_at_a_clock_change_stops_also_when_the_column_becomes_text(act):
+    """As when the column keeps its type (see
+    test_replace_of_a_whole_date_time_at_a_clock_change_stops_with_a_message)."""
+    df = pl.DataFrame({"V": _STAMPS.dt.replace_time_zone("Europe/Berlin")})
+    with pytest.raises(ActionError, match="doesn't happen in the time zone of column 'V'"):
+        replace(act, df, ["V"], [("29.3.2026 02:30", "abc")], match="whole")
+
+
+def test_a_typed_find_beyond_the_years_stops_also_when_the_column_becomes_text(act):
+    """As when the column keeps its type, and as in Filter rows: the year 0 is a date that Tafl
+    doesn't take in. 10000-01-01 is no date (as in Filter rows): that Find is a text."""
+    df = pl.DataFrame({"V": _DAYS})
+    with pytest.raises(ActionError, match="^Column 'V': '0000-01-01' is outside the years 1 to 9999 that Tafl takes in$"):
+        replace(act, df, ["V"], [("x", "abc"), ("0000-01-01", "y")], match="whole")
+    out = replace(act, df, ["V"], [("x", "abc"), ("10000-01-01", "y")], match="whole")
+    assert out["V"].to_list() == ["2026-01-01", "2026-07-01", None]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pl.Series([5, None]),
+        pl.Series([dt.date(2026, 1, 1), None]),
+        pl.Series([True, None]),
+        pl.Series([dt.time(8, 30), None]),
+        pl.Series([dt.timedelta(hours=2), None]),
+    ],
+    ids=["whole numbers", "dates", "true/false", "times", "time spans"],
+)
+def test_a_find_of_spaces_finds_the_empty_cells_also_when_the_column_becomes_text(act, values):
+    """In a column that was not text, a Find of only spaces is the empty Find, as when the column
+    keeps its type. Before, it found no cell when a new value made the column text."""
+    out = replace(act, pl.DataFrame({"V": values}), ["V"], [(" \t ", "abc")], match="whole")
+    assert out["V"].dtype == pl.String and out["V"][0] != "abc" and out["V"][1] == "abc"
+
+
+def test_a_find_of_spaces_in_a_column_of_texts_finds_only_those_spaces(act):
+    """Also in a column of categories, whose type is text too."""
+    texts = ["  ", None, "", " "]
+    df = pl.DataFrame({"T": texts, "C": pl.Series(texts, dtype=pl.Categorical)})
+    out = replace(act, df, ["T", "C"], [("  ", "x")], match="whole")
+    assert out["T"].to_list() == ["x", None, "", " "] and out["C"].to_list() == ["x", None, "", " "]

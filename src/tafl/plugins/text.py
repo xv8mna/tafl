@@ -59,10 +59,12 @@ def replace(df, p, ctx):
     typed = {}  # Whole cell value: the values of the pairs in the type of a column, None when one doesn't fit
     read = {}  # the numbers of the pairs, read once for all types of columns (see _numbers)
     widened = {}  # Whole cell value: the wider type of a column of numbers for its new values (see _widened)
-    numbers = {}  # Whole cell value: columns of numbers made text, with the Finds that are numbers (see _number_finds)
+    # Whole cell value: columns of numbers, dates, date-times, true/false values or times made text, with the Finds that
+    # are values of their type (see _number_finds, _value_finds)
+    numbers = {}
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
-        finds = {}  # the same for the Finds of each type of column of numbers made text
+        finds = {}  # the same for the Finds of each type of such a column made text
         clocks = {}  # of a type of date-time column with a time zone: the moments of its typed local times
         moments = {}  # the same for each column of such a type (see _local_lit)
         units = {}  # of a type of date-time column: another unit that its new values need, with the first of them
@@ -86,17 +88,26 @@ def replace(df, p, ctx):
                 if typed[name] is not None and (dtype.is_integer() or isinstance(dtype, pl.Decimal)):
                     if wider := _widened(df[name], name, pairs, typed[name], read):  # as Fill empty values gives it
                         widened[name] = wider
-                if typed[name] is None and dtype.is_numeric():
+                if typed[name] is None and (dtype.is_numeric() or dtype in _VALUE_TYPES):
                     if dtype not in finds:
                         try:
-                            finds[dtype] = _number_finds(pairs, dtype, read)
+                            if dtype.is_numeric():
+                                finds[dtype] = _number_finds(pairs, dtype, read)
+                            else:
+                                finds[dtype] = _value_finds(_each(pairs, ctx), dtype)
                         except ranges.OutsideRange as e:
                             raise ranges.OutsideRange(f"Column '{name}': {e}") from None
+                        if finds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
+                            # their local times in the column's time zone, checked as when it keeps its type
+                            local = [(None if value is _AS_TEXT else value, None) for value in finds[dtype]]
+                            clocks[dtype] = _check_clock(name, dtype.time_zone, [(find, "") for find, _ in pairs], local)
+                    if dtype in clocks:
+                        moments[name] = clocks[dtype]
                     if finds[dtype] is not None:
                         numbers[name] = finds[dtype]
         df = _new_units(df, schema, changed, typed, moments)
         taken = set(df.columns)
-        for name, found in numbers.items():  # a copy of their numbers, which the Finds that are numbers find
+        for name, found in numbers.items():  # a copy of their values, which the Finds that are values of their type find
             numbers[name] = (_free_name(f"{name} (number)", taken), found)
             taken.add(numbers[name][0])
         if numbers:
@@ -713,8 +724,10 @@ def _replace_whole(
     when the column is text (it was made text, if need be). ``wider``: the type of the new values of
     a column of whole numbers or exact decimals that gets a wider one (see ``_widened``); the cells are compared in
     their own type. ``moments``: the moments of the typed local times in the column's time zone
-    (see ``_local_lit``). ``numbers``: for a column of numbers made text, the name of a copy of its
-    numbers and the Finds that are numbers (see ``_number_finds``): those find the cells there."""
+    (see ``_local_lit``). ``numbers``: for a column of numbers, dates, date-times, true/false values or
+    times made text, the name of a copy of its values and the Finds that are values of its type (see
+    ``_number_finds``, ``_value_finds``): those find the cells there. In a column that was not text, a
+    Find of spaces only is the empty one, as when the column keeps its type."""
     column = col(name)
     number_type = dtype
     if typed is None:
@@ -723,9 +736,9 @@ def _replace_whole(
     for index in rows:
         find, new = pairs[index]
         if dtype == pl.String:
-            if numbers is not None and numbers[1][index] is not _AS_TEXT:  # by its number, as in the column's own type
-                condition = _found(col(numbers[0]), number_type, numbers[1][index]).fill_null(False)
-            elif find == "":
+            if numbers is not None and numbers[1][index] is not _AS_TEXT:  # by its value, as in the column's own type
+                condition = _found(col(numbers[0]), number_type, numbers[1][index], moments).fill_null(False)
+            elif find == "" or (find.strip() == "" and dtypes.type_label(number_type) != "text"):
                 condition = column.is_null() | (column.str.strip_chars() == "")
             elif case_sensitive:
                 condition = column == find
@@ -783,6 +796,33 @@ def _number_finds(pairs, dtype: pl.DataType, read: dict) -> list | None:
             continue
         _number_in_range(text, value, dtype, read[text][2])
         found.append(value)
+    return found if any(value is not _AS_TEXT for value in found) else None
+
+
+_VALUE_TYPES = (pl.Date, pl.Datetime, pl.Boolean, pl.Time)  # their Finds find the cells by value also when they become text
+
+
+def _value_finds(pairs, dtype: pl.DataType) -> list | None:
+    """``_number_finds`` for a column of dates, date-times, true/false values or times that Replace
+    makes text (always a column of times): each row's Find as a value of that type, as
+    ``_typed_pairs`` reads it, a time as Filter rows reads it (a literal from its nanoseconds), so that
+    1.1.2026 finds 2026-01-01, TRUE finds true and 8:30 finds 08:30:00; ``_AS_TEXT`` for an empty Find
+    and for one that is no value of the type. A date beyond the years 1 to 9999 stops the step, as when
+    the column keeps its type. None when no Find is a value of the type."""
+    finds = [(find, "") for find, _ in pairs]
+    if dtype == pl.Time:
+        texts = [find.strip() for find, _ in finds]
+        nanos = dtypes.parse_times(pl.Series(texts, dtype=pl.String)).to_physical().to_list()
+        found = [
+            _AS_TEXT if text == "" or value is None else pl.lit(value, dtype=pl.Int64).cast(pl.Time)
+            for text, value in zip(texts, nanos, strict=True)
+        ]
+    else:
+        readings = _readings(finds, dtype)
+        found = []
+        for pair in finds:
+            value = None if pair[0].strip() == "" else _typed_value(pair[0], 0, dtype, {}, {}, readings)
+            found.append(_AS_TEXT if value is None else value)
     return found if any(value is not _AS_TEXT for value in found) else None
 
 
@@ -864,40 +904,49 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
             if text.strip() == "":
                 converted.append(None)
                 continue
-            if dtype.is_numeric():  # read above, all at once
-                value = numbers[text]
-                _number_in_range(text, value, dtype, read[text][2])
-                if position and dtype.is_integer() and isinstance(value, _Beyond) and isinstance(value.filled, float):
-                    # a Replace with that makes whole numbers decimal numbers, as Fill empty values: 1e400 is none
-                    if (problem := ranges.typed_float_problem(text.strip(), value.filled, None, plain=read[text][2])) is not None:
-                        raise ranges.OutsideRange(problem)
-            elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
-                day = _spaced(text.strip())
-                value = None if ":" in day and _time_of_day(day, stamps) else days[day]
-            elif dtype == pl.Datetime and dtype.time_zone and isinstance(text, parameters.DateTimeText):
-                value = _Moment(expressions.moment(text.value, by_fold=True).to_physical()[0])  # one moment, as in Filter rows
-            elif dtype == pl.Datetime:
-                value = _date_time(text.strip(), stamps)
-                if isinstance(value, _Typed) and value.offset is not None and isinstance(text, parameters.DateTimeText):
-                    value = text.value  # a fixed value with an offset: this PC's local time, as in formulas
-            else:
-                value = booleans[text.strip()]
-            if value is _OUTSIDE:  # Python has no date of it either
-                raise ranges.OutsideRange(f"'{text.strip()}' is outside the years 1 to 9999 that Tafl takes in")
-            if isinstance(value, _Typed) and value.offset is not None:  # its moment: in UTC too (see _check_clock)
-                moment = (value.local - _EPOCH) // _MICROSECOND - value.offset * 60_000_000
-                problem = ranges.typed_moment_problem(text, value.zone, moment) or (
-                    ranges.typed_period_problem(text, dtype.time_zone, moment) if position else None  # Find: compared exactly
-                )
-                if problem is not None:
-                    raise ranges.OutsideRange(problem)
-            if position and isinstance(value, _Moment) and (problem := ranges.typed_period_problem(text, dtype.time_zone, value.micros)):
-                raise ranges.OutsideRange(problem)  # a date-time parameter's moment, written (local times: see _check_clock)
+            value = _typed_value(text, position, dtype, numbers, read, (days, stamps, booleans))
             if value is None:
                 return None
             converted.append(value)
         result.append(tuple(converted))
     return result
+
+
+def _typed_value(text: str, position: int, dtype: pl.DataType, numbers: dict, read: dict, readings: tuple):
+    """The value of one text of ``_typed_pairs`` in the type ``dtype`` (``position``: 0 for a Find, 1
+    for a Replace with), or None when it is none; ``numbers``, ``read`` and ``readings``: what
+    ``_typed_pairs`` read of all texts. ``_value_finds`` reads each Find alone with it."""
+    days, stamps, booleans = readings
+    if dtype.is_numeric():  # read above, all at once
+        value = numbers[text]
+        _number_in_range(text, value, dtype, read[text][2])
+        if position and dtype.is_integer() and isinstance(value, _Beyond) and isinstance(value.filled, float):
+            # a Replace with that makes whole numbers decimal numbers, as Fill empty values: 1e400 is none
+            if (problem := ranges.typed_float_problem(text.strip(), value.filled, None, plain=read[text][2])) is not None:
+                raise ranges.OutsideRange(problem)
+    elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
+        day = _spaced(text.strip())
+        value = None if ":" in day and _time_of_day(day, stamps) else days[day]
+    elif dtype == pl.Datetime and dtype.time_zone and isinstance(text, parameters.DateTimeText):
+        value = _Moment(expressions.moment(text.value, by_fold=True).to_physical()[0])  # one moment, as in Filter rows
+    elif dtype == pl.Datetime:
+        value = _date_time(text.strip(), stamps)
+        if isinstance(value, _Typed) and value.offset is not None and isinstance(text, parameters.DateTimeText):
+            value = text.value  # a fixed value with an offset: this PC's local time, as in formulas
+    else:
+        value = booleans[text.strip()]
+    if value is _OUTSIDE:  # Python has no date of it either
+        raise ranges.OutsideRange(f"'{text.strip()}' is outside the years 1 to 9999 that Tafl takes in")
+    if isinstance(value, _Typed) and value.offset is not None:  # its moment: in UTC too (see _check_clock)
+        moment = (value.local - _EPOCH) // _MICROSECOND - value.offset * 60_000_000
+        problem = ranges.typed_moment_problem(text, value.zone, moment) or (
+            ranges.typed_period_problem(text, dtype.time_zone, moment) if position else None  # Find: compared exactly
+        )
+        if problem is not None:
+            raise ranges.OutsideRange(problem)
+    if position and isinstance(value, _Moment) and (problem := ranges.typed_period_problem(text, dtype.time_zone, value.micros)):
+        raise ranges.OutsideRange(problem)  # a date-time parameter's moment, written (local times: see _check_clock)
+    return value
 
 
 class _Beyond(NamedTuple):

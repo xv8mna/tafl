@@ -317,12 +317,13 @@ def _parameters(engine: Engine, given: list[str], console: Console) -> int | Non
 
 
 def _list_parameters(engine: Engine, console: Console) -> None:
-    """The parameters with the values the calculation used (a run works them out anew)."""
+    """The parameters with the values the calculation used (a run works them out anew). A line break
+    in a value shows as in the lines of the tables (see ``_print_table``)."""
     if engine.project.parameters:
         console.print("Parameters")
         for name, value in engine.parameter_values().items():
             shown = f"error: {value.message}" if isinstance(value, Failed) else as_text(value)
-            console.print(f"  {{{name}}} = {shown}")
+            console.print(f"  {{{name}}} = {_one_line(shown)}")  # a value with a line break stays on its line
 
 
 def _run(engine: Engine, args: argparse.Namespace, console: Console, stop: threading.Event) -> int:

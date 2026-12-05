@@ -1301,15 +1301,17 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
     step's line, indented, whose first word is ✗ (ERR where the console can't show Unicode, as in a
     pipe in the Windows code page); the error on the next line, indented by at least 6 spaces (each
     of its lines by 10; the step's notes and warnings come after it, each of their lines indented).
-    A line break in a table's name or in a step's line (a column's name from a CSV header, a formula
-    over two lines) shows as ⏎ (\\n without Unicode), so no line starts at column 0 that isn't a
-    table's name. Its layout changes only together with this test."""
+    Before the first table, the line "Parameters" with a line for each parameter, indented. A line
+    break in a table's name, in a step's line (a column's name from a CSV header, a formula over two
+    lines) or in a parameter's value shows as ⏎ (\\n without Unicode), so no other line starts at
+    column 0 than a table's name, "Parameters", a warning before them and the last line. Its layout
+    changes only together with this test."""
     plugins = tmp_path / "plugins"
     plugins.mkdir()
     (plugins / "steps.py").write_text(CONSOLE_STEPS, encoding="utf-8")
     (plugins / "quits.py").write_text("import sys\nsys.exit('plugin says bye')\n", encoding="utf-8")  # a warning first
     (tmp_path / "orders.csv").write_text("Id\n1\n", encoding="utf-8")
-    project = Project(name="Console")
+    project = Project(name="Console", parameters=[Parameter("Note", "first line\nsecond line")])
     for name, actions in (("Works", []), ("Fails at step 2", ["demo.fails", "csv.export"]), ("Warns, then fails", ["demo.warns_then_fails"])):
         table = project.add_table(name)
         project.add_step(table, "csv.import", {"file": "orders.csv"})
@@ -1348,6 +1350,7 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
     shown = "⏎" if symbol == "✗" else "\\n"  # a line break
     assert [line for line in lines if line[:1] not in ("", " ")][:-1] == [
         "Warning: Plugin 'quits' failed to load: SystemExit: plugin says bye",
+        "Parameters",
         "Works",
         "Fails at step 2",
         "Warns, then fails",
@@ -1358,6 +1361,7 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
         "Off",
     ]
     assert re.fullmatch(r"Failed in \d+\.\d\ds", lines[-1])
+    assert lines[lines.index("Parameters") + 1] == f"  {{Note}} = first line{shown}second line"
     assert _read_as_a_program(lines, symbol) == [
         ("Fails at step 2", "2. Fails", "The server did not answer"),
         ("Warns, then fails", "2. Warns, then fails", "Column 'x' is missing"),
@@ -1384,3 +1388,33 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
     kept = lines.index(f"Customer{shown}names") + 3  # the table's name, step 1 and its note, step 2
     assert re.fullmatch(rf"  \S+ +2\. Keep Customer{re.escape(shown)}Name   1 row .+", lines[kept]), lines[kept]
     assert lines[lines.index("Off") + 1] == ("  ○ skipped: turned off" if symbol == "✗" else "  OFF  skipped: turned off")
+
+
+@pytest.mark.parametrize(("encoding", "shown"), [("utf-8", "⏎"), ("cp1252", "\\n")])
+def test_the_reason_a_table_was_skipped_stays_on_its_line(tmp_path, encoding, shown):
+    """The name of a table that is turned off, in the reason why a table that uses it was skipped:
+    a line break in it shows as in the table's own name (see
+    test_the_console_lines_that_programs_read)."""
+    (tmp_path / "orders.csv").write_text("Id\n1\n", encoding="utf-8")
+    project = Project(name="Lines")
+    source = project.add_table("Sou\nrce")
+    project.add_step(source, "csv.import", {"file": "orders.csv"})
+    source.enabled = False
+    uses = project.add_table("Uses it")  # skipped: it uses “Sou⏎rce”, which is turned off
+    project.add_step(uses, "table.derive", {"table": source.id})
+    path = project.save(tmp_path / "lines.tafl")
+    environment = {**os.environ, "APPDATA": str(tmp_path / "appdata"), "PYTHONIOENCODING": encoding}
+    for name in ("TAFL_PLUGINS", "PYTHONUTF8"):
+        environment.pop(name, None)
+    done = subprocess.run(
+        [sys.executable, "-m", "tafl", "run", str(path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=environment,
+        timeout=120,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    lines = done.stdout.decode(encoding).splitlines()
+    assert [line for line in lines if line[:1] not in ("", " ")][:-1] == [f"Sou{shown}rce", "Uses it"], lines
+    skipped = lines[lines.index("Uses it") + 1]
+    assert f"Sou{shown}rce" in skipped and "turned off" in skipped, lines

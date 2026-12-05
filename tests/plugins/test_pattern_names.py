@@ -430,6 +430,21 @@ def _(r):
     return r.step("text.replace", frame, {"columns": [r["K"]], "match": "whole", "replacements": [{"find": "2", "replace": "300"}]})
 
 
+_VALUES = {  # a column of each type whose typed Finds find their cells also when Replace makes it text
+    "dates": (pl.Series([dt.date(2026, 1, 1), None, dt.date(2026, 7, 1)]), "1.1.2026"),
+    "date-times of Berlin": (pl.Series([dt.datetime(2026, 1, 1, 8, 30), None, dt.datetime(2026, 7, 1)]).dt.replace_time_zone("Europe/Berlin"), "2026-01-01T07:30:00Z"),
+    "local date-times of Berlin": (pl.Series([dt.datetime(2026, 1, 1, 8, 30), None, dt.datetime(2026, 7, 1)]).dt.replace_time_zone("Europe/Berlin"), "1.7.2026"),
+    "true/false values": (pl.Series([True, None, False]), "TRUE"),
+    "times": (pl.Series([dt.time(8, 30), None, dt.time(9)]), "8:30"),
+}
+for _kind, (_values, _find) in _VALUES.items():
+    case(f"text.replace whole values of {_kind} D made text, Find {_find}", "D")(
+        lambda r, values=_values, find=_find: r.step(
+            "text.replace",
+            named(pl.DataFrame({"abc": [1, 2, 3], "D": values, "x": [4, 5, 6]}), r),
+            {"columns": [r["D"]], "match": "whole", "replacements": [{"find": find, "replace": "new"}, {"find": "", "replace": "-"}]},
+        )
+    )
 case("text.clean S", "S")(lambda r: r.step("text.clean", table(r), {"columns": [r["S"]], "case": "upper"}))
 case("text.clean all text columns", "S")(lambda r: r.step("text.clean", table(r), {"columns": [], "case": "upper"}))
 case("text.split S into columns", "S")(

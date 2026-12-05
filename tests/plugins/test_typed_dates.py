@@ -99,8 +99,9 @@ def test_a_step_reads_its_typed_dates_in_one_query(act, parsed):
     parsed.clear()
     ctx = StubContext()  # the first value that isn't a date, for the warning: all values at once too
     made_text = act("text.replace", df, {"columns": ["D"], "match": "whole", "replacements": [*pairs, {"find": "x", "replace": "y"}]}, ctx)
-    assert made_text["D"].to_list() == [day.isoformat() for day in days[:10]] and ctx.warnings == ["'D' was converted to text because 'x' isn't a date"]
-    assert len(parsed["parse_dates"]) == 2  # the values in the column's type, then the first that isn't one
+    assert made_text["D"].to_list() == [day.isoformat() for day in days[1:11]]  # the Finds that are dates find their cells
+    assert ctx.warnings == ["'D' was converted to text because 'x' isn't a date"]
+    assert len(parsed["parse_dates"]) == 3  # the values in the column's type, the Finds as dates, the first that isn't one
     parsed.clear()
     pairs = [{"find": f"{day.isoformat()} 08:30", "replace": f"{day.isoformat()}T08:31"} for day in days]
     replaced = act("text.replace", df, {"columns": ["T"], "match": "whole", "replacements": pairs})
