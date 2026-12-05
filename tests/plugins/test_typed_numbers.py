@@ -16,6 +16,15 @@ column of exact decimals, zeros beyond its decimal places cut nothing: Fill empt
 column's type (7,00 in a column of whole numbers, 1.0000 in one of 2 decimal places; before, the
 column got those decimal places too).
 
+The change of 0.7.2: Replace reads a typed number in every column of numbers as Fill empty values
+and Filter rows read it. A number that a column of whole numbers or exact decimals can't hold as it
+is (1,5 or NaN for whole numbers, 0,005 or 1e20 for exact decimals of 2 decimal places and 10
+digits) finds no cell as a Find, as in Filter rows; as a Replace with it gives the column the type
+that Fill empty values gives it with that number (decimal numbers; more decimal places or digits),
+or stops the step with the message of Fill. Before, the column became text, with a warning. And 1_000
+or digits of other scripts are no number in a column of exact decimals either, as in all other
+columns (before, Replace there read them as Python does).
+
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""
 
@@ -335,8 +344,9 @@ def test_zeros_beyond_the_decimal_places_of_exact_decimals_cut_nothing(act, dtyp
     the point, and Fill empty values stopped. Zeros beyond the column's decimal places cut nothing:
     Filter rows, Fill empty values, Find and Replace with read the value with the column's decimal
     places, and the column keeps its type. A value with other digits beyond what the column holds
-    is no value of it, as before: Filter rows finds none, Fill empty values stops, and Replace makes
-    the column text, with a warning."""
+    is no value of it: Filter rows and a Find of Replace find none, and Fill empty values and a
+    Replace with stop the step with the same message (before 0.7.2, Replace made the column text,
+    with a warning)."""
     values = pl.Series([Decimal(0), Decimal(7), Decimal(-3), None], dtype=dtype)
     df = pl.DataFrame({"V": values, "N": [0, 1, 2, 3]})
     zeros = ["0e-39", "0." + "0" * 39, "-0," + "0" * 400, "0e-400", "7." + "0" * 40, "-3," + "0" * 45, "7,00", "-30e-1"]
@@ -354,11 +364,10 @@ def test_zeros_beyond_the_decimal_places_of_exact_decimals_cut_nothing(act, dtyp
         assert act("rows.filter", df, {"conditions": [{"column": "V", "operator": "=", "value": text}]}).height == 0
         with pytest.raises(ActionError, match=f"^'{re.escape(text)}' has too many digits for column 'V'"):
             act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})
-        for pair in ({"find": text, "replace": "5"}, {"find": "7", "replace": text}):
-            column, warnings = _replaced(act, df, pair)
-            assert column.dtype == pl.String and warnings == [
-                f"'V' was converted to text because '{text}' has more digits than the column's exact decimals hold"
-            ]
+        found, warnings = _replaced(act, df, {"find": text, "replace": "5"})
+        assert found.dtype == dtype and found.to_list() == values.to_list() and not warnings
+        with pytest.raises(ActionError, match=f"^Replace with: '{re.escape(text)}' has too many digits for column 'V'"):
+            _replaced(act, df, {"find": "7", "replace": text})
 
 
 @pytest.mark.parametrize("zeros", [38, 39, 40, 100])
@@ -373,39 +382,52 @@ def test_replace_takes_a_zero_with_many_decimal_places(act, dtype, zeros):
 
 
 @pytest.mark.parametrize(
-    ("dtype", "largest", "beyond"),
+    ("dtype", "largest", "beyond", "wider"),
     [
-        (pl.Decimal(10, 2), ["99999999,99", "-99999999.990"], ["100000000", "-100000000,00"]),
-        (pl.Decimal(38, 37), ["9," + "9" * 37, "-9." + "9" * 37 + "0" * 5], ["10", "-10," + "0" * 40]),
+        (pl.Decimal(10, 2), ["99999999,99", "-99999999.990"], ["100000000", "-100000000,00"], pl.Decimal(11, 2)),
+        (pl.Decimal(38, 37), ["9," + "9" * 37, "-9." + "9" * 37 + "0" * 5], ["10", "-10," + "0" * 40], None),
     ],
     ids=["10,2", "38,37"],
 )
-def test_replace_with_takes_exact_decimals_up_to_the_digits_of_the_column(act, dtype, largest, beyond):
-    """The largest values of a column of exact decimals fit, also with zeros after them; one digit
-    more before the decimal point doesn't: the column becomes text, with a warning."""
+def test_replace_with_takes_exact_decimals_up_to_the_digits_of_the_column(act, dtype, largest, beyond, wider):
+    """The largest values of a column of exact decimals fit, also with zeros after them. One digit
+    more before the decimal point gives the column that digit, as Fill empty values does, up to 38
+    digits; beyond them the step stops with the message of Fill (before 0.7.2, the column became
+    text, with a warning)."""
     df = pl.DataFrame({"V": pl.Series([Decimal(7), None], dtype=dtype)})
     for text in largest:
         column, warnings = _replaced(act, df, {"find": "7", "replace": text})
         assert column.dtype == dtype and column[0] == Decimal(text.replace(",", ".")) and not warnings
     for text in beyond:
+        if wider is None:
+            message = f"'{text}' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+            with pytest.raises(ActionError, match=f"^{re.escape('Replace with: ' + message)}$"):
+                _replaced(act, df, {"find": "7", "replace": text})
+            with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+                act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})
+            continue
         column, warnings = _replaced(act, df, {"find": "7", "replace": text})
-        assert column.dtype == pl.String and len(warnings) == 1, text
+        assert column.dtype == wider and column.to_list() == [Decimal(text.replace(",", ".")), None] and not warnings
+        assert act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})["V"].dtype == wider
 
 
 def test_exact_decimals_keep_their_digits_and_zero_fits_every_column(act):
     """Replace with a value of more than 28 digits whose last ones are beyond the column's decimal
     places wrote it cut, without a warning (1234567890123456789012345678.9 was ...679 in a column of
-    whole numbers): it is no value of the column, which becomes text with a warning, as for 1,5. In
-    a column of decimal places only (38 of 38), 0 is a value: before, the column became text
-    "because '0' has more digits than ... hold"."""
-    for dtype, text in ((pl.Decimal(38, 0), "1234567890123456789012345678.9"), (pl.Decimal(38, 2), "1234567890123456789012345678.901")):
+    whole numbers): the column gets the decimal places that the value needs, as Fill empty values
+    gives them, and the value keeps all its digits; a Find of it finds no cell (before 0.7.2, the
+    column became text, with a warning). In a column of decimal places only (38 of 38), 0 is a
+    value: before, the column became text "because '0' has more digits than ... hold"."""
+    for dtype, text, wider in (
+        (pl.Decimal(38, 0), "1234567890123456789012345678.9", pl.Decimal(38, 1)),
+        (pl.Decimal(38, 2), "1234567890123456789012345678.901", pl.Decimal(38, 3)),
+    ):
         df = pl.DataFrame({"V": pl.Series([Decimal(7), None], dtype=dtype)})
-        for pair in ({"find": "7", "replace": text}, {"find": text, "replace": "5"}):
-            column, warnings = _replaced(act, df, pair)
-            assert column.dtype == pl.String
-            assert warnings == [f"'V' was converted to text because '{text}' has more digits than the column's exact decimals hold"]
-    column, _ = _replaced(act, pl.DataFrame({"V": pl.Series([Decimal(7)], dtype=pl.Decimal(38, 0))}), {"find": "7", "replace": "1" * 28 + ".9"})
-    assert column.to_list() == ["1" * 28 + ".9"]  # all its digits, as text
+        column, warnings = _replaced(act, df, {"find": "7", "replace": text})
+        assert column.dtype == wider and column.to_list() == [Decimal(text), None] and not warnings
+        assert act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})["V"].dtype == wider
+        column, warnings = _replaced(act, df, {"find": text, "replace": "5"})
+        assert column.dtype == dtype and column.to_list() == [7, None] and not warnings
     places = pl.Series([Decimal(0), Decimal("0.5"), Decimal("-0.25"), None], dtype=pl.Decimal(38, 38))
     df = pl.DataFrame({"V": places})
     for pair, expected in (
@@ -476,12 +498,17 @@ def test_fill_takes_values_next_to_the_largest_of_exact_decimals(act, dtype, lar
 )
 def test_a_value_that_rounds_to_one_digit_more_than_exact_decimals_hold_is_none_of_them(act, dtype, text):
     """With the column's decimal places, these values would round up to 39 digits: they are no value
-    of the column, and Replace makes it text, with a warning, as for any value with more digits."""
+    of the column. A Find of one finds no cell; a Replace with stops with the message of Fill empty
+    values, as any value with more digits than an exact decimal holds (before 0.7.2, Replace made the
+    column text, with a warning)."""
     df = pl.DataFrame({"V": pl.Series([Decimal(0), None], dtype=dtype)})
-    for pair in ({"find": text, "replace": "0"}, {"find": "0", "replace": text}):
-        column, warnings = _replaced(act, df, pair)
-        assert column.dtype == pl.String
-        assert warnings == [f"'V' was converted to text because '{text}' has more digits than the column's exact decimals hold"]
+    column, warnings = _replaced(act, df, {"find": text, "replace": "0"})
+    assert column.dtype == dtype and column.to_list() == [0, None] and not warnings
+    message = f"'{text}' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+    with pytest.raises(ActionError, match=f"^{re.escape('Replace with: ' + message)}$"):
+        _replaced(act, df, {"find": "0", "replace": text})
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        act("rows.fill", df, {"columns": ["V"], "method": "value", "value": text})
 
 
 @pytest.mark.parametrize(

@@ -1021,3 +1021,91 @@ def test_a_typed_number_of_more_digits_than_tafl_takes_in_stops_before_they_are_
     assert dtypes.parse_decimal("1.5" + "0" * 999, ".") == Decimal("1.5")  # zeros at the end count, as written
     assert dtypes.parse_decimal("0e999999999", ".") == 0 and dtypes.parse_decimal("0e-1000", ".").as_tuple().exponent == -1000
     assert dtypes.parse_decimal("1,50", ",") == Decimal("1.50") and dtypes.parse_decimal("1,5e3", ",").as_tuple().exponent == 0
+
+
+@pytest.mark.parametrize(
+    ("value", "scale", "expected"),
+    [
+        ("1.5000", 2, "1.50"),  # zeros beyond the column's decimal places cut nothing
+        ("7.00", 0, "7"),
+        ("0e-400", 2, "0.00"),
+        ("1.505", 2, None),  # another digit there does
+        ("9" * 36 + ".99", 2, "9" * 36 + ".99"),  # 38 digits: the limit
+        ("1" + "0" * 36, 2, None),  # 39 digits with the decimal places
+        ("0." + "0" * 37 + "1", 38, "0." + "0" * 37 + "1"),
+        ("1", 38, None),  # no digit before the decimal point
+    ],
+)
+def test_decimal_on_scale_writes_a_value_with_the_decimal_places_of_a_column(value, scale, expected):
+    found = dtypes.decimal_on_scale(Decimal(value), scale)
+    assert (found, None if found is None else -found.as_tuple().exponent) == (
+        (None, None) if expected is None else (Decimal(expected), scale)
+    )
+    assert dtypes.decimal_on_scale(float("nan"), 2) is None  # no exact decimal
+
+
+@pytest.mark.parametrize(
+    ("dtype", "value", "expected"),
+    [
+        (pl.Decimal(10, 2), "1.5", pl.Decimal(10, 2)),
+        (pl.Decimal(10, 2), "1.0000", pl.Decimal(10, 2)),
+        (pl.Decimal(10, 2), "0.005", pl.Decimal(11, 3)),
+        (pl.Decimal(10, 0), "1.50", pl.Decimal(12, 2)),  # the decimal places as written, when it needs more of them
+        (pl.Decimal(10, 2), "123456789012", pl.Decimal(14, 2)),  # more digits before the decimal point
+        (pl.Decimal(38, 2), "0.001", pl.Decimal(38, 3)),  # at most 38 digits
+    ],
+)
+def test_decimal_type_with_gives_a_column_the_digits_that_a_value_needs(dtype, value, expected):
+    assert dtypes.decimal_type_with(dtype, Decimal(value)) == expected
+
+
+def test_decimal_problem_tells_what_doesnt_fit_an_exact_decimal():
+    """At 38 digits and just beyond them: of the value (with the column's decimal places), and of the
+    column's longest value with the decimal places of the value; NaN and infinity are no exact
+    decimals."""
+    values = pl.Series([Decimal("-1234.5"), None, Decimal(7)], dtype=pl.Decimal(10, 2))
+    digits = "'t' has too many digits for column 'C': an exact decimal holds 38, decimal places included"
+    places = (
+        "'t' has too many decimal places for the values of column 'C' (e.g. -1234.50): an exact decimal holds 38 digits, "
+        "decimal places included"
+    )
+    for value, expected in (
+        ("9" * 36 + ".5", None),  # 36 digits and the column's 2 decimal places: 38
+        ("1" + "0" * 36, digits),  # 37 and 2
+        ("9" * 38, digits),
+        ("0." + "0" * 33 + "1", None),  # 34 decimal places: -1234.5 has 4 and 34 digits then
+        ("0." + "0" * 34 + "1", places),
+        ("0." + "0" * 37 + "1", places),
+        ("0." + "0" * 38 + "1", digits),  # 39 decimal places
+    ):
+        assert dtypes.decimal_problem(values, Decimal(value), "t", "C") == expected, value
+    small = pl.Series([Decimal("0.5"), None], dtype=pl.Decimal(10, 2))
+    assert dtypes.decimal_problem(small, Decimal("0." + "0" * 37 + "1"), "t", "C") is None  # 38 decimal places
+    for value in (float("nan"), float("-inf")):
+        assert dtypes.decimal_problem(values, value, "t", "C") == (
+            "'t' doesn't fit column 'C': an exact decimal holds no NaN or infinity (a decimal number does)"
+        )
+
+
+@pytest.mark.parametrize(
+    ("values", "lost"),
+    [
+        ([2**53, -(2**53), None], None),  # a decimal number keeps every whole number up to 2^53
+        ([2**53 + 1], 2**53 + 1),
+        ([None, 3, 2**53 + 1], 2**53 + 1),
+        ([-(2**53) - 1, 0], -(2**53) - 1),
+        ([None, None], None),
+        ([], None),
+    ],
+)
+def test_whole_number_problem_names_a_whole_number_that_a_decimal_number_doesnt_keep(values, lost):
+    """At 2^53 and just beyond, on both sides of 0: a decimal number (which the column becomes with a
+    number with decimal places) keeps every whole number up to 2^53, and some beyond."""
+    problem = dtypes.whole_number_problem(pl.Series(values, dtype=pl.Int64), 1.5, "1.5")
+    if lost is None:
+        assert problem is None
+    else:
+        assert problem == (
+            "with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers "
+            f"(e.g. {lost} would become {int(float(lost))})"
+        )

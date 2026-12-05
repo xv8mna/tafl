@@ -247,10 +247,12 @@ def test_replace_exact_decimals(act):
     df = pl.DataFrame({"n": pl.Series(ids, dtype=pl.Decimal(30, 4))})
     out = replace(act, df, ["n"], [("12345678901234567890,1234", "7,5"), ("1.1", "")])
     assert out["n"].to_list() == [Decimal("7.5"), ids[1], None] and out.schema["n"] == pl.Decimal(30, 4)
-    ctx = StubContext()  # a value with more decimal places than the column holds isn't cut
-    out = replace(act, df, ["n"], [("1,1", "1,12345")], ctx)
-    assert out["n"].to_list() == ["12345678901234567890.1234", "12345678901234567890.1235", "1.1000"]  # as numbers in text
-    assert ctx.warnings == ["'n' was converted to text because '1,12345' has more digits than the column's exact decimals hold"]
+    ctx = StubContext()  # a value with more decimal places than the column has isn't cut: the column gets them, as Fill
+    out = replace(act, df, ["n"], [("1,1", "1,12345")], ctx)  # empty values gives them (before, the column became text)
+    assert out.schema["n"] == pl.Decimal(31, 5) and out["n"].to_list() == [ids[0], ids[1], Decimal("1.12345")]
+    assert not ctx.warnings
+    empty = pl.DataFrame({"n": pl.Series([None], dtype=pl.Decimal(30, 4))})
+    assert act("rows.fill", empty, {"columns": ["n"], "method": "value", "value": "1,12345"}).schema["n"] == pl.Decimal(31, 5)
 
 
 def test_upper_case_writes_sharp_s_as_ss_like_formulas(act):
@@ -772,24 +774,194 @@ def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):
     assert out.schema == df.schema and out["u"].to_list() == [top, 7, None] and not ctx.warnings
     kept = act("rows.filter", df, {"conditions": [{"column": "u", "operator": "=", "value": str(top)}]})
     assert kept["u"].to_list() == [top]
-    ctx = StubContext()  # a text that isn't a whole number still makes the column text, and now names itself
-    assert replace(act, df, ["u"], [(str(top), "7"), ("1,5", "2")], ctx, match="whole")["u"].dtype == pl.String
-    assert ctx.warnings == ["'u' was converted to text because '1,5' isn't an integer"]
+    ctx = StubContext()  # a Find with decimal places finds no cell, as in Filter rows (before, the column became text)
+    out = replace(act, df, ["u"], [(str(top), "7"), ("1,5", "2")], ctx, match="whole")
+    assert out.schema == df.schema and out["u"].to_list() == [1, 7, None] and not ctx.warnings
+    ctx = StubContext()  # a text that is no number still makes the column text, and names itself
+    assert replace(act, df, ["u"], [(str(top), "7"), ("x", "2")], ctx, match="whole")["u"].dtype == pl.String
+    assert ctx.warnings == ["'u' was converted to text because 'x' isn't an integer"]
 
 
 @pytest.mark.parametrize("dtype", [pl.Int64, pl.UInt64, pl.Int128, pl.UInt8])
 @pytest.mark.parametrize("text", ["1.00000000000000001", "4,9999999999999999", "9223372036854775806,5", "1e-400"])
 def test_replace_reads_decimal_places_that_a_decimal_number_loses_as_no_whole_number(act, dtype, text):
     """In a column of whole numbers Filter rows finds no cell equal to such a number, and Fill empty
-    values stops: Replace rounded it (the cell got 1, 5, 9223372036854775807 or 0, without a word).
-    It is no whole number, as 1,5 isn't: the column becomes text, with the warning, as for 1,5."""
-    df = pl.DataFrame({"V": pl.Series([0, 5, 7], dtype=dtype)})
-    for find, new in ((text, "1"), ("5", text)):
-        ctx = StubContext()
-        out = replace(act, df, ["V"], [(find, new)], ctx, match="whole")
-        assert out["V"].dtype == pl.String and ctx.warnings == [f"'V' was converted to text because '{text}' isn't an integer"]
-        assert out["V"].to_list() == (["0", "5", "7"] if find == text else ["0", text, "7"])
+    values stops: Replace rounded it (the cell got 1, 5, 9223372036854775807 or 0, without a word),
+    then made the column text. It is no whole number, as 1,5 isn't: a Find of it finds no cell, and
+    a Replace with stops with the message of Fill empty values (the column would become decimal
+    numbers, which don't keep it)."""
+    df = pl.DataFrame({"V": pl.Series([0, 5, 7], dtype=dtype), "E": pl.Series([None, None, None], dtype=dtype)})
+    ctx = StubContext()
+    assert replace(act, df, ["V"], [(text, "1")], ctx, match="whole").equals(df) and not ctx.warnings
     assert act("rows.filter", df, {"conditions": [{"column": "V", "operator": "=", "value": text}]}).is_empty()
+    if text == "1e-400":
+        fill = f"'{text}' is too close to 0 for a decimal number (column 'E'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+        message = f"Column 'V': '{text}' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+    else:
+        becomes = {"1.00000000000000001": "1", "4,9999999999999999": "5", "9223372036854775806,5": "9223372036854775808"}[text]
+        fill = f"'{text}' doesn't fit column 'E': with it the column holds decimal numbers, which keep about 15 digits, so it would become {becomes}"
+        message = "Replace with: " + fill.replace("'E'", "'V'")
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        replace(act, df, ["V"], [("5", text)], match="whole")
+    with pytest.raises(ActionError, match=f"^{re.escape(fill)}$"):
+        act("rows.fill", df, {"columns": ["E"], "method": "value", "value": text})
+
+
+def fill(act, df, column, value):
+    return act("rows.fill", df, {"columns": [column], "method": "value", "value": value})
+
+
+@pytest.mark.parametrize("dtype", [pl.Int8, pl.UInt8, pl.Int64, pl.UInt64, pl.Int128, pl.UInt128])
+@pytest.mark.parametrize("value", ["1,5", "1.5", "-0,005", "1,50", "15e-1", "NaN", "inf", "-infinity", "1e300"])
+def test_replace_with_a_number_with_decimal_places_in_whole_numbers_does_what_fill_does(act, dtype, value):
+    """The column becomes decimal numbers, as Fill empty values makes it, with the same values (before,
+    it became text, with a warning). A Find of such a number finds no cell, as in Filter rows: the
+    column keeps its type."""
+    df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=dtype)})
+    ctx = StubContext()
+    out = replace(act, df, ["n"], [("", value)], ctx)
+    assert out.equals(fill(act, df, "n", value)) and out.schema["n"] == pl.Float64 and not ctx.warnings
+    ctx = StubContext()
+    assert replace(act, df, ["n"], [(value, "7")], ctx).equals(df) and not ctx.warnings
+    assert act("rows.filter", df, {"conditions": [{"column": "n", "operator": "=", "value": value}]}).is_empty()
+
+
+def test_replace_makes_whole_numbers_decimal_numbers_only_for_values_that_it_writes(act):
+    """As Fill empty values leaves a column without empty cells: a Find in no cell, or a row after one
+    with the same Find, keeps the type. A number with decimal places and one beyond the column's
+    type: decimal numbers."""
+    df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=pl.Int8)})
+    assert replace(act, df, ["n"], [("5", "1,5")]).equals(df)
+    kept = replace(act, df, ["n"], [("2", "5"), ("2", "1,5")])
+    assert kept.schema == df.schema and kept["n"].to_list() == [1, 5, None]
+    both = replace(act, df, ["n"], [("1", "300"), ("2", "1,5"), ("", "7")])
+    assert both.schema["n"] == pl.Float64 and both["n"].to_list() == [300.0, 1.5, 7.0]
+
+
+@pytest.mark.parametrize(
+    ("values", "pairs", "message"),
+    [
+        (  # a value of the column that decimal numbers don't keep (as Fill)
+            pl.Series([2**53 + 1, 2, None], dtype=pl.Int64),
+            [("2", "1,5")],
+            "'1,5' doesn't fit column 'n': with it the column holds decimal numbers, which keep about 15 digits, but it "
+            "has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+        ),
+        (  # the typed number itself (as Fill)
+            pl.Series([1, 2, None], dtype=pl.Int64),
+            [("2", "1234567890123456,78")],
+            "'1234567890123456,78' doesn't fit column 'n': with it the column holds decimal numbers, which keep about 15 "
+            "digits, so it would become 1234567890123456.8",
+        ),
+        (  # another new value: of the column's type, and beyond it
+            pl.Series([1, 2, None], dtype=pl.Int64),
+            [("", "1,5"), ("2", str(2**53 + 1))],
+            f"'{2**53 + 1}' doesn't fit column 'n': with '1,5' the column holds decimal numbers, which keep about 15 digits, "
+            "so it would become 9007199254740992",
+        ),
+        (
+            pl.Series([1, 2, None], dtype=pl.Int32),
+            [("1", "300"), ("", "1,5"), ("2", str(2**53 + 1))],
+            f"'{2**53 + 1}' doesn't fit column 'n': with '1,5' the column holds decimal numbers, which keep about 15 digits, "
+            "so it would become 9007199254740992",
+        ),
+        (  # the column's values for a number below 0 first (they fit), then for one with decimal places
+            pl.Series([2**53 + 1, 5, None], dtype=pl.UInt64),
+            [("", "-1"), ("5", "1,5")],
+            "'1,5' doesn't fit column 'n': with it the column holds decimal numbers, which keep about 15 digits, but it "
+            "has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)",
+        ),
+    ],
+    ids=["column", "typed", "other", "other beyond", "column after below 0"],
+)
+def test_replace_with_a_number_with_decimal_places_that_decimal_numbers_dont_keep_stops(act, values, pairs, message):
+    """With the message of Fill empty values, where Fill has one; before, the column became text."""
+    df = pl.DataFrame({"n": values})
+    with pytest.raises(ActionError, match=f"^{re.escape('Replace with: ' + message)}$"):
+        replace(act, df, ["n"], pairs)
+    if len(pairs) == 1:
+        with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+            fill(act, df, "n", pairs[0][1])
+
+
+@pytest.mark.parametrize(("value", "words"), [("1e400", "too big for"), ("-1e309", "too big for"), ("1e-400", "too close to 0 for")])
+def test_replace_with_a_number_beyond_decimal_numbers_in_whole_numbers_stops_as_fill_does(act, value, words):
+    """As Fill empty values, also where no cell gets it (Fill stops in a column without empty cells
+    too); a Find of it finds no cell, as in Filter rows. Before, the column became text, "because
+    '1e400' isn't an integer"."""
+    df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=pl.Int64)})
+    for pairs in ([("", value)], [("5", value)]):
+        with pytest.raises(ActionError, match=f"^Column 'n': '{re.escape(value)}' is {words} a decimal number: "):
+            replace(act, df, ["n"], pairs)
+    with pytest.raises(ActionError, match=f"^'{re.escape(value)}' is {words} a decimal number \\(column 'n'\\): "):
+        fill(act, df.drop_nulls(), "n", value)
+    assert replace(act, df, ["n"], [(value, "7")]).equals(df)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "value", "wider"),
+    [
+        (pl.Decimal(10, 2), "0,005", pl.Decimal(11, 3)),
+        (pl.Decimal(10, 2), "1e20", pl.Decimal(23, 2)),
+        (pl.Decimal(10, 0), "1,50", pl.Decimal(12, 2)),  # as it is written, as Fill
+        (pl.Decimal(10, 0), "7,00", pl.Decimal(10, 0)),  # zeros beyond the column's decimal places count as none
+        (pl.Decimal(38, 2), "0,001", pl.Decimal(38, 3)),
+        (pl.Decimal(38, 36), "0," + "0" * 37 + "1", pl.Decimal(38, 38)),  # 38 decimal places: the limit
+    ],
+)
+def test_replace_with_more_digits_than_exact_decimals_have_does_what_fill_does(act, dtype, value, wider):
+    """The column gets the decimal places and the digits before the decimal point that the value needs,
+    as Fill empty values gives them (before, it became text, with a warning); a Find of it finds no
+    cell, as in Filter rows."""
+    df = pl.DataFrame({"n": pl.Series([Decimal(0), None], dtype=dtype)})
+    ctx = StubContext()
+    out = replace(act, df, ["n"], [("", value)], ctx)
+    assert out.equals(fill(act, df, "n", value)) and out.schema["n"] == wider and not ctx.warnings
+    assert out["n"].to_list() == [0, Decimal(value.replace(",", "."))]
+    ctx = StubContext()
+    assert replace(act, df, ["n"], [(value, "7")], ctx).equals(df) and not ctx.warnings
+
+
+@pytest.mark.parametrize(
+    ("dtype", "value", "message"),
+    [
+        (pl.Decimal(38, 36), "0," + "0" * 38 + "1", "'{v}' has too many digits for column 'n': an exact decimal holds 38, decimal places included"),
+        (pl.Decimal(10, 2), "1e38", "'{v}' has too many digits for column 'n': an exact decimal holds 38, decimal places included"),
+        (pl.Decimal(10, 2), "NaN", "'{v}' doesn't fit column 'n': an exact decimal holds no NaN or infinity (a decimal number does)"),
+        (pl.Decimal(10, 2), "-inf", "'{v}' doesn't fit column 'n': an exact decimal holds no NaN or infinity (a decimal number does)"),
+    ],
+    ids=["39 places", "39 digits", "NaN", "infinity"],
+)
+def test_replace_with_a_number_that_no_exact_decimal_holds_stops_as_fill_does(act, dtype, value, message):
+    """Just beyond 38 digits, NaN and infinity: the message of Fill empty values (before, the column
+    became text, with a warning). Only a row that writes the value: one whose Find is in no cell
+    leaves the column as it is."""
+    df = pl.DataFrame({"n": pl.Series([Decimal(0), None], dtype=dtype)})
+    message = message.format(v=value)
+    with pytest.raises(ActionError, match=f"^{re.escape('Replace with: ' + message)}$"):
+        replace(act, df, ["n"], [("", value)])
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        fill(act, df, "n", value)
+    assert replace(act, df, ["n"], [("5", value)]).equals(df)
+
+
+def test_replace_with_values_of_exact_decimals_that_need_more_digits_together_stops(act):
+    """Each new value fits alone, but with the decimal places of one the other has too many digits
+    before the decimal point (Fill has one value only). With the values of the column: the message of
+    Fill empty values."""
+    df = pl.DataFrame({"n": pl.Series([Decimal(1), Decimal(2), Decimal("3.25"), None], dtype=pl.Decimal(10, 2))})
+    both = replace(act, df, ["n"], [("1", "0,005"), ("2", "1e20")])
+    assert both.schema["n"] == pl.Decimal(24, 3) and both["n"].to_list() == [Decimal("0.005"), 10**20, Decimal("3.25"), None]
+    df = df.cast({"n": pl.Decimal(38, 2)})
+    message = "Replace with: '1e30' doesn't fit column 'n': with '0,0000000001' the column holds exact decimals of 38 digits, 10 of them decimal places"
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        replace(act, df, ["n"], [("1", "0,0000000001"), ("2", "1e30")])
+    long = pl.DataFrame({"n": pl.Series([Decimal(10**34), None], dtype=pl.Decimal(38, 2))})
+    message = "'0,00001' has too many decimal places for the values of column 'n' (e.g. 10000000000000000000000000000000000.00): an exact decimal holds 38 digits, decimal places included"
+    with pytest.raises(ActionError, match=f"^{re.escape('Replace with: ' + message)}$"):
+        replace(act, long, ["n"], [("", "0,00001")])
+    with pytest.raises(ActionError, match=f"^{re.escape(message)}$"):
+        fill(act, long, "n", "0,00001")
 
 
 def replaced_rows(out: pl.DataFrame) -> list[int]:

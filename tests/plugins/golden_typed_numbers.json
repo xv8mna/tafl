@@ -5478,12 +5478,12 @@
 "new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "9223372036854775806,5": {
-"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
-"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+"find": "Int64 ",
+"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "1.00000000000000001": {
-"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
-"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+"find": "Int64 ",
+"new": "stop: Replace with: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "123456789012345678901234567890123456789": {
 "find": "Int64 ",
@@ -5506,21 +5506,149 @@
 "new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 },
 "1e-400": {
-"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"find": "Int64 ",
+"new": "stop: Column 'V': '1e-400' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
 "fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 },
 "1e309": {
-"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "Int64 ",
+"new": "stop: Column 'V': '1e309' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "1e400": {
-"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "Int64 ",
+"new": "stop: Column 'V': '1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "-1e400": {
-"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "Int64 ",
+"new": "stop: Column 'V': '-1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "5e-324": {
-"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"find": "Int64 ",
+"new": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1,5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1.5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"-1,5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '-1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+",5": {
+"find": "Int64 ",
+"new": "stop: Replace with: ',5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+".5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"0,1": {
+"find": "Int64 ",
+"new": "stop: Replace with: '0,1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"0.1": {
+"find": "Int64 ",
+"new": "stop: Replace with: '0.1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1234,5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1234.50": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1234.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1234567890123456,78": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"0.1234567890123456789": {
+"find": "Int64 ",
+"new": "stop: Replace with: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"7.000001": {
+"find": "Int64 ",
+"new": "stop: Replace with: '7.000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1,50": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1234.567": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1234.567' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"12345678901234567890123456789012345,67": {
+"find": "Int64 ",
+"new": "stop: Replace with: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"0.001": {
+"find": "Int64 ",
+"new": "stop: Replace with: '0.001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"99999999,99": {
+"find": "Int64 ",
+"new": "stop: Replace with: '99999999,99' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1.234,5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1.234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1,234.5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1,234.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1,234,567.89": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1,234,567.89' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1\u202f234,5": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1\u202f234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"0.500": {
+"find": "Int64 ",
+"new": "stop: Replace with: '0.500' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"$1.234,50": {
+"find": "Int64 ",
+"new": "stop: Replace with: '$1.234,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"\u00a312.50": {
+"find": "Int64 ",
+"new": "stop: Replace with: '\u00a312.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1e-3": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1e-3' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"1.55e1": {
+"find": "Int64 ",
+"new": "stop: Replace with: '1.55e1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"nan": {
+"find": "Int64 ",
+"new": "stop: Replace with: 'nan' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"inf": {
+"find": "Int64 ",
+"new": "stop: Replace with: 'inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"-inf": {
+"find": "Int64 ",
+"new": "stop: Replace with: '-inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"infinity": {
+"find": "Int64 ",
+"new": "stop: Replace with: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
 }
 },
 "UInt8": {
@@ -5571,12 +5699,11 @@
 "new": "Float64 1=0.0 2=1e+40 3=7.0 4=200.0 5=255.0"
 },
 "9223372036854775806,5": {
-"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
-"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 9223372036854775808"
 },
 "1.00000000000000001": {
-"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
-"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+"find": "UInt8 ",
+"new": "stop: Replace with: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 1"
 },
 "123456789012345678901234567890123456789": {
 "find": "UInt8 ",
@@ -5638,24 +5765,152 @@
 "new": "Float64 1=0.0 2=1e+308 3=7.0 4=200.0 5=255.0"
 },
 "1e-400": {
-"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"find": "UInt8 ",
+"new": "stop: Column 'V': '1e-400' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
 "fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 },
 "01067": {
 "new": "UInt16 2=1067"
 },
 "1e309": {
-"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "UInt8 ",
+"new": "stop: Column 'V': '1e309' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "1e400": {
-"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "UInt8 ",
+"new": "stop: Column 'V': '1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "-1e400": {
-"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "UInt8 ",
+"new": "stop: Column 'V': '-1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "5e-324": {
-"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"find": "UInt8 ",
+"new": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1,5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1.5 3=7.0 4=200.0 5=255.0"
+},
+"1.5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1.5 3=7.0 4=200.0 5=255.0"
+},
+"-1,5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=-1.5 3=7.0 4=200.0 5=255.0"
+},
+",5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.5 3=7.0 4=200.0 5=255.0"
+},
+".5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.5 3=7.0 4=200.0 5=255.0"
+},
+"0,1": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.1 3=7.0 4=200.0 5=255.0"
+},
+"0.1": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.1 3=7.0 4=200.0 5=255.0"
+},
+"1234,5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.5 3=7.0 4=200.0 5=255.0"
+},
+"1234.50": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.5 3=7.0 4=200.0 5=255.0"
+},
+"1234567890123456,78": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 1234567890123456.8"
+},
+"0.1234567890123456789": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 0.12345678901234568"
+},
+"7.000001": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=7.000001 3=7.0 4=200.0 5=255.0"
+},
+"1,50": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1.5 3=7.0 4=200.0 5=255.0"
+},
+"1234.567": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.567 3=7.0 4=200.0 5=255.0"
+},
+"12345678901234567890123456789012345,67": {
+"find": "UInt8 ",
+"new": "stop: Replace with: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, so it would become 12345678901234568964337362356142080"
+},
+"0.001": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.001 3=7.0 4=200.0 5=255.0"
+},
+"99999999,99": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=99999999.99 3=7.0 4=200.0 5=255.0"
+},
+"1.234,5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.5 3=7.0 4=200.0 5=255.0"
+},
+"1,234.5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.5 3=7.0 4=200.0 5=255.0"
+},
+"1,234,567.89": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234567.89 3=7.0 4=200.0 5=255.0"
+},
+"1\u202f234,5": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.5 3=7.0 4=200.0 5=255.0"
+},
+"0.500": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.5 3=7.0 4=200.0 5=255.0"
+},
+"$1.234,50": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=1234.5 3=7.0 4=200.0 5=255.0"
+},
+"\u00a312.50": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=12.5 3=7.0 4=200.0 5=255.0"
+},
+"1e-3": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=0.001 3=7.0 4=200.0 5=255.0"
+},
+"1.55e1": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=15.5 3=7.0 4=200.0 5=255.0"
+},
+"nan": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=nan 3=7.0 4=200.0 5=255.0"
+},
+"inf": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=inf 3=7.0 4=200.0 5=255.0"
+},
+"-inf": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=-inf 3=7.0 4=200.0 5=255.0"
+},
+"infinity": {
+"find": "UInt8 ",
+"new": "Float64 1=0.0 2=inf 3=7.0 4=200.0 5=255.0"
 }
 },
 "UInt64": {
@@ -5694,12 +5949,12 @@
 "new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "9223372036854775806,5": {
-"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
-"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+"find": "UInt64 ",
+"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "1.00000000000000001": {
-"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
-"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+"find": "UInt64 ",
+"new": "stop: Replace with: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "123456789012345678901234567890123456789": {
 "find": "UInt64 ",
@@ -5737,21 +5992,149 @@
 "new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 },
 "1e-400": {
-"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"find": "UInt64 ",
+"new": "stop: Column 'V': '1e-400' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
 "fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 },
 "1e309": {
-"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "UInt64 ",
+"new": "stop: Column 'V': '1e309' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "1e400": {
-"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "UInt64 ",
+"new": "stop: Column 'V': '1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "-1e400": {
-"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "UInt64 ",
+"new": "stop: Column 'V': '-1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "5e-324": {
-"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"find": "UInt64 ",
+"new": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1,5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1.5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"-1,5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '-1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+",5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: ',5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+".5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"0,1": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '0,1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"0.1": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '0.1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1234,5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1234.50": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1234.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1234567890123456,78": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"0.1234567890123456789": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"7.000001": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '7.000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1,50": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1234.567": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1234.567' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"12345678901234567890123456789012345,67": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"0.001": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '0.001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"99999999,99": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '99999999,99' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1.234,5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1.234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1,234.5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1,234.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1,234,567.89": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1,234,567.89' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1\u202f234,5": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1\u202f234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"0.500": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '0.500' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"$1.234,50": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '$1.234,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"\u00a312.50": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '\u00a312.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1e-3": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1e-3' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"1.55e1": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '1.55e1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"nan": {
+"find": "UInt64 ",
+"new": "stop: Replace with: 'nan' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"inf": {
+"find": "UInt64 ",
+"new": "stop: Replace with: 'inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"-inf": {
+"find": "UInt64 ",
+"new": "stop: Replace with: '-inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"infinity": {
+"find": "UInt64 ",
+"new": "stop: Replace with: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
 }
 },
 "Int128": {
@@ -5784,12 +6167,11 @@
 "new": "stop: Replace with: '10000000000000000000000000000000000000000' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
 "9223372036854775806,5": {
-"find": "String  | 'V' was converted to text because '9223372036854775806,5' isn't an integer",
-"new": "String 2='9223372036854775806,5' | 'V' was converted to text because '9223372036854775806,5' isn't an integer"
+"new": "stop: Replace with: '9223372036854775806,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
 "1.00000000000000001": {
-"find": "String  | 'V' was converted to text because '1.00000000000000001' isn't an integer",
-"new": "String 2='1.00000000000000001' | 'V' was converted to text because '1.00000000000000001' isn't an integer"
+"find": "Int128 ",
+"new": "stop: Replace with: '1.00000000000000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
 "123456789012345678901234567890123456789": {
 "find": "Int128 ",
@@ -5812,21 +6194,149 @@
 "new": "stop: Replace with: '1e308' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 },
 "1e-400": {
-"find": "String  | 'V' was converted to text because '1e-400' isn't an integer",
-"new": "String 2='1e-400' | 'V' was converted to text because '1e-400' isn't an integer",
+"find": "Int128 ",
+"new": "stop: Column 'V': '1e-400' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308",
 "fill": "stop: '1e-400' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
 },
 "1e309": {
-"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e309' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "Int128 ",
+"new": "stop: Column 'V': '1e309' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "1e400": {
-"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "Int128 ",
+"new": "stop: Column 'V': '1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "-1e400": {
-"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308"
+"fill": "stop: '-1e400' is too big for a decimal number (column 'V'): decimal numbers reach up to 1.7976931348623157e+308",
+"find": "Int128 ",
+"new": "stop: Column 'V': '-1e400' is too big for a decimal number: decimal numbers reach up to 1.7976931348623157e+308"
 },
 "5e-324": {
-"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308"
+"fill": "stop: '5e-324' is too close to 0 for a decimal number (column 'V'): a value other than 0 needs to be at least 2.2250738585072014e-308",
+"find": "Int128 ",
+"new": "stop: Column 'V': '5e-324' is too close to 0 for a decimal number: a value other than 0 needs to be at least 2.2250738585072014e-308"
+},
+"1,5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1.5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"-1,5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '-1,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+",5": {
+"find": "Int128 ",
+"new": "stop: Replace with: ',5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+".5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"0,1": {
+"find": "Int128 ",
+"new": "stop: Replace with: '0,1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"0.1": {
+"find": "Int128 ",
+"new": "stop: Replace with: '0.1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1234,5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1234.50": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1234.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1234567890123456,78": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1234567890123456,78' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"0.1234567890123456789": {
+"find": "Int128 ",
+"new": "stop: Replace with: '0.1234567890123456789' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"7.000001": {
+"find": "Int128 ",
+"new": "stop: Replace with: '7.000001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1,50": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1234.567": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1234.567' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"12345678901234567890123456789012345,67": {
+"find": "Int128 ",
+"new": "stop: Replace with: '12345678901234567890123456789012345,67' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"0.001": {
+"find": "Int128 ",
+"new": "stop: Replace with: '0.001' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"99999999,99": {
+"find": "Int128 ",
+"new": "stop: Replace with: '99999999,99' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1.234,5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1.234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1,234.5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1,234.5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1,234,567.89": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1,234,567.89' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1\u202f234,5": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1\u202f234,5' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"0.500": {
+"find": "Int128 ",
+"new": "stop: Replace with: '0.500' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"$1.234,50": {
+"find": "Int128 ",
+"new": "stop: Replace with: '$1.234,50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"\u00a312.50": {
+"find": "Int128 ",
+"new": "stop: Replace with: '\u00a312.50' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1e-3": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1e-3' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"1.55e1": {
+"find": "Int128 ",
+"new": "stop: Replace with: '1.55e1' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"nan": {
+"find": "Int128 ",
+"new": "stop: Replace with: 'nan' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"inf": {
+"find": "Int128 ",
+"new": "stop: Replace with: 'inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"-inf": {
+"find": "Int128 ",
+"new": "stop: Replace with: '-inf' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"infinity": {
+"find": "Int128 ",
+"new": "stop: Replace with: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
 }
 },
 "Float64": {
@@ -5992,6 +6502,94 @@
 },
 "0.500": {
 "fill": "Decimal(precision=38, scale=2) 0=d0.50"
+},
+"170141183460469231731687303715884105727": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '170141183460469231731687303715884105727' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"340282366920938463463374607431768211456": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '340282366920938463463374607431768211456' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"10000000000000000000000000000000000000000": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"0.1234567890123456789": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "Decimal(precision=38, scale=19) 1=d0E-19 2=d0.1234567890123456789 3=d1.5000000000000000000 4=d-1.5000000000000000000 5=d0.1000000000000000000 6=d7.0000000000000000000 7=d1000.0000000000000000000 8=d1234.5000000000000000000 9=d-3.0000000000000000000 10=d1234567890123456.7800000000000000000"
+},
+"1.00000000000000001": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "Decimal(precision=38, scale=17) 1=d0E-17 2=d1.00000000000000001 3=d1.50000000000000000 4=d-1.50000000000000000 5=d0.10000000000000000 6=d7.00000000000000000 7=d1000.00000000000000000 8=d1234.50000000000000000 9=d-3.00000000000000000 10=d1234567890123456.78000000000000000"
+},
+"7.000001": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "Decimal(precision=38, scale=6) 1=d0.000000 2=d7.000001 3=d1.500000 4=d-1.500000 5=d0.100000 6=d7.000000 7=d1000.000000 8=d1234.500000 9=d-3.000000 10=d1234567890123456.780000"
+},
+"1234.567": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "Decimal(precision=38, scale=3) 1=d0.000 2=d1234.567 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780"
+},
+"123456789012345678901234567890123456789": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '123456789012345678901234567890123456789' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"0.001": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "Decimal(precision=38, scale=3) 1=d0.000 2=d0.001 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780"
+},
+"1e-3": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "Decimal(precision=38, scale=3) 1=d0.000 2=d0.001 3=d1.500 4=d-1.500 5=d0.100 6=d7.000 7=d1000.000 8=d1234.500 9=d-3.000 10=d1234567890123456.780"
+},
+"1e308": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '1e308' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1e309": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '1e309' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1e400": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"-1e400": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '-1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1e-400": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '1e-400' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"5e-324": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '5e-324' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"nan": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: 'nan' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"inf": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: 'inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"-inf": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: '-inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"infinity": {
+"find": "Decimal(precision=38, scale=2) ",
+"new": "stop: Replace with: 'infinity' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"1_000": {
+"find": "String  | 'V' was converted to text because '1_000' isn't a number",
+"new": "String  | 'V' was converted to text because '1_000' isn't a number"
+},
+"\u0661\u0662\u0663": {
+"find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"new": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
 }
 },
 "Decimal(10, 0)": {
@@ -6012,6 +6610,218 @@
 },
 "3,00-": {
 "fill": "Decimal(precision=10, scale=0) 0=d-3"
+},
+"9007199254740993": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=16, scale=0) 2=d9007199254740993"
+},
+"9223372036854775807": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=19, scale=0) 2=d9223372036854775807"
+},
+"9223372036854775808": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=19, scale=0) 2=d9223372036854775808"
+},
+"-9223372036854775809": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=19, scale=0) 2=d-9223372036854775809"
+},
+"18446744073709551615": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=20, scale=0) 2=d18446744073709551615"
+},
+"18446744073709551616": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=20, scale=0) 2=d18446744073709551616"
+},
+"170141183460469231731687303715884105727": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '170141183460469231731687303715884105727' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"340282366920938463463374607431768211456": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '340282366920938463463374607431768211456' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"10000000000000000000000000000000000000000": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '10000000000000000000000000000000000000000' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1,5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d1.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"1.5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d1.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"-1,5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d-1.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+",5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d0.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+".5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d0.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"0,1": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d0.1 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"0.1": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d0.1 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"1234,5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d1234.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"1234.50": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=12, scale=2) 1=d0.00 2=d1234.50 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"1234567890123456,78": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=18, scale=2) 1=d0.00 2=d1234567890123456.78 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"0.1234567890123456789": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=29, scale=19) 1=d0E-19 2=d0.1234567890123456789 3=d7.0000000000000000000 4=d1000.0000000000000000000 5=d1234.0000000000000000000 6=d9999999999.0000000000000000000 7=d-9999999999.0000000000000000000"
+},
+"9223372036854775806,5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=20, scale=1) 1=d0.0 2=d9223372036854775806.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"1.00000000000000001": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=27, scale=17) 1=d0E-17 2=d1.00000000000000001 3=d7.00000000000000000 4=d1000.00000000000000000 5=d1234.00000000000000000 6=d9999999999.00000000000000000 7=d-9999999999.00000000000000000"
+},
+"7.000001": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=16, scale=6) 1=d0.000000 2=d7.000001 3=d7.000000 4=d1000.000000 5=d1234.000000 6=d9999999999.000000 7=d-9999999999.000000"
+},
+"1,50": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=12, scale=2) 1=d0.00 2=d1.50 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"1234.567": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=13, scale=3) 1=d0.000 2=d1234.567 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000"
+},
+"12345678901234567890123456789012345,67": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=37, scale=2) 1=d0.00 2=d12345678901234567890123456789012345.67 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"123456789012345678901234567890123456789": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '123456789012345678901234567890123456789' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"0.001": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=13, scale=3) 1=d0.000 2=d0.001 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000"
+},
+"99999999,99": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=12, scale=2) 1=d0.00 2=d99999999.99 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"1.234,5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d1234.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"1,234.5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d1234.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"1,234,567.89": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=12, scale=2) 1=d0.00 2=d1234567.89 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"1\u202f234,5": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d1234.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"0.500": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=13, scale=3) 1=d0.000 2=d0.500 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000"
+},
+"$1.234,50": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=12, scale=2) 1=d0.00 2=d1234.50 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"\u00a312.50": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=12, scale=2) 1=d0.00 2=d12.50 3=d7.00 4=d1000.00 5=d1234.00 6=d9999999999.00 7=d-9999999999.00"
+},
+"1e-3": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=13, scale=3) 1=d0.000 2=d0.001 3=d7.000 4=d1000.000 5=d1234.000 6=d9999999999.000 7=d-9999999999.000"
+},
+"1e18": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=19, scale=0) 2=d1000000000000000000"
+},
+"1e19": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=20, scale=0) 2=d10000000000000000000"
+},
+"1e20": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=21, scale=0) 2=d100000000000000000000"
+},
+"1e308": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '1e308' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1e309": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '1e309' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1e400": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"-1e400": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '-1e400' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1e-400": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '1e-400' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"5e-324": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '5e-324' has too many digits for column 'V': an exact decimal holds 38, decimal places included"
+},
+"1.55e1": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "Decimal(precision=11, scale=1) 1=d0.0 2=d15.5 3=d7.0 4=d1000.0 5=d1234.0 6=d9999999999.0 7=d-9999999999.0"
+},
+"nan": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: 'nan' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"inf": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: 'inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"-inf": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: '-inf' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"infinity": {
+"find": "Decimal(precision=10, scale=0) ",
+"new": "stop: Replace with: 'infinity' doesn't fit column 'V': an exact decimal holds no NaN or infinity (a decimal number does)"
+},
+"1_000": {
+"find": "String  | 'V' was converted to text because '1_000' isn't a number",
+"new": "String 2='1_000' | 'V' was converted to text because '1_000' isn't a number"
+},
+"\u0661\u0662\u0663": {
+"find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
 }
 }
 }

@@ -22,7 +22,7 @@ import polars as pl
 
 from .errors import ActionError
 from .names import col
-from .ranges import OutsideRange, date_outside, dates_outside, too_many_digits, typed_too_long
+from .ranges import DECIMAL_DIGITS, OutsideRange, date_outside, dates_outside, too_many_digits, typed_too_long
 
 TRUE_WORDS = frozenset({"true", "yes", "y", "ja", "j", "wahr", "x", "1"})
 FALSE_WORDS = frozenset({"false", "no", "n", "nein", "falsch", "0"})
@@ -280,7 +280,8 @@ def whole_number_problem(values: pl.Series, value: int | float, plain: str | Non
         if top is None or top <= high:
             return None
         return f"with numbers below 0 the column holds whole numbers up to {high}, but it has bigger ones (e.g. {top})"
-    rounded = values.filter(float_loses_digits(values))
+    low, top = values.min(), values.max()  # a quick look first: a decimal number keeps every whole number up to 2^53
+    rounded = values.filter(float_loses_digits(values)) if top is not None and max(-low, top) > 2**53 else values.clear()
     if rounded.len():
         return (
             "with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers "
@@ -299,6 +300,61 @@ def whole_number_problem(values: pl.Series, value: int | float, plain: str | Non
 def _whole_range(dtype: pl.DataType) -> tuple[int, int]:
     """The lowest and the highest value of a type of whole numbers."""
     return pl.select(low=dtype.min(), high=dtype.max()).row(0)
+
+
+_EXACT = Context(prec=2 * DECIMAL_DIGITS)  # room for all digits of a column's value (the default keeps 28)
+
+
+def decimal_on_scale(value: object, scale: int) -> Decimal | None:
+    """A typed exact decimal with the ``scale`` decimal places of a column of exact decimals, or None
+    when no value of such a column equals it (also for a value that is no exact decimal). Zeros
+    beyond the column's decimal places cut nothing: 1,5000 is 1.50 in a column of 2, 7,00 is 7 in a
+    column of whole numbers; other digits there do (1,505), and so do 38 digits or more before the
+    decimal point."""
+    if not isinstance(value, Decimal) or value.copy_abs() >= Decimal(1).scaleb(DECIMAL_DIGITS - scale):
+        return None
+    exact = value.quantize(Decimal(1).scaleb(-scale), context=_EXACT)
+    return exact if exact == value else None
+
+
+def decimal_type_with(dtype: pl.Decimal, value: Decimal) -> pl.Decimal:
+    """The type of a column of exact decimals (``dtype``) that gets the typed ``value`` too, as Fill
+    empty values and Replace give it: its own, or with the decimal places and the digits before the
+    decimal point that the value needs too, at most 38 digits. Zeros beyond the column's decimal
+    places count as none (see ``decimal_on_scale``); with other digits there, the column gets as
+    many decimal places as the value is written with: 1,50 gives a column of whole numbers 2 of
+    them. (``decimal_problem`` tells whether the value and the column's values fit.) A filled column
+    of Polars would have 38 digits: a database export would make a column of them, and SQLite one
+    of text."""
+    on_scale = decimal_on_scale(value, dtype.scale)
+    _, digits, exponent = (value if on_scale is None else on_scale).as_tuple()
+    places = max(dtype.scale, -exponent)
+    whole = max((dtype.precision or DECIMAL_DIGITS) - dtype.scale, len(digits) + exponent)
+    return pl.Decimal(min(whole + places, DECIMAL_DIGITS), places)
+
+
+def decimal_problem(values: pl.Series, value: Decimal | float, text: str, name: str) -> str | None:
+    """Why the column ``name`` of exact decimals ``values`` can't get the typed number ``value``
+    (``text``: as typed, for the message) in the type that ``decimal_type_with`` gives it, as Fill
+    empty values and Replace give it; None when it can. NaN and infinity (a float) are no exact
+    decimals. An exact decimal holds 38 digits, decimal places included: the value, and each value
+    of the column with the decimal places that the value adds (123.45 with 37 decimal places has 40
+    digits)."""
+    if not isinstance(value, Decimal):
+        return f"'{text}' doesn't fit column '{name}': an exact decimal holds no NaN or infinity (a decimal number does)"
+    on_scale = decimal_on_scale(value, values.dtype.scale)
+    value = value if on_scale is None else on_scale
+    places = max(values.dtype.scale, -value.as_tuple().exponent)
+    if places > DECIMAL_DIGITS or value.copy_abs() >= Decimal(1).scaleb(DECIMAL_DIGITS - places):
+        return f"'{text}' has too many digits for column '{name}': an exact decimal holds {DECIMAL_DIGITS}, decimal places included"
+    extremes = [v for v in (values.min(), values.max()) if v is not None]
+    longest = max(extremes, key=Decimal.copy_abs, default=None)  # exact: abs() rounds to 28 digits (38 nines to 1E+38)
+    if longest is not None and longest.copy_abs() >= Decimal(1).scaleb(DECIMAL_DIGITS - places):
+        return (
+            f"'{text}' has too many decimal places for the values of column '{name}' (e.g. {longest}): "
+            f"an exact decimal holds {DECIMAL_DIGITS} digits, decimal places included"
+        )
+    return None
 
 
 def parse_integers(s: pl.Series, decimal: str = ",") -> pl.Series:

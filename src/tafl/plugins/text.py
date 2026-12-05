@@ -58,7 +58,7 @@ def replace(df, p, ctx):
     schema = dict(df.schema)  # made once: for a wide table that takes a while (a date-time column can get a finer unit)
     typed = {}  # Whole cell value: the values of the pairs in the type of a column, None when one doesn't fit
     read = {}  # the numbers of the pairs, read once for all types of columns (see _numbers)
-    widened = {}  # Whole cell value: the wider type of a column of whole numbers for its new values (see _widened)
+    widened = {}  # Whole cell value: the wider type of a column of numbers for its new values (see _widened)
     if p.match == "whole":
         kinds = {}  # read once for each type of column: 4,000 number columns took 22 s
         clocks = {}  # of a type of date-time column with a time zone: the moments of its typed local times
@@ -81,8 +81,9 @@ def replace(df, p, ctx):
                     moments[name] = clocks[dtype]
                 if units.get(dtype) is not None:  # as Fill empty values: the column holds all new values, with all digits
                     changed[name] = (dtype, *units[dtype])
-                if typed[name] is not None and dtype.is_integer() and (wider := _widened(df[name], name, pairs, typed[name], read)):
-                    widened[name] = wider
+                if typed[name] is not None and (dtype.is_integer() or isinstance(dtype, pl.Decimal)):
+                    if wider := _widened(df[name], name, pairs, typed[name], read):  # as Fill empty values gives it
+                        widened[name] = wider
         df = _new_units(df, schema, changed, typed, moments)
     df = _with_texts(df, [name for name in columns if typed.get(name) is None], schema, "Replace")
     if p.match == "whole":
@@ -239,8 +240,6 @@ def _made_text(name: str, dtype: pl.DataType, pairs, misfits: dict | None = None
     text = misfits[dtype]
     if text is None:
         return f"'{name}' was converted to text"
-    if isinstance(dtype, pl.Decimal) and dtypes.parse_decimal(text.strip(), dtypes.decimal_separator(text)) is not None:
-        return f"'{name}' was converted to text because '{text}' has more digits than the column's exact decimals hold"
     return f"'{name}' was converted to text because '{text}' isn't {_A_VALUE[label]}"
 
 
@@ -269,7 +268,7 @@ def _replace_whole_values(
     rows (see ``_ROWS_AT_ONCE``), from the last group to the first: each group compares the column
     as it was, and a cell that none of its rows finds gets the result of the groups after it,
     which a column of its own holds in between. ``widened``: the wider types of columns of whole
-    numbers for their new values (see ``_widened``); ``moments``: the moments of the typed local
+    numbers or exact decimals for their new values (see ``_widened``); ``moments``: the moments of the typed local
     times of columns with a time zone (see ``_local_lit``)."""
     moments = {} if moments is None else moments
 
@@ -677,7 +676,7 @@ def _replace_whole(
     """The ``rows`` of ``pairs`` for the column ``name``; a cell that none of them finds gets
     ``otherwise``. ``typed``: the values of the ``pairs`` in the column's type ``dtype``, or None
     when the column is text (it was made text, if need be). ``wider``: the type of the new values of
-    a column of whole numbers that gets a wider one (see ``_widened``); the cells are compared in
+    a column of whole numbers or exact decimals that gets a wider one (see ``_widened``); the cells are compared in
     their own type. ``moments``: the moments of the typed local times in the column's time zone
     (see ``_local_lit``)."""
     column = col(name)
@@ -697,7 +696,7 @@ def _replace_whole(
         else:
             find_value, new_value = typed[index]
             out = dtype if wider is None else wider
-            if isinstance(new_value, _Beyond):  # a new whole number beyond the column's type: in the wider type
+            if isinstance(new_value, _Beyond):  # a new value that the column's type can't hold: in the wider type
                 new_value = new_value.filled
             condition = _found(column, dtype, find_value, moments)
             if isinstance(new_value, _Moment):
@@ -709,6 +708,12 @@ def _replace_whole(
                 value = _local_lit(new_value, pl.Datetime("us", dtype.time_zone), moments).cast(dtype)
             elif out.is_integer() and new_value is not None and not _within(new_value, out):  # its Find is in no cell
                 condition, value = pl.lit(False), pl.lit(None, dtype=out)  # (see _widened)
+            elif isinstance(out, pl.Decimal) and new_value is not None:  # with the decimal places of the (wider) type
+                exact = _at_scale(new_value, out) if isinstance(new_value, Decimal) else None
+                if exact is None:  # its Find is in no cell (see _widened)
+                    condition, value = pl.lit(False), pl.lit(None, dtype=out)
+                else:
+                    value = pl.lit(exact, dtype=out)
             elif isinstance(new_value, dt.datetime) and isinstance(out, pl.Datetime):
                 value = _local_lit(new_value, out, moments)
             else:
@@ -727,7 +732,7 @@ def _found(column: pl.Expr, dtype: pl.DataType, find_value, moments: dict | None
         return column.is_null()
     if isinstance(dtype, pl.Datetime) and _between(find_value, dtype):  # no value of the column equals it
         return _NOWHERE
-    if isinstance(find_value, _Beyond):  # a whole number that the column's type can't hold: in no cell
+    if isinstance(find_value, _Beyond):  # a number that the column's type can't hold (300 for 0 to 255, 1,5): in no cell
         return _NOWHERE
     if dtype.is_integer():  # with all its digits, also beyond 2^63
         return column == pl.lit(find_value, dtype=dtype)
@@ -780,7 +785,7 @@ def _gets_other_unit(names: list[str], dtype: pl.Datetime, typed, needs: list[bo
 def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: tuple | None = None):
     """Find/replace values converted to the column type, or None if one doesn't fit. In a column
     with a time zone, a date-time parameter alone is the moment that it holds (a ``_Moment``); in a
-    column of whole numbers, a whole number that its type can't hold is a ``_Beyond``. ``read``:
+    column of whole numbers or exact decimals, a number that its type can't hold is a ``_Beyond``. ``read``:
     see ``_numbers``; ``readings``: see ``_readings``, when the step read the texts already. A
     value beyond Tafl's ranges stops the step (``tafl.api.ranges``): a number beyond decimal
     numbers, one whose digits a column of decimal numbers doesn't keep, a date beyond the years
@@ -794,13 +799,17 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
     result = []
     for find, new in pairs:
         converted = []
-        for text in (find, new):
+        for position, text in enumerate((find, new)):
             if text.strip() == "":
                 converted.append(None)
                 continue
             if dtype.is_numeric():  # read above, all at once
                 value = numbers[text]
                 _number_in_range(text, value, dtype, read[text][2])
+                if position and dtype.is_integer() and isinstance(value, _Beyond) and isinstance(value.filled, float):
+                    # a Replace with that makes whole numbers decimal numbers, as Fill empty values: 1e400 is none
+                    if (problem := ranges.typed_float_problem(text.strip(), value.filled, None, plain=read[text][2])) is not None:
+                        raise ranges.OutsideRange(problem)
             elif dtype == pl.Date:  # 2025-01-01 08:30 is no date: the column becomes text, as for any other value
                 day = _spaced(text.strip())
                 value = None if ":" in day and _time_of_day(day, stamps) else days[day]
@@ -831,25 +840,32 @@ def _typed_pairs(pairs, dtype: pl.DataType, read: dict | None = None, readings: 
 
 
 class _Beyond(NamedTuple):
-    """A whole number typed in Find or Replace with that the type of a column of whole numbers can't
-    hold (300 for 0 to 255): no cell has it; as a new value it makes the column's type wider, as
-    Fill empty values does (see ``_widened``)."""
+    """A number typed in Find or Replace with that the type of a column of whole numbers or exact
+    decimals can't hold as it is: in whole numbers one beyond the type's range (300 for 0 to 255),
+    one with decimal places (1,5), NaN and infinity; in exact decimals one with more decimal places
+    or more digits before the decimal point than the type has (0,005 for 2 decimal places), NaN and
+    infinity. No cell has it; as a new value it gives the column the type that Fill empty values
+    gives it with that value, or stops the step as Fill does (see ``_widened``)."""
 
-    number: int  # its whole number
+    number: int | Decimal | None  # its whole number or exact decimal; None for decimal places in whole numbers, NaN, infinity
     decimal: float  # its decimal number
 
     @property
-    def filled(self) -> int | float:
-        """The value as Fill empty values writes it: the whole number up to 2^63, beyond it the
-        decimal number (the column becomes decimal numbers, if they keep every value)."""
-        return self.number if -(2**63) <= self.number < 2**63 else self.decimal
+    def filled(self) -> int | float | Decimal:
+        """The value as Fill empty values writes it: an exact decimal as it is; a whole number up to
+        2^63; else the decimal number (a column of whole numbers becomes decimal numbers, if they keep
+        every value; a column of exact decimals takes no NaN or infinity)."""
+        if isinstance(self.number, Decimal) or (self.number is not None and -(2**63) <= self.number < 2**63):
+            return self.number
+        return self.decimal
 
 
 def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> dict[str, object]:
     """The numbers typed in Find and Replace with (``texts``) in the type ``dtype`` of a column of
     numbers, read all at once (one at a time, 4,000 rows took 32 s), as in Filter rows and Fill
-    empty values: 1.000 is 1000, 1.5 one and a half. None for a text that isn't a value of the type
-    (the column becomes text); empty texts are left out. ``read``: the texts read so far in the step
+    empty values: 1.000 is 1000, 1.5 one and a half. A ``_Beyond`` for a number that a column of
+    whole numbers or exact decimals can't hold as it is; None for a text that is no number (the
+    column becomes text); empty texts are left out. ``read``: the texts read so far in the step
     (``dtypes.parse_typed_numbers``), for the columns of other types."""
     read = {} if read is None else read
     texts = [text for text in dict.fromkeys(texts) if text.strip()]
@@ -861,9 +877,12 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
         number, whole, plain = read[text]
         if ranges.too_many_digits(plain):  # before its digits are written: 1e999999999 wrote a billion
             raise ranges.OutsideRange(ranges.typed_too_long(text))
-        if isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
-            value = dtypes.exact_decimal(plain)
-            found[text] = None if value is None else _at_scale(value, dtype)
+        if number is None:  # no number
+            found[text] = None
+        elif isinstance(dtype, pl.Decimal):  # exact decimals: all digits count
+            value = dtypes.exact_decimal(plain)  # None for NaN and infinity
+            exact = None if value is None else _at_scale(value, dtype)
+            found[text] = _Beyond(value, number) if exact is None else exact
         elif dtype.is_integer():
             found[text] = _whole(number, whole, plain, dtype)
         else:
@@ -871,18 +890,17 @@ def _numbers(texts: list[str], dtype: pl.DataType, read: dict | None = None) -> 
     return found
 
 
-def _whole(number: float | None, whole: int | None, plain: str | None, dtype: pl.DataType) -> int | _Beyond | None:
+def _whole(number: float, whole: int | None, plain: str | None, dtype: pl.DataType) -> int | _Beyond:
     """A number typed for a column of whole numbers: its whole number with all its digits (``whole``
     as ``dtypes.parse_integers`` reads it; beyond 2^63 or with an exponent, from the exact digits of
-    ``plain``, as Filter rows reads it), or a ``_Beyond`` when the column's type can't hold it. None
-    for one with decimal places in its digits, also when its decimal number ``number`` lost them
-    (1.00000000000000001, 4,9999999999999999): it is no whole number, as 1,5 isn't, and Filter rows
-    finds no cell equal to it. Before, parse_integers rounded it: the cell got 1 or 5."""
-    if number is None or not number.is_integer():
-        return None
+    ``plain``, as Filter rows reads it), or a ``_Beyond`` when the column's type can't hold it: a
+    whole number beyond its range, or a number with decimal places in its digits, also when its
+    decimal number ``number`` lost them (1.00000000000000001, 4,9999999999999999), and NaN and
+    infinity. Such a number is no whole number, as 1,5 isn't: Filter rows finds no cell equal to it,
+    and Fill empty values makes the column decimal numbers with it."""
     exact = dtypes.exact_decimal(plain)
     if exact is None or exact != exact.to_integral_value():
-        return None
+        return _Beyond(None, number)
     whole = int(exact) if whole is None else whole
     return whole if _within(whole, dtype) else _Beyond(whole, number)
 
@@ -899,19 +917,33 @@ def _limits(dtype: pl.DataType) -> tuple[int, int]:
     return pl.select(low=dtype.min(), high=dtype.max()).row(0)
 
 
+@functools.lru_cache(maxsize=256, typed=True)  # typed: 1 and 1.0 give other types
+def _filled_type(dtype: pl.DataType, value: int | float) -> pl.DataType:
+    """The type that Fill empty values gives a column of whole numbers of the type ``dtype`` with
+    ``value``: Polars' type of both. Once for each (thousands of columns of one type took a while)."""
+    return pl.Series([None], dtype=dtype).fill_null(value).dtype
+
+
 def _widened(values: pl.Series, name: str, pairs, typed, read: dict) -> pl.DataType | None:
-    """The wider type that the column ``name`` of whole numbers ``values`` gets for new values that
-    its type can't hold (``_Beyond`` in ``typed``), as Fill empty values gives it: 300 makes a column
-    of 0 to 255 one of 0 to 65,535, -1 one with a sign, a number beyond 2^63 one of decimal numbers.
-    Only rows that change a cell count: a column that keeps its values keeps its type, as Fill
-    empty values leaves a column without empty cells. A value of the column or a new value that the
-    wider type doesn't keep stops the step, with the message of Fill empty values. None when the
-    type stays. Before, 300 for 0 to 255 stopped the step with Polars' words."""
+    """The type that the column ``name`` of whole numbers or exact decimals ``values`` gets for new
+    values that its type can't hold (``_Beyond`` in ``typed``), as Fill empty values gives it: 300
+    makes a column of 0 to 255 one of 0 to 65,535, -1 one with a sign, 1,5 or a number beyond 2^63
+    one of decimal numbers; 0,005 makes a column of exact decimals of 2 decimal places one of 3
+    (see ``_wider_decimals``). Only rows that change a cell count: a column that keeps its values
+    keeps its type, as Fill empty values leaves a column without empty cells. A value of the column
+    or a new value that the wider type doesn't keep stops the step, with the message of Fill empty
+    values. None when the type stays. Before, 300 for 0 to 255 stopped the step with Polars' words,
+    and 1,5 for whole numbers or 0,005 for 2 decimal places made the column text."""
+    if not any(isinstance(new, _Beyond) for _, new in typed):
+        return None
     dtype = values.dtype
     first: dict = {}  # each Find: the row whose value a cell with it gets (the first one)
     for index, (find, _) in enumerate(typed):
         first.setdefault(find, index)
-    present = set(values.drop_nulls().unique().to_list()) if any(isinstance(new, _Beyond) for _, new in typed) else set()
+    finds = [find for find in first if find is not None and not isinstance(find, _Beyond)]
+    present = set()  # the Finds that are in the column (a set of all its values: 1M exact decimals took 1.7 s)
+    if finds:
+        present = set(values.filter(values.is_in(pl.Series(finds, dtype=dtype).implode())).unique().to_list())
 
     def changes(index: int) -> bool:
         """Whether the row gives a cell its value: its Find is in the column, and no row before has it."""
@@ -923,28 +955,61 @@ def _widened(values: pl.Series, name: str, pairs, typed, read: dict) -> pl.DataT
     beyond = [index for index, (_, new) in enumerate(typed) if isinstance(new, _Beyond) and changes(index)]
     if not beyond:
         return None
+    if isinstance(dtype, pl.Decimal):
+        return _wider_decimals(values, name, pairs, typed, beyond, changes)
     filled = [typed[index][1].filled for index in beyond]
     whole = [value for value in filled if isinstance(value, int)]
     wider = dtype
     for value in ([min(whole), max(whole)] if whole else []) + [value for value in filled if isinstance(value, float)][:1]:
-        wider = pl.Series([None], dtype=wider).fill_null(value).dtype  # as Fill empty values: Polars' type of both
+        wider = _filled_type(wider, value)
+    looked = set()  # the kinds of new values for which the column's values were looked at: the same for all of a kind
     for index in beyond:  # the column's values and each new value, as Fill empty values checks them
-        text = pairs[index][1]
-        if problem := dtypes.whole_number_problem(values, typed[index][1].filled, read[text][2]):
+        text, value = pairs[index][1], typed[index][1].filled
+        kind = "decimal" if isinstance(value, float) else "below 0" if value < 0 else "whole"
+        column = values.clear() if kind in looked else values  # once: 1M values for each of 4,000 rows took seconds
+        looked.add(kind)
+        if problem := dtypes.whole_number_problem(column, value, read[text][2]):
             raise ActionError(f"Replace with: '{text.strip()}' doesn't fit column '{name}': {problem}")
-    cause = pairs[beyond[0]][1].strip()
-    for index, (_, new) in enumerate(typed):  # the other new values, in the wider type
-        if not isinstance(new, int) or not changes(index):
+    makes_decimal = [index for index in beyond if isinstance(typed[index][1].filled, float)]
+    cause = pairs[(makes_decimal if wider.is_float() else beyond)[0]][1].strip()
+    for index, (_, new) in enumerate(typed):  # the new whole numbers, in the wider type (also those beyond the column's
+        value = new.filled if isinstance(new, _Beyond) else new  # type: 9007199254740993 for an Int32 with 1,5 too)
+        if not isinstance(value, int) or not changes(index):
             continue
-        if wider.is_integer() and not _within(new, wider):
+        if wider.is_integer() and not _within(value, wider):
             low, high = _limits(wider)
             reason = f"with '{cause}' the column holds whole numbers from {low} to {high}"
-        elif wider.is_float() and int(float(new)) != new:
-            reason = f"with '{cause}' the column holds decimal numbers, which keep about 15 digits, so it would become {int(float(new))}"
+        elif wider.is_float() and int(float(value)) != value:
+            reason = f"with '{cause}' the column holds decimal numbers, which keep about 15 digits, so it would become {int(float(value))}"
         else:
             continue
         raise ActionError(f"Replace with: '{pairs[index][1].strip()}' doesn't fit column '{name}': {reason}")
     return wider
+
+
+def _wider_decimals(values: pl.Series, name: str, pairs, typed, beyond: list[int], changes) -> pl.Decimal:
+    """``_widened`` for a column of exact decimals ``values``: the type with the decimal places and
+    the digits before the decimal point that the new values of the rows ``beyond`` need, as Fill
+    empty values gives it with each (``dtypes.decimal_type_with``). One that doesn't fit, as NaN or
+    one of more than 38 digits, or with whose decimal places a value of the column doesn't fit,
+    stops the step with the message of Fill empty values (``dtypes.decimal_problem``); so does a new
+    value that the type doesn't hold with the decimal places of another one (``changes``: whether
+    a row gives a cell its value)."""
+    dtype = target = values.dtype
+    extremes = pl.Series([values.min(), values.max()], dtype=dtype)  # all that decimal_problem looks at, once (1M values
+    for index in beyond:  # for each of 4,000 rows took seconds)
+        text, value = pairs[index][1].strip(), typed[index][1].filled
+        if problem := dtypes.decimal_problem(extremes, value, text, name):
+            raise ActionError(f"Replace with: {problem}")
+        target = dtypes.decimal_type_with(target, value)
+    places = {index: dtypes.decimal_type_with(dtype, typed[index][1].filled).scale for index in beyond}
+    cause = next(pairs[index][1].strip() for index in beyond if places[index] == target.scale)  # the most decimal places
+    for index, (_, new) in enumerate(typed):  # all new values in it: 0,005 leaves 35 digits before the point in 38
+        value = new.filled if isinstance(new, _Beyond) else new
+        if value is not None and changes(index) and _at_scale(value, target) is None:
+            reason = f"with '{cause}' the column holds exact decimals of {target.precision} digits, {target.scale} of them decimal places"
+            raise ActionError(f"Replace with: '{pairs[index][1].strip()}' doesn't fit column '{name}': {reason}")
+    return target
 
 
 def _number_in_range(text: str, number: float | None, dtype: pl.DataType, plain: str | None = None) -> None:

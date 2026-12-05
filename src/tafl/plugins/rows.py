@@ -250,30 +250,20 @@ def fill(df, p, ctx):
                 target, value = _moment_fill(df[name], p.value, value, name)
                 updates.append((column if target == dtype else column.cast(target)).fill_null(value).alias(name))
                 continue
-            if isinstance(dtype, pl.Decimal) and isinstance(value, float):  # Polars made the column decimal numbers
-                raise ActionError(
-                    f"'{p.value}' doesn't fit column '{name}': an exact decimal holds no NaN or infinity (a decimal number does)"
-                )
-            if isinstance(value, Decimal) and (exact := _on_scale(value, dtype.scale)) is not None:
-                value = exact  # zeros beyond the column's decimal places cut nothing: 0e-39 is 0, 1,5000 is 1.50
-            if isinstance(value, Decimal) and not _fits_decimal(value, dtype.scale):
-                raise ActionError(
-                    f"'{p.value}' has too many digits for column '{name}': "
-                    f"an exact decimal holds {_DECIMAL_DIGITS}, decimal places included"
-                )
-            if isinstance(value, Decimal) and (example := _too_long_with(df[name], value)) is not None:
-                raise ActionError(
-                    f"'{p.value}' has too many decimal places for the values of column '{name}' (e.g. {example}): "
-                    f"an exact decimal holds {_DECIMAL_DIGITS} digits, decimal places included"
-                )
-            # the type that whole numbers get with the value must keep them all, and the value (as Replace)
-            if dtype.is_integer() and (problem := dtypes.whole_number_problem(df[name], value, _plain(p.value, typed))):
-                raise ActionError(f"'{p.value}' doesn't fit column '{name}': {problem}")
-            if isinstance(value, Decimal) and isinstance(dtype, pl.Decimal):  # Polars would make it a decimal(38, …)
-                target = _decimal_type_with(dtype, value)
+            if isinstance(dtype, pl.Decimal):  # the type that it gives the column (Polars would make it a decimal(38, …)),
+                # if the value and the column's values fit it (as Replace): NaN (Polars would make the column decimal numbers),
+                # too many digits
+                if (problem := dtypes.decimal_problem(df[name], value, p.value, name)) is not None:
+                    raise ActionError(problem)
+                target = dtypes.decimal_type_with(dtype, value)
+                if (exact := dtypes.decimal_on_scale(value, dtype.scale)) is not None:
+                    value = exact  # zeros beyond the column's decimal places cut nothing: 0e-39 is 0, 1,5000 is 1.50
                 widened = column if target == dtype else column.cast(target)
                 updates.append(widened.fill_null(pl.lit(value, dtype=target)).alias(name))
                 continue
+            # the type that whole numbers get with the value must keep them all, and the value (as Replace)
+            if dtype.is_integer() and (problem := dtypes.whole_number_problem(df[name], value, _plain(p.value, typed))):
+                raise ActionError(f"'{p.value}' doesn't fit column '{name}': {problem}")
             updates.append(column.fill_null(_for_polars(value, dtype)).alias(name))
         else:
             updates.append(column.fill_null(strategy="forward" if p.method == "down" else "backward").alias(name))
@@ -322,7 +312,7 @@ def _condition(
         items = _items(c.value)
         values = [i.lower() if text_column and not case_sensitive else _typed(i, dtype, c.column, typed) for i in items]
         if isinstance(dtype, pl.Decimal):  # values the column can't hold aren't in it
-            values = [v for v in (_on_scale(v, dtype.scale) for v in values) if v is not None]
+            values = [v for v in (dtypes.decimal_on_scale(v, dtype.scale) for v in values) if v is not None]
         elif dtype.is_integer():  # the same for whole numbers: not 1,5, and 300 not for an Int8
             low, high = _limits(dtype)
             values = [v for v in values if isinstance(v, int) and low <= v <= high]
@@ -555,43 +545,6 @@ def _whole_comparison(column: pl.Expr, op: str, value: Decimal, dtype: pl.DataTy
         answer = {"=": False, "!=": True, ">": not below, ">=": not below, "<": below, "<=": below}[op]
         return pl.when(column.is_not_null()).then(pl.lit(answer))
     return _COMPARE[op](column, pl.lit(floor, dtype=dtype))
-
-
-def _on_scale(value: Any, scale: int) -> Decimal | None:
-    """A typed value with the decimal places of an exact decimal column, or None when no value of
-    such a column equals it."""
-    if not isinstance(value, Decimal) or value.copy_abs() >= Decimal(1).scaleb(_DECIMAL_DIGITS - scale):
-        return None
-    exact = value.quantize(Decimal(1).scaleb(-scale), context=_CONTEXT)
-    return exact if exact == value else None
-
-
-def _fits_decimal(value: Decimal, scale: int) -> bool:
-    """Whether a column of exact decimals with ``scale`` decimal places can take ``value``, with
-    more decimal places if it needs them."""
-    places = max(scale, -value.as_tuple().exponent)
-    return places <= _DECIMAL_DIGITS and value.copy_abs() < Decimal(1).scaleb(_DECIMAL_DIGITS - places)
-
-
-def _decimal_type_with(dtype: pl.DataType, value: Decimal) -> pl.DataType:
-    """The type of an exact decimal column (``dtype``) that is filled with ``value``: its own, or with
-    the decimal places and the digits before the point that the value needs too, at most 38 digits
-    (``_fits_decimal`` and ``_too_long_with`` say whether the value and the column's values fit). A
-    filled column of Polars has 38 digits: a database export would make a column of them, and SQLite
-    one of text."""
-    _, digits, exponent = value.as_tuple()
-    places = max(dtype.scale, -exponent)
-    whole = max((dtype.precision or _DECIMAL_DIGITS) - dtype.scale, len(digits) + exponent)
-    return pl.Decimal(min(whole + places, _DECIMAL_DIGITS), places)
-
-
-def _too_long_with(values: pl.Series, value: Decimal) -> Decimal | None:
-    """A value of the exact decimals ``values`` that doesn't fit when the column gets the decimal
-    places of ``value`` too (123.45 with 37 decimal places has 40 digits), or None."""
-    places = max(values.dtype.scale, -value.as_tuple().exponent)
-    extremes = [v for v in (values.min(), values.max()) if v is not None]
-    longest = max(extremes, key=Decimal.copy_abs, default=None)  # exact: abs() rounds to 28 digits (38 nines to 1E+38)
-    return longest if longest is not None and longest.copy_abs() >= Decimal(1).scaleb(_DECIMAL_DIGITS - places) else None
 
 
 def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None) -> Any:
