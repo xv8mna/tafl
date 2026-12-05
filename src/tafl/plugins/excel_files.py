@@ -461,12 +461,12 @@ def export_excel(df, p, ctx):
 def _formats_twice(rows) -> list[str]:
     """A column in several rows of the formats for single columns with different formats (a project
     file can have them): which one is meant is not clear, so the export stops; before, the last row
-    counted. The same format in several rows counts once; a row without a format is left out, as the
-    export leaves it out."""
+    counted. The same format in several rows counts once; a row without a format (or with spaces
+    only) is left out, as the export leaves it out."""
     formats: dict[str, dict[str, list[int]]] = {}  # column -> format -> its rows
     for number, row in enumerate(rows if isinstance(rows, list) else [], start=1):
         column, written = row.get("column"), row.get("format")
-        if isinstance(column, str) and column and isinstance(written, str) and written:
+        if isinstance(column, str) and column and isinstance(written, str) and written.strip():
             formats.setdefault(column, {}).setdefault(written, []).append(number)
     problems = []
     for column, found in formats.items():

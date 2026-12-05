@@ -83,7 +83,8 @@ def formats(*rows):
 def test_a_column_with_two_formats_stops_the_export(registry, act, tmp_path):
     """A project file can give a column several rows of Formats for single columns: the last row
     counted, without a word. Different formats stop the export now, before it writes; the same
-    format twice counts once, and a row without a format is left out, as before."""
+    format twice counts once, and a row without a format (or with spaces only) is left out, as
+    before."""
     df = pl.DataFrame({"Rate": [0.19], "Qty": [3]})
     path = tmp_path / "out.xlsx"
     action = registry.actions["excel.export"]
@@ -97,7 +98,7 @@ def test_a_column_with_two_formats_stops_the_export(registry, act, tmp_path):
     with pytest.raises(ActionError, match="^" + re.escape("\n".join(problems)) + "$"):
         act("excel.export", df, params, StubContext(mode="run"))
     assert not path.exists()
-    same = {"file": str(path), "column_formats": formats(("Rate", "0%"), ("Qty", ""), ("Rate", "0%"), ("Qty", "0.0"))}
+    same = {"file": str(path), "column_formats": formats(("Rate", "0%"), ("Qty", ""), ("Rate", "0%"), ("Qty", "0.0"), ("Rate", "  "))}
     assert action.check(action.resolve(same), ValidationContext(columns=df.columns)) == []
     act("excel.export", df, same, StubContext(mode="run"))
     cells = openpyxl.load_workbook(path)["Sheet1"]
@@ -424,6 +425,35 @@ def test_write_frame_writes_dates_as_the_export_does(tmp_path, date_1904):
         "yyyy-mm-dd",
     ]
     assert [sheets["Early"][f"A{row}"].value for row in range(2, 9)] == _EARLY[:7]  # openpyxl counts as Excel does
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        pytest.param(pl.Datetime, "dd.mm.yyyy hh:mm", id="kind"),
+        pytest.param(pl.Datetime("ms"), "dd.mm.yyyy hh:mm", id="unit"),  # the type of the columns, with its unit
+        pytest.param(pl.Datetime("us"), "yyyy-mm-dd hh:mm:ss", id="other unit"),  # Polars' own format for both
+        pytest.param((pl.Datetime, pl.Date), "dd.mm.yyyy hh:mm", id="group"),
+        pytest.param(frozenset({pl.Datetime, pl.Duration}), "dd.mm.yyyy hh:mm", id="frozenset"),
+    ],
+)
+def test_write_frame_gives_day_numbers_the_format_of_the_other_date_times(tmp_path, key, expected):
+    """A column of date-times before 1900-03-01, written as Excel's day numbers, gets the format
+    that a plugin's ``dtype_formats`` gives the other date-times, whatever kind of key has it.
+    Before, only a key equal to pl.Datetime counted: with a group of types, the day numbers got
+    Polars' own format and the other date-times the plugin's."""
+    path = tmp_path / "book.xlsx"
+    frame = pl.DataFrame(
+        {
+            "Early": pl.Series([dt.datetime(1900, 1, 1, 8)], dtype=pl.Datetime("ms")),
+            "Later": pl.Series([dt.datetime(2025, 1, 1, 8)], dtype=pl.Datetime("ms")),
+        }
+    )
+    with xlsxwriter.Workbook(str(path)) as book:
+        xlsx.write_frame(frame, book, "S", dtype_formats={key: "dd.mm.yyyy hh:mm"})
+    cells = openpyxl.load_workbook(path)["S"]
+    assert cells["A2"].value == dt.datetime(1900, 1, 1, 8)  # openpyxl counts as Excel does
+    assert [cells["A2"].number_format, cells["B2"].number_format] == [expected, expected]
 
 
 def test_a_row_without_a_format_leaves_a_day_number_column_the_steps_format(act, tmp_path):

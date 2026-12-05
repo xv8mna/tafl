@@ -119,6 +119,7 @@ def write_frame(
     the first day as other days or as numbers before it, a date-time after the last moment beyond
     it, and the year 10000 and a time zone stopped with the words of Python and xlsxwriter."""
     names = table_names(frame.columns)
+    schema = frame.schema
     frame, day_numbers = excel_dates(frame, book.date_1904)
     target = book.add_worksheet(sheet)
     target.xls_strmax = RICH_TEXT  # the texts are cut before (see RICH_TEXT)
@@ -127,8 +128,8 @@ def write_frame(
         return
     headers = dict(zip(frame.columns, names))  # add_table writes these without the handler
     given = options.get("dtype_formats") or {}
-    moments = next((code for dtype, code in given.items() if dtype == pl.Datetime), _DATETIME_FORMAT)
-    formats = dict.fromkeys(day_numbers, moments) | (column_formats or {})  # a column's own format wins
+    moments = {name: _datetime_format(given, _local_type(schema[name])) for name in day_numbers}
+    formats = moments | (column_formats or {})  # a column's own format wins
     formats = {headers.get(column, column): code for column, code in formats.items()}
     frame.rename(headers).write_excel(workbook=book, worksheet=target, column_formats=formats, **options)
     if not target.tables:  # e.g. a table name that Excel doesn't allow, from a plugin's options
@@ -138,6 +139,26 @@ def write_frame(
     for table in target.tables:  # its list of columns needs the names themselves, in the form of a cell's text
         for column, name in zip(table["columns"], names):
             column["name"] = escaped(name).replace("\t", "_x0009_")  # an XML reader makes a space of a tab here
+
+
+def _datetime_format(given: dict, dtype: pl.DataType) -> str:
+    """The format that ``DataFrame.write_excel`` gives a column of date-times of ``dtype`` with the
+    option ``dtype_formats`` (``given``), as it reads that: a group of types (a tuple or a
+    frozenset) counts for each of them, and a type with its unit, such as pl.Datetime("ms"), wins
+    over pl.Datetime; Polars' own format without one."""
+    formats = dict(given)
+    for key in list(formats):
+        if isinstance(key, (tuple, frozenset)):
+            formats.update(dict.fromkeys(key, formats.pop(key)))
+    return formats.get(dtype, formats.get(pl.Datetime, _DATETIME_FORMAT))
+
+
+def _local_type(dtype: pl.Datetime) -> pl.Datetime:
+    """The type of a column of date-times as ``excel_dates`` gives it to Polars: local times,
+    in microseconds for nanoseconds with a time zone."""
+    if not dtype.time_zone:
+        return dtype
+    return pl.Datetime("us" if dtype.time_unit == "ns" else dtype.time_unit)
 
 
 # The days that an Excel file holds: from 1900-01-01, or from 1904-01-01 in a workbook of the 1904
