@@ -220,7 +220,9 @@ def _with_texts(df: pl.DataFrame, names: list[str], schema: pl.Schema, step: str
     return df.with_columns(texts) if texts else df
 
 
-_A_VALUE = {"integer": "an integer", "number": "a number", "date": "a date", "date-time": "a date-time", "true/false": "true or false"}
+# a column of whole numbers takes every number that a type holds (1,5 makes it decimal numbers, 1e400 stops the step): a
+# text that makes it text is no number
+_A_VALUE = {"integer": "a number", "number": "a number", "date": "a date", "date-time": "a date-time", "true/false": "true or false"}
 
 
 def _made_text(name: str, dtype: pl.DataType, pairs, misfits: dict | None = None, read: dict | None = None) -> str | None:

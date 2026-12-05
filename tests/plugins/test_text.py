@@ -129,12 +129,14 @@ def test_only_a_regular_expression_has_groups(act):
 
 
 def test_replace_in_number_columns(act):
+    """A text that is no number makes a column of whole numbers text. Before, the warning said that it
+    "isn't an integer"."""
     df = pl.DataFrame({"n": [0, 1, None]})
     assert replace(act, df, ["n"], [("0", "100"), ("", "-1")])["n"].to_list() == [100, 1, -1]
     ctx = StubContext()
     out = replace(act, df, ["n"], [("0", "zero")], ctx)
     assert out["n"].to_list() == ["zero", "1", None]
-    assert ctx.warnings == ["'n' was converted to text because 'zero' isn't an integer"]
+    assert ctx.warnings == ["'n' was converted to text because 'zero' isn't a number"]
 
 
 KEEPS = "'v' was converted to text: Replace keeps the type only of numbers, dates, date-times and true/false values"
@@ -779,7 +781,7 @@ def test_replace_reads_whole_numbers_beyond_2_63_by_the_column_s_type(act):
     assert out.schema == df.schema and out["u"].to_list() == [1, 7, None] and not ctx.warnings
     ctx = StubContext()  # a text that is no number still makes the column text, and names itself
     assert replace(act, df, ["u"], [(str(top), "7"), ("x", "2")], ctx, match="whole")["u"].dtype == pl.String
-    assert ctx.warnings == ["'u' was converted to text because 'x' isn't an integer"]
+    assert ctx.warnings == ["'u' was converted to text because 'x' isn't a number"]
 
 
 @pytest.mark.parametrize("dtype", [pl.Int64, pl.UInt64, pl.Int128, pl.UInt8])

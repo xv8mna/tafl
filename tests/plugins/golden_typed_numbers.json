@@ -5649,6 +5649,54 @@
 "infinity": {
 "find": "Int64 ",
 "new": "stop: Replace with: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993 would become 9007199254740992)"
+},
+"--3": {
+"find": "String  | 'V' was converted to text because '--3' isn't a number",
+"new": "String 2='--3' | 'V' was converted to text because '--3' isn't a number"
+},
+"+-3": {
+"find": "String  | 'V' was converted to text because '+-3' isn't a number",
+"new": "String 2='+-3' | 'V' was converted to text because '+-3' isn't a number"
+},
+"\u20ac": {
+"find": "String  | 'V' was converted to text because '\u20ac' isn't a number",
+"new": "String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't a number"
+},
+"-": {
+"find": "String  | 'V' was converted to text because '-' isn't a number",
+"new": "String 2='-' | 'V' was converted to text because '-' isn't a number"
+},
+"x": {
+"find": "String  | 'V' was converted to text because 'x' isn't a number",
+"new": "String 2='x' | 'V' was converted to text because 'x' isn't a number"
+},
+"1x": {
+"find": "String  | 'V' was converted to text because '1x' isn't a number",
+"new": "String 2='1x' | 'V' was converted to text because '1x' isn't a number"
+},
+"1,2,3": {
+"find": "String  | 'V' was converted to text because '1,2,3' isn't a number",
+"new": "String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't a number"
+},
+"1.2.3": {
+"find": "String  | 'V' was converted to text because '1.2.3' isn't a number",
+"new": "String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't a number"
+},
+"1_000": {
+"find": "String  | 'V' was converted to text because '1_000' isn't a number",
+"new": "String 2='1_000' | 'V' was converted to text because '1_000' isn't a number"
+},
+"\u0661\u0662\u0663": {
+"find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+},
+"0x10": {
+"find": "String  | 'V' was converted to text because '0x10' isn't a number",
+"new": "String 2='0x10' | 'V' was converted to text because '0x10' isn't a number"
+},
+"1\n000": {
+"find": "String  | 'V' was converted to text because '1\n000' isn't a number",
+"new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
 }
 },
 "UInt8": {
@@ -5911,6 +5959,54 @@
 "infinity": {
 "find": "UInt8 ",
 "new": "Float64 1=0.0 2=inf 3=7.0 4=200.0 5=255.0"
+},
+"--3": {
+"find": "String  | 'V' was converted to text because '--3' isn't a number",
+"new": "String 2='--3' | 'V' was converted to text because '--3' isn't a number"
+},
+"+-3": {
+"find": "String  | 'V' was converted to text because '+-3' isn't a number",
+"new": "String 2='+-3' | 'V' was converted to text because '+-3' isn't a number"
+},
+"\u20ac": {
+"find": "String  | 'V' was converted to text because '\u20ac' isn't a number",
+"new": "String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't a number"
+},
+"-": {
+"find": "String  | 'V' was converted to text because '-' isn't a number",
+"new": "String 2='-' | 'V' was converted to text because '-' isn't a number"
+},
+"x": {
+"find": "String  | 'V' was converted to text because 'x' isn't a number",
+"new": "String 2='x' | 'V' was converted to text because 'x' isn't a number"
+},
+"1x": {
+"find": "String  | 'V' was converted to text because '1x' isn't a number",
+"new": "String 2='1x' | 'V' was converted to text because '1x' isn't a number"
+},
+"1,2,3": {
+"find": "String  | 'V' was converted to text because '1,2,3' isn't a number",
+"new": "String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't a number"
+},
+"1.2.3": {
+"find": "String  | 'V' was converted to text because '1.2.3' isn't a number",
+"new": "String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't a number"
+},
+"1_000": {
+"find": "String  | 'V' was converted to text because '1_000' isn't a number",
+"new": "String 2='1_000' | 'V' was converted to text because '1_000' isn't a number"
+},
+"\u0661\u0662\u0663": {
+"find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+},
+"0x10": {
+"find": "String  | 'V' was converted to text because '0x10' isn't a number",
+"new": "String 2='0x10' | 'V' was converted to text because '0x10' isn't a number"
+},
+"1\n000": {
+"find": "String  | 'V' was converted to text because '1\n000' isn't a number",
+"new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
 }
 },
 "UInt64": {
@@ -6135,6 +6231,54 @@
 "infinity": {
 "find": "UInt64 ",
 "new": "stop: Replace with: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9223372036854775807 would become 9223372036854775808)"
+},
+"--3": {
+"find": "String  | 'V' was converted to text because '--3' isn't a number",
+"new": "String 2='--3' | 'V' was converted to text because '--3' isn't a number"
+},
+"+-3": {
+"find": "String  | 'V' was converted to text because '+-3' isn't a number",
+"new": "String 2='+-3' | 'V' was converted to text because '+-3' isn't a number"
+},
+"\u20ac": {
+"find": "String  | 'V' was converted to text because '\u20ac' isn't a number",
+"new": "String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't a number"
+},
+"-": {
+"find": "String  | 'V' was converted to text because '-' isn't a number",
+"new": "String 2='-' | 'V' was converted to text because '-' isn't a number"
+},
+"x": {
+"find": "String  | 'V' was converted to text because 'x' isn't a number",
+"new": "String 2='x' | 'V' was converted to text because 'x' isn't a number"
+},
+"1x": {
+"find": "String  | 'V' was converted to text because '1x' isn't a number",
+"new": "String 2='1x' | 'V' was converted to text because '1x' isn't a number"
+},
+"1,2,3": {
+"find": "String  | 'V' was converted to text because '1,2,3' isn't a number",
+"new": "String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't a number"
+},
+"1.2.3": {
+"find": "String  | 'V' was converted to text because '1.2.3' isn't a number",
+"new": "String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't a number"
+},
+"1_000": {
+"find": "String  | 'V' was converted to text because '1_000' isn't a number",
+"new": "String 2='1_000' | 'V' was converted to text because '1_000' isn't a number"
+},
+"\u0661\u0662\u0663": {
+"find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+},
+"0x10": {
+"find": "String  | 'V' was converted to text because '0x10' isn't a number",
+"new": "String 2='0x10' | 'V' was converted to text because '0x10' isn't a number"
+},
+"1\n000": {
+"find": "String  | 'V' was converted to text because '1\n000' isn't a number",
+"new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
 }
 },
 "Int128": {
@@ -6337,6 +6481,54 @@
 "infinity": {
 "find": "Int128 ",
 "new": "stop: Replace with: 'infinity' doesn't fit column 'V': with it the column holds decimal numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 18446744073709551615 would become 18446744073709551616)"
+},
+"--3": {
+"find": "String  | 'V' was converted to text because '--3' isn't a number",
+"new": "String 2='--3' | 'V' was converted to text because '--3' isn't a number"
+},
+"+-3": {
+"find": "String  | 'V' was converted to text because '+-3' isn't a number",
+"new": "String 2='+-3' | 'V' was converted to text because '+-3' isn't a number"
+},
+"\u20ac": {
+"find": "String  | 'V' was converted to text because '\u20ac' isn't a number",
+"new": "String 2='\u20ac' | 'V' was converted to text because '\u20ac' isn't a number"
+},
+"-": {
+"find": "String  | 'V' was converted to text because '-' isn't a number",
+"new": "String 2='-' | 'V' was converted to text because '-' isn't a number"
+},
+"x": {
+"find": "String  | 'V' was converted to text because 'x' isn't a number",
+"new": "String 2='x' | 'V' was converted to text because 'x' isn't a number"
+},
+"1x": {
+"find": "String  | 'V' was converted to text because '1x' isn't a number",
+"new": "String 2='1x' | 'V' was converted to text because '1x' isn't a number"
+},
+"1,2,3": {
+"find": "String  | 'V' was converted to text because '1,2,3' isn't a number",
+"new": "String 2='1,2,3' | 'V' was converted to text because '1,2,3' isn't a number"
+},
+"1.2.3": {
+"find": "String  | 'V' was converted to text because '1.2.3' isn't a number",
+"new": "String 2='1.2.3' | 'V' was converted to text because '1.2.3' isn't a number"
+},
+"1_000": {
+"find": "String  | 'V' was converted to text because '1_000' isn't a number",
+"new": "String 2='1_000' | 'V' was converted to text because '1_000' isn't a number"
+},
+"\u0661\u0662\u0663": {
+"find": "String  | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number",
+"new": "String 2='\u0661\u0662\u0663' | 'V' was converted to text because '\u0661\u0662\u0663' isn't a number"
+},
+"0x10": {
+"find": "String  | 'V' was converted to text because '0x10' isn't a number",
+"new": "String 2='0x10' | 'V' was converted to text because '0x10' isn't a number"
+},
+"1\n000": {
+"find": "String  | 'V' was converted to text because '1\n000' isn't a number",
+"new": "String 2='1\\n000' | 'V' was converted to text because '1\n000' isn't a number"
 }
 },
 "Float64": {

@@ -23,7 +23,8 @@ digits) finds no cell as a Find, as in Filter rows; as a Replace with it gives t
 that Fill empty values gives it with that number (decimal numbers; more decimal places or digits),
 or stops the step with the message of Fill. Before, the column became text, with a warning. And 1_000
 or digits of other scripts are no number in a column of exact decimals either, as in all other
-columns (before, Replace there read them as Python does).
+columns (before, Replace there read them as Python does). A text that is no number makes a column
+of whole numbers text with the warning that it "isn't a number" (before: "isn't an integer").
 
 For a planned change of other results, set the environment variable TAFL_UPDATE_GOLDEN=1 and run
 this file: it writes the current results into the file, with no changes."""
