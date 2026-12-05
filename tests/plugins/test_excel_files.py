@@ -798,3 +798,124 @@ def test_date_times_beyond_the_year_9999_make_their_column_text(act, tmp_path):
     assert ctx.warnings == [
         "At becomes text: its date-times are outside the years 1 to 9999 that Tafl takes in, e.g. '10000-01-01 12:00:00'"
     ]
+
+
+def _day_numbers_book(path: Path, columns: dict[str, list], fmt: str = "dd.mm.yyyy", date_1904: bool = False, title: bool = False):
+    """A workbook with the columns' values as Excel's day numbers with the format ``fmt`` (a text
+    stays text), below a title and an empty row with ``title``."""
+    book = xlsxwriter.Workbook(str(path), {"date_1904": date_1904})
+    date = book.add_format({"num_format": fmt})
+    sheet = book.add_worksheet("S")
+    top = 2 if title else 0
+    if title:
+        sheet.write_string(0, 0, "A title")
+    for column, (name, values) in enumerate(columns.items()):
+        sheet.write_string(top, column, name)
+        for row, value in enumerate(values, start=top + 1):
+            if isinstance(value, str):
+                sheet.write_string(row, column, value)
+            elif value is not None:
+                sheet.write_number(row, column, value, date)
+    book.close()
+    return path
+
+
+def _day_60_message(column: str, row: int, file: str = "days.xlsx") -> str:
+    return (
+        f"Sheet 'S' of {file}, column '{column}': the date 1900-02-29, first in row {row}, doesn't exist (1900 was no leap "
+        "year), although Excel counts it as its day 60. Correct the date in the workbook"
+    )
+
+
+@pytest.mark.parametrize(
+    ("values", "row"),
+    [
+        ([58, 60, 61, 60], 3),  # the first one: 1900-02-28 in row 3 (row 1 holds the column names)
+        ([60.5, 59], 2),  # a date-time on that day
+        ([59, 60.99998842592], 3),  # its last second
+        ([None, 59, 60], 4),
+    ],
+)
+def test_excels_day_60_stops_the_import(act, tmp_path, values, row):
+    """Excel's day 60 is 1900-02-29, a day that doesn't exist: it came in as 1900-02-28, as day 59,
+    without a message. Now the import stops and names the column and the first row."""
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"n": [1] * len(values), "When": values}, "dd.mm.yyyy hh:mm:ss")
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path)})
+    assert str(raised.value) == _day_60_message("When", row)
+
+
+def test_the_days_around_excels_day_60_come_in(act, tmp_path):
+    """Day 59 is 1900-02-28 (also its last second), day 61 1900-03-01; a column without a value on
+    1900-02-28 is not read again."""
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"When": [1, 59, 59.99998842592, 61, 61.5]}, "dd.mm.yyyy hh:mm:ss")
+    df = act("excel.import", None, {"file": str(path)})
+    assert df["When"].to_list() == [
+        dt.datetime(1900, 1, 1),
+        dt.datetime(1900, 2, 28),
+        dt.datetime(1900, 2, 28, 23, 59, 59),
+        dt.datetime(1900, 3, 1),
+        dt.datetime(1900, 3, 1, 12),
+    ]
+
+
+def test_excels_day_60_counts_the_rows_of_the_sheet(act, tmp_path):
+    """Below a title, with the column names in row 3; with no header row, from row 1."""
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"When": [59, 61, 60]}, title=True)
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path), "header_row": 3})
+    assert str(raised.value) == _day_60_message("When", 6)
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path), "header_row": 0})
+    assert str(raised.value) == _day_60_message("Column 1", 6)  # text: the title and the column name are in it
+
+
+def test_excels_day_60_in_a_column_of_several_kinds_of_cells(act, tmp_path):
+    """Such a column becomes text, with the date 1900-02-28 00:00:00 for day 60: it stops too. The
+    text 1900-02-28 itself is no day 60."""
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"Note": ["1900-02-28 00:00:00", 59, "x"], "Mixed": ["x", 59, 60]})
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path)})
+    assert str(raised.value) == _day_60_message("Mixed", 4)
+    path = _day_numbers_book(tmp_path / "text.xlsx", {"Note": ["1900-02-28 00:00:00", 59, "x"]})
+    df = act("excel.import", None, {"file": str(path)})
+    assert df["Note"].to_list() == ["1900-02-28 00:00:00", "1900-02-28 00:00:00", "x"]
+
+
+def test_excels_day_60_names_the_first_column_of_the_sheet_with_it(act, tmp_path):
+    """The columns are read again together: the first one in the sheet's order is named, a column of
+    texts before one of dates too; a column without name and values before it changes nothing."""
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"Note": ["x", 60], "When": [60, 59]})
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path)})
+    assert str(raised.value) == _day_60_message("Note", 3)
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"n": ["a", "b"], "": [None, None], "When": [59, 60]})
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path)})
+    assert str(raised.value) == _day_60_message("When", 3)
+
+
+def test_columns_on_1900_02_28_without_day_60_come_in(act, tmp_path):
+    """Several columns with day 59 (1900-02-28) are read again together and come in as they are."""
+    columns = {f"c{k}": [59, 61] if k % 2 else ["x", 59] for k in range(6)}
+    df = act("excel.import", None, {"file": str(_day_numbers_book(tmp_path / "days.xlsx", columns))})
+    assert df["c1"].to_list() == [dt.date(1900, 2, 28), dt.date(1900, 3, 1)]
+    assert df["c4"].to_list() == ["x", "1900-02-28 00:00:00"]
+
+
+def test_day_60_of_a_workbook_of_the_1904_date_system_is_a_day_as_others(act, tmp_path):
+    """There, the day numbers count from 1904-01-01: 60 is 1904-03-01."""
+    path = _day_numbers_book(tmp_path / "mac.xlsx", {"When": [0, 60]}, date_1904=True)
+    df = act("excel.import", None, {"file": str(path)})
+    assert df["When"].to_list() == [dt.date(1904, 1, 1), dt.date(1904, 3, 1)]
+
+
+def test_excels_day_60_names_the_sheet_and_the_file(act, tmp_path):
+    """Of all sheets of all files of a folder: the first one with day 60."""
+    folder = tmp_path / "in"
+    folder.mkdir()
+    _day_numbers_book(folder / "a.xlsx", {"When": [59, 61]})
+    _day_numbers_book(folder / "b.xlsx", {"When": [61, 60]})
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"source": "folder", "folder": str(folder), "sheets": "all"})
+    assert str(raised.value) == _day_60_message("When", 3, "b.xlsx")

@@ -219,6 +219,7 @@ def _read_sheet(reader, sheet: str, p, path: Path, warn) -> pl.DataFrame:
             whitespace_as_null=not exact,
         )
         out = loaded.to_polars()
+        places = [info.absolute_index for info in loaded.selected_columns]  # each column's place in the sheet
     except Exception as e:
         raise ActionError(f"Could not read sheet '{sheet}' of {path.name}: {e}") from None
     if not out.width and p.header_row > 1:
@@ -231,11 +232,58 @@ def _read_sheet(reader, sheet: str, p, path: Path, warn) -> pl.DataFrame:
         for index, name in enumerate(out.columns)
     ]
     names = [f"Column {i}" if gen else name.strip() for i, (name, gen) in enumerate(zip(out.columns, generated), 1)]
-    out = out.rename(dict(zip(out.columns, unique_names(names))))
+    names = unique_names(names)
+    out = out.rename(dict(zip(out.columns, names)))
     out = out.drop([name for name, gen in zip(out.columns, generated) if gen and out[name].null_count() == out.height])
+    _check_day_60(reader, sheet, p, path, out, dict(zip(names, places)), exact)  # before empty rows go: rows as in the sheet
     if out.width and not exact:
         out = out.filter(~pl.all_horizontal(pl.all().is_null()))
     return out.with_columns([_time_only(dtypes.normalize(out[c])) for c in out.columns])
+
+
+# Excel's day 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), but Excel counts it:
+# fastexcel gives it as 1900-02-28, as day 59, and a cell of it in a column of several kinds of cells as
+# the text 1900-02-28 00:00:00. Read as a duration, a cell gives its day number itself (60 days).
+_FEBRUARY_28 = (dt.datetime(1900, 2, 28), dt.datetime(1900, 3, 1))
+_DAY_60 = (dt.timedelta(days=60), dt.timedelta(days=61))
+
+
+def _check_day_60(reader, sheet: str, p, path: Path, out: pl.DataFrame, places: dict[str, int], exact: bool) -> None:
+    """Stops at a cell on Excel's day 60 (see ``_DAY_60``), so that it is corrected in the workbook:
+    before, it came in as 1900-02-28 without a message. Only the columns with a value on 1900-02-28
+    are read again, together, as Excel's day numbers. ``places``: each column's place in the sheet,
+    as fastexcel counts it. (A column with durations and other cells can't be read: no duration
+    of 60 days is taken for a date here.)"""
+    found = out.select(  # selectors: an expression for each column took 0.4 s for 4,000 columns
+        cs.datetime().is_between(*_FEBRUARY_28, closed="left").any(),
+        cs.string().str.starts_with("1900-02-28").any(),
+    )
+    maybe = [name for name, hit in zip(found.columns, found.row(0) if found.width else ()) if hit]
+    if not maybe:
+        return
+    try:
+        loaded = reader.load_sheet(
+            sheet,
+            header_row=p.header_row - 1 if p.header_row > 0 else None,
+            schema_sample_rows=None,
+            dtype_coercion="coerce",
+            whitespace_as_null=not exact,
+            use_columns=[places[name] for name in maybe],
+            dtypes=dict.fromkeys((places[name] for name in maybe), "duration"),
+        )
+        days = loaded.to_polars()
+        read = [info.absolute_index for info in loaded.selected_columns]
+    except Exception as e:
+        raise ActionError(f"Could not read sheet '{sheet}' of {path.name}: {e}") from None
+    names = {places[name]: name for name in maybe}
+    for place, values in sorted(zip(read, days.iter_columns()), key=lambda pair: pair[0]):  # in the sheet's order
+        rows = values.is_between(*_DAY_60, closed="left").arg_true()
+        if rows.len():
+            raise ActionError(
+                f"Sheet '{sheet}' of {path.name}, column '{names[place]}': the date 1900-02-29, first in row "
+                f"{p.header_row + 1 + rows[0]}, doesn't exist (1900 was no leap year), although Excel counts it as its "
+                "day 60. Correct the date in the workbook"
+            )
 
 
 def _far_dates_as_text(data: pl.DataFrame, warn) -> pl.DataFrame:
