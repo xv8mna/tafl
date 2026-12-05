@@ -113,12 +113,28 @@ def test_the_longest_cell_that_looks_like_rich_text_reads_back_exactly(registry,
 
 
 def test_a_cell_of_characters_of_two_utf16_units_reads_back_exactly(registry, tmp_path):
-    """32,767 characters fit, also where each one is two units of UTF-16 (xlsxwriter would cut
-    there by itself, at 32,767 units)."""
-    emoji = "\U0001f600" * 32_767
-    frame = text_frame({"Text": [emoji, "x"]})
+    """32,767 characters fit as Excel counts them, in units of UTF-16: here 16,383 emoji (two units
+    each) and one more character."""
+    fits = "\U0001f600" * 16_383 + "x"
+    frame = text_frame({"Text": [fits, "x"]})
     assert format_problem(frame, ".xlsx") is None
     assert_frame_equal(read_back(registry, frame, tmp_path, ".xlsx"), frame)
+
+
+@pytest.mark.parametrize("text", ["\U0001f600" * 16_384, "x" * 32_766 + "\U0001f600"], ids=["emoji", "one at the end"])
+def test_a_cell_of_more_than_32767_units_of_utf16_is_too_long_for_excel(tmp_path, text):
+    """Excel counts a character beyond U+FFFF, such as an emoji, as two: these are 32,768. Before,
+    such a text was written whole, and so was a column's name."""
+    one = (
+        "1 cell has more than 32,767 characters (an emoji counts as two), the most an Excel cell holds. "
+        "Choose CSV, TXT or Parquet."
+    )
+    frame = text_frame({"Text": [text, None]})
+    assert format_problem(frame, ".xlsx") == one
+    assert format_problem(text_frame({text: ["x"]}), ".xlsx") == one
+    with pytest.raises(ActionError, match="^1 cell has more than"):
+        write_file(frame, tmp_path / "a.xlsx", ".xlsx")
+    assert not (tmp_path / "a.xlsx").exists()
 
 
 def test_a_column_name_like_a_generated_one_stays(registry, tmp_path):
@@ -584,11 +600,11 @@ def test_cells_too_long_for_excel(tmp_path):
     frame = text_frame({"a": [fits, None]})
     assert format_problem(frame, ".xlsx") is None
     frame = text_frame({"a": [long, None], "b": [fits, fits]})
-    one = "1 cell has more than 32,767 characters, the most an Excel cell holds. Choose CSV, TXT or Parquet."
+    one = "1 cell has more than 32,767 characters (an emoji counts as two), the most an Excel cell holds. Choose CSV, TXT or Parquet."
     assert format_problem(frame, ".xlsx") == one
     frame = text_frame({"a": [long, long], "b": [long, None]})
     assert format_problem(frame, ".xlsx") == (
-        "3 cells have more than 32,767 characters, the most an Excel cell holds. Choose CSV, TXT or Parquet."
+        "3 cells have more than 32,767 characters (an emoji counts as two), the most an Excel cell holds. Choose CSV, TXT or Parquet."
     )
     assert format_problem(text_frame({long: ["x"]}), ".xlsx") == one
     with pytest.raises(ActionError) as error:  # nothing cuts a text without saying so

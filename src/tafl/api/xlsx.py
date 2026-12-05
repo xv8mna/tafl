@@ -52,10 +52,10 @@ from .errors import ActionError
 from .files import _scratch_folder, read_error, replace_file
 from .names import col
 
-MAX_TEXT = 32_767  # characters in a cell
+MAX_TEXT = 32_767  # characters in a cell, as Excel counts them: an emoji is two (see text_units)
 # What xlsxwriter may get for a cell: more than any text that Tafl writes, which it cuts to
-# MAX_TEXT characters before, with a warning. xlsxwriter would cut such a text again, without a
-# message: it counts a character beyond U+FFFF, such as an emoji, as two.
+# MAX_TEXT units of UTF-16 before (see cut_text), with a warning. So xlsxwriter's own check, which
+# would cut without a message, needn't count again.
 RICH_TEXT = 1 << 20
 BOOK_OPTIONS = {"strings_to_formulas": False, "strings_to_urls": False, "nan_inf_to_errors": True}
 
@@ -107,8 +107,8 @@ def write_frame(
     a text like http://... (or an empty cell, when the sheet has too many links or the address is
     too long), and when xlsxwriter can't make the table it writes no cells, with only a Python
     warning. Here each text and each column name is a string, exactly as it is, cut to
-    ``MAX_TEXT`` characters, so no address is clickable, and a table that can't be made is an
-    ActionError (see ``table_names``).
+    ``MAX_TEXT`` characters as Excel counts them (see ``cut_text``), so no address is clickable,
+    and a table that can't be made is an ActionError (see ``table_names``).
 
     Dates and date-times are written as an Excel file of the workbook's date system holds them
     (see ``excel_dates``): one outside its days is an ActionError before the sheet is added, and
@@ -293,16 +293,17 @@ def _dates_beyond_excel(df: pl.DataFrame, date_1904: bool) -> list[tuple[str, pl
 
 def table_names(columns: list[str]) -> list[str]:
     """The names of an Excel table with these columns, as its header cells show them: cut to
-    ``MAX_TEXT`` characters, and Column2 for a second column that has no name. Excel needs them
-    different, and upper and lower case don't count there: an ActionError names two that aren't."""
-    names = [column[:MAX_TEXT] or f"Column{place}" for place, column in enumerate(columns, 1)]
+    ``MAX_TEXT`` characters as Excel counts them (see ``cut_text``), and Column2 for a second
+    column that has no name. Excel needs them different, and upper and lower case don't count
+    there: an ActionError names two that aren't."""
+    names = [cut_text(column) or f"Column{place}" for place, column in enumerate(columns, 1)]
     seen: dict[str, str] = {}
     for column, name in zip(columns, names):
         if (other := seen.setdefault(name.lower(), column)) != column:
             raise ActionError(
                 f"The columns {_quoted(other)} and {_quoted(column)} would have the same name in an Excel table, where "
-                f"upper and lower case don't count and a name ends after {MAX_TEXT:,} characters: rename one of them "
-                "before this step"
+                f"upper and lower case don't count and a name ends after {MAX_TEXT:,} characters (an emoji counts as "
+                "two): rename one of them before this step"
             )
     return names
 
@@ -316,7 +317,51 @@ def _quoted(name: str) -> str:
 def _write_text(sheet: Worksheet, row: int, column: int, value: str, cell_format: Any = None) -> int | None:
     """What xlsxwriter's ``write`` does with a text. An empty text goes on its usual way (None):
     an empty cell."""
-    return sheet.write_string(row, column, value[:MAX_TEXT], cell_format) if value else None
+    if not value:
+        return None
+    return sheet.write_string(row, column, value if len(value) <= MAX_TEXT // 2 else cut_text(value), cell_format)
+
+
+def text_units(value: str) -> int:
+    """The length of a text as Excel counts the characters of a cell: in units of UTF-16, where a
+    character beyond U+FFFF, such as an emoji, is two."""
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def cut_text(value: str) -> str:
+    """The text as an Excel cell holds it: at most ``MAX_TEXT`` units of UTF-16 (see
+    ``text_units``), and cut before a character beyond U+FFFF whose second unit doesn't fit, as
+    xlsxwriter cuts it."""
+    if len(value) <= MAX_TEXT // 2:  # a character is two units at most
+        return value
+    head = value[:MAX_TEXT]  # and one at least: the cut is within these
+    try:
+        units = head.encode("utf-16-le")
+    except UnicodeEncodeError:  # a lone half of such a character (Polars holds none): one unit, as in text_units
+        return _cut_by_characters(head)
+    if len(units) <= 2 * MAX_TEXT:
+        return head
+    end = 2 * MAX_TEXT
+    if 0xD8 <= units[end - 1] <= 0xDB:  # the first of the two units of a character: it goes too
+        end -= 2
+    return units[:end].decode("utf-16-le")
+
+
+def _cut_by_characters(head: str) -> str:
+    """``cut_text`` one character after the other."""
+    units = 0
+    for index, character in enumerate(head):
+        units += 2 if ord(character) > 0xFFFF else 1
+        if units > MAX_TEXT:
+            return head[:index]
+    return head
+
+
+def long_texts(texts: pl.Series) -> int:
+    """How many of the texts an Excel cell doesn't hold whole (see ``cut_text``). Only a text of
+    more than ``MAX_TEXT // 2`` characters can be one, so the others aren't counted in units."""
+    texts = texts.alias("text").cast(pl.String)  # a fixed name: a Series method reads a name like ^a.*$ as a pattern
+    return sum(text_units(text) > MAX_TEXT for text in texts.filter(texts.str.len_chars() > MAX_TEXT // 2))
 
 
 def cell_text(value: str) -> str:

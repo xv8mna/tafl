@@ -187,7 +187,7 @@ def test_export_binary_values_decimals_and_long_texts(act, tmp_path):
     assert [ws["A2"].value, ws["A3"].value] == ["0x0102FF", None]
     assert ws["B2"].value == 1.5 and ws["B2"].number_format == "#,##0.00"
     assert len(ws["C2"].value) == 32_767
-    assert ctx.warnings == ["1 text was cut to 32,767 characters, the most an Excel cell holds"]
+    assert ctx.warnings == ["1 text was cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds"]
 
 
 @pytest.mark.parametrize(("zone", "local"), [("Europe/Berlin", "2262-04-12 00:47:16.855"), ("Asia/Tokyo", "2262-04-12 08:47:16.855")])
@@ -210,7 +210,7 @@ def test_a_column_name_cut_for_excel_gets_a_warning(act, tmp_path):
     act("excel.export", df, {"file": str(tmp_path / "out.xlsx")}, ctx)
     ws = openpyxl.load_workbook(tmp_path / "out.xlsx").active
     assert len(ws["A1"].value) == 32_767 and ws["B1"].value == "short"
-    assert ctx.warnings == [f"1 column name was cut to 32,767 characters, the most an Excel cell holds: “{'N' * 40}…”"]
+    assert ctx.warnings == [f"1 column name was cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds: “{'N' * 40}…”"]
     ctx = StubContext()
     act("excel.export", pl.DataFrame({"N" * 32_767: [1]}), {"file": str(tmp_path / "fits.xlsx")}, ctx)
     assert ctx.warnings == []
@@ -795,7 +795,7 @@ def test_export_lists_records_and_values_of_a_plugins_own_type_as_text(act, tmp_
     rows = [[cell.value for cell in row] for row in openpyxl.load_workbook(path).active.iter_rows()]
     assert rows[:3] == [["tags", "size", "place"], ["['red', 'blue']", "{'w': 1, 'h': 2}", "POINT (8.5 47.4)"], [None, None, None]]
     assert rows[3][0] == str(["ab"] * 6_000)[:32_767]
-    assert ctx.warnings == ["1 text was cut to 32,767 characters, the most an Excel cell holds"]
+    assert ctx.warnings == ["1 text was cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds"]
 
 
 def test_export_more_rows_than_a_sheet_holds(act, tmp_path):

@@ -54,7 +54,7 @@ _SPARE_SEPARATORS = files.ONE_COLUMN + "\x1e\x1d\x1c\x1b\x1a\x19\x18"
 _PROTECTED_PARTS = 1 << 17  # pieces of text kept apart at most: a Python string costs more than its text
 _NAME_SPACES = str.maketrans("\r\n\t", "   ")
 
-_XLSX_ROWS, _XLSX_COLUMNS, _XLSX_TEXT = 1_048_575, 16_384, 32_767  # below the names; characters in a cell
+_XLSX_ROWS, _XLSX_COLUMNS = 1_048_575, 16_384  # below the names
 _XLSX_PART = 50_000  # cells written between two looks at the Stop button
 _XLSX_ROWS_SHARE = 0.9  # of the time: the rest is for packing the file, and a Stop waits for its end
 _XLSX_CELL_BYTES, _XLSX_ROW_BYTES = 50, 40  # in the sheet's XML, without the text
@@ -825,12 +825,14 @@ def format_problem(frame: pl.DataFrame, suffix: str) -> str | None:
         )
     if frame.width > _XLSX_COLUMNS:
         return f"An Excel sheet holds at most {_XLSX_COLUMNS:,} columns, and this sheet has {frame.width:,}. Choose CSV, TXT or Parquet."
-    long = sum(len(name) > _XLSX_TEXT for name in frame.columns)
-    # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
-    long += sum(int((frame[name].alias("text").str.len_chars() > _XLSX_TEXT).sum()) for name in frame.columns)
+    long = sum(xlsx.text_units(name) > xlsx.MAX_TEXT for name in frame.columns)
+    long += sum(xlsx.long_texts(frame[name]) for name in frame.columns)
     if long:
         cells = "1 cell has" if long == 1 else f"{long:,} cells have"
-        return f"{cells} more than {_XLSX_TEXT:,} characters, the most an Excel cell holds. Choose CSV, TXT or Parquet."
+        return (
+            f"{cells} more than {xlsx.MAX_TEXT:,} characters (an emoji counts as two), the most an Excel cell holds. "
+            "Choose CSV, TXT or Parquet."
+        )
     return None
 
 
@@ -920,7 +922,7 @@ def _write_xlsx(
 def _big_xml(frame: pl.DataFrame) -> bool:
     """Whether the sheet in the file may pass the size that a plain zip file holds. The tags of
     the cells count for more than the text."""
-    text = sum(int(frame[name].alias("text").str.len_bytes().sum() or 0) for name in frame.columns)  # as in format_problem
+    text = sum(int(frame[name].alias("text").str.len_bytes().sum() or 0) for name in frame.columns)  # a fixed name, as in xlsx.long_texts
     cells = frame.height * frame.width - sum(frame.null_count().row(0))
     return text + cells * _XLSX_CELL_BYTES + frame.height * _XLSX_ROW_BYTES > _XLSX_BIG
 

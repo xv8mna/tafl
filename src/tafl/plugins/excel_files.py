@@ -392,8 +392,8 @@ def export_excel(df, p, ctx):
     Formats use Excel's codes: #,##0.00 for numbers with thousands separators, 0% for
     percentages, dd.mm.yyyy for dates. Excel shows them in your regional style. Binary values
     are written as hex text (0x0102FF). A sheet holds up to 1,048,575 rows below its header
-    and 32,767 characters in a cell. Column names must differ in more than upper and lower
-    case: an Excel table can't tell Name and NAME apart, so the export stops.
+    and 32,767 characters in a cell (an emoji counts as two). Column names must differ in more
+    than upper and lower case: an Excel table can't tell Name and NAME apart, so the export stops.
 
     Text stays text, exactly as it is: =1+1 is no formula, and a web address is no clickable
     link in the file.
@@ -430,8 +430,7 @@ def export_excel(df, p, ctx):
         )
     data = _excel_values(df)
     texts = [c for c, t in data.schema.items() if t == pl.String or isinstance(t, (pl.Categorical, pl.Enum))]
-    # a fixed name: Polars' Series methods would read a name like ^a.*$ as a pattern
-    long = sum(int((data[c].alias("text").cast(pl.String).str.len_chars() > xlsx.MAX_TEXT).sum()) for c in texts)
+    long = sum(xlsx.long_texts(data[c]) for c in texts)
     rounded = _beyond_fifteen_digits(df)
     rows = f"{df.height:,} row{'s' if df.height != 1 else ''}"
     if into_sheet:
@@ -449,11 +448,11 @@ def export_excel(df, p, ctx):
         ctx.log(f"Wrote {rows} to {path} (sheet '{sheet}')")
     if long:
         texts = "1 text was" if long == 1 else f"{long:,} texts were"
-        ctx.warn(f"{texts} cut to {xlsx.MAX_TEXT:,} characters, the most an Excel cell holds")
-    if names := [name for name in df.columns if len(name) > xlsx.MAX_TEXT]:  # a header cell holds no more either
+        ctx.warn(f"{texts} cut to {xlsx.MAX_TEXT:,} characters (an emoji counts as two), the most an Excel cell holds")
+    if names := [name for name in df.columns if xlsx.text_units(name) > xlsx.MAX_TEXT]:  # a header cell holds no more either
         shown = "".join(character if character.isprintable() else " " for character in names[0][:40]) + "…"
         what = "1 column name was" if len(names) == 1 else f"{len(names):,} column names were"
-        ctx.warn(f"{what} cut to {xlsx.MAX_TEXT:,} characters, the most an Excel cell holds: “{shown}”")
+        ctx.warn(f"{what} cut to {xlsx.MAX_TEXT:,} characters (an emoji counts as two), the most an Excel cell holds: “{shown}”")
     if rounded:
         ctx.warn(_rounded_message(rounded))
 

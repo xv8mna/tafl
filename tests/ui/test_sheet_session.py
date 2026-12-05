@@ -880,7 +880,7 @@ def test_excel_limits_at_save(session, add, edit, problems, monkeypatch):
     opened.model.setData(opened.model.index(0, 0), "x" * 40_000)
     assert not opened.save()
     assert problems == [
-        "1 cell has more than 32,767 characters, the most an Excel cell holds. Choose CSV, TXT or Parquet."
+        "1 cell has more than 32,767 characters (an emoji counts as two), the most an Excel cell holds. Choose CSV, TXT or Parquet."
     ]
     opened.close_now()
 

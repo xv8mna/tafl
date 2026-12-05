@@ -223,7 +223,7 @@ def test_the_cut_of_a_long_category_is_told_too(act, tmp_path, dtype):
     ctx = StubContext()
     frame = pl.DataFrame({"c": ["x" * 40_000]}).cast(dtype)
     _export(act, "new file", tmp_path, frame, ctx)
-    assert ctx.warnings == ["1 text was cut to 32,767 characters, the most an Excel cell holds"]
+    assert ctx.warnings == ["1 text was cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds"]
 
 
 def test_escapes_in_a_column_name_are_read_as_excel_reads_the_cell(act, tmp_path):
@@ -268,7 +268,7 @@ def test_a_long_text_like_rich_text_is_cut_once_with_a_warning(act, tmp_path, ho
     path, sheet = _export(act, how, tmp_path, _texts([LONGEST, too_long, cut_at_the_end_tag, "x" * 40_000]), ctx)
     _assert_only_strings(path, sheet)
     assert _read(path, sheet)["c0"].to_list() == [LONGEST, too_long[:32_767], LONGEST, "x" * 32_767]
-    assert ctx.warnings == ["3 texts were cut to 32,767 characters, the most an Excel cell holds"]
+    assert ctx.warnings == ["3 texts were cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds"]
 
 
 def test_a_very_long_column_name_is_cut_in_the_cell_and_in_the_table(act, tmp_path):
@@ -279,18 +279,68 @@ def test_a_very_long_column_name_is_cut_in_the_cell_and_in_the_table(act, tmp_pa
 
 
 EMOJI = "\U0001f600" * 20_000  # 20,000 characters, and 40,000 units of UTF-16
+FITS = "a" + "\U0001f600" * 16_383  # 32,767 units of UTF-16
 
 
 @pytest.mark.parametrize("how", ["new file", "sheet replaced", "formatted"])
-def test_only_tafl_cuts_a_text(act, tmp_path, how):
-    """xlsxwriter cuts a text at 32,767 units of UTF-16 by itself, without a message: a character
-    beyond U+FFFF counts twice there. Tafl cuts a text or a column name to 32,767 characters, with
-    a warning, and xlsxwriter cuts nothing more: the header cell and the table keep the same name."""
+def test_a_text_is_cut_as_excel_counts_its_characters(act, tmp_path, how):
+    """Excel counts the characters of a cell in units of UTF-16, where a character beyond U+FFFF,
+    such as an emoji, is two. Tafl cuts a text or a column name at 32,767 of them, never between the
+    two of one character, with a warning, and xlsxwriter cuts nothing more: the header cell and the
+    table have the same name. Before, Tafl cut at 32,767 characters: up to 65,534 units."""
     ctx = StubContext()
-    path, sheet = _export(act, how, tmp_path, pl.DataFrame({EMOJI: [EMOJI, "x"]}), ctx)
+    texts = [EMOJI, FITS, "a" * 32_766 + "\U0001f600b", "x"]
+    path, sheet = _export(act, how, tmp_path, pl.DataFrame({EMOJI: texts}), ctx)
+    cut = "\U0001f600" * 16_383  # 32,766 units: the next emoji doesn't fit
     back = _read(path, sheet)
-    assert back.columns == [EMOJI] and back[EMOJI].to_list() == [EMOJI, "x"] and _table_names(path) == [EMOJI]
-    assert ctx.warnings == []
+    assert back.columns == [cut] and _table_names(path) == [cut]
+    assert back[cut].to_list() == [cut, FITS, "a" * 32_766, "x"]
+    shown = "\U0001f600" * 40
+    assert ctx.warnings == [
+        "2 texts were cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds",
+        f"1 column name was cut to 32,767 characters (an emoji counts as two), the most an Excel cell holds: “{shown}…”",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "cut"),
+    [
+        ("x" * 32_767, "x" * 32_767),
+        ("x" * 32_768, "x" * 32_767),
+        (FITS, FITS),
+        ("\U0001f600" * 16_384, "\U0001f600" * 16_383),
+        ("x" * 32_766 + "\U0001f600", "x" * 32_766),  # never half of a character
+        ("x" * 32_765 + "\U0001f600x", "x" * 32_765 + "\U0001f600"),
+        ("x" * 32_767 + "\U0001f600", "x" * 32_767),  # beyond the cut only
+        ("\U0001f600" * 8_000 + "x" * 40_000, "\U0001f600" * 8_000 + "x" * 16_767),
+        ("\U0001f600" * 16_383 + "€" * 5, "\U0001f600" * 16_383 + "€"),  # € is one unit, as in Excel
+        ("\ud83d\ude00" * 16_384, ("\ud83d\ude00" * 16_384)[:32_767]),  # lone halves (a plugin's text): one unit each
+        ("\ud800" + "\U0001f600" * 16_384, "\ud800" + "\U0001f600" * 16_383),  # a lone half and emoji
+    ],
+    ids=["fits", "one more", "emoji fit", "one emoji more", "emoji at the cut", "emoji before it", "emoji after it", "both", "euro", "halves", "half and emoji"],
+)
+def test_cut_text_keeps_32767_units_of_utf16(text, cut):
+    """The longest start of the text that fits."""
+    assert xlsx.cut_text(text) == cut and xlsx.text_units(cut) <= xlsx.MAX_TEXT
+    assert cut == text or xlsx.text_units(text[: len(cut) + 1]) > xlsx.MAX_TEXT
+
+
+def test_long_texts_counts_the_texts_that_a_cell_doesnt_hold_whole():
+    """Also in a column named like a pattern, and in categories."""
+    long = ["x" * 32_768, "\U0001f600" * 16_384, "a" * 32_766 + "\U0001f600"]
+    texts = pl.Series("^a.*$", [*long, "x" * 32_767, FITS, None, "short", "\U0001f600" * 16_383])
+    assert xlsx.long_texts(texts) == 3
+    assert xlsx.long_texts(texts.cast(pl.Categorical)) == 3
+    assert xlsx.long_texts(pl.Series("t", [], dtype=pl.String)) == 0
+
+
+def test_names_that_are_the_same_after_the_cut_of_an_emoji_stop_the_export(act, tmp_path):
+    """Cut as Excel counts their characters (see test_a_text_is_cut_as_excel_counts_its_characters),
+    the two names are the same. Before, they were written whole, and different."""
+    start = "\U0001f600" * 16_383  # 32,766 units: one more emoji doesn't fit
+    message = _refused(act, "new file", tmp_path, pl.DataFrame({start + "\U0001f600x": [1], start + "\U0001f601y": [2]}))
+    assert "32,767 characters (an emoji counts as two)" in message and "rename one of them" in message
+    assert len(message) < 400
 
 
 SAME_FOR_EXCEL = [

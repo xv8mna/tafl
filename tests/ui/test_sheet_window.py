@@ -1198,7 +1198,7 @@ def test_excel_limits_are_shown_in_the_popup(qapp, tmp_path, monkeypatch):
     dialog.accept()
     assert (
         dialog.problem.text()
-        == "2 cells have more than 32,767 characters, the most an Excel cell holds. Choose CSV, TXT or Parquet."
+        == "2 cells have more than 32,767 characters (an emoji counts as two), the most an Excel cell holds. Choose CSV, TXT or Parquet."
     )
     dialog.set_suffix(".csv")
     dialog.accept()
