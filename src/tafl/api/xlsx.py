@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import datetime as dt
 import html
 import io
 import posixpath
@@ -40,13 +41,16 @@ from urllib.parse import unquote
 from xml.sax.saxutils import escape
 
 import polars as pl
+import polars.selectors as cs
 from lxml import etree
 from xlsxwriter import Workbook
 from xlsxwriter.sharedstrings import SharedStrings
 from xlsxwriter.worksheet import Worksheet
 
+from . import dtypes
 from .errors import ActionError
 from .files import _scratch_folder, read_error, replace_file
+from .names import col
 
 MAX_TEXT = 32_767  # characters in a cell
 # What xlsxwriter may get for a cell: more than any text that Tafl writes, which it cuts to
@@ -104,15 +108,28 @@ def write_frame(
     too long), and when xlsxwriter can't make the table it writes no cells, with only a Python
     warning. Here each text and each column name is a string, exactly as it is, cut to
     ``MAX_TEXT`` characters, so no address is clickable, and a table that can't be made is an
-    ActionError (see ``table_names``)."""
+    ActionError (see ``table_names``).
+
+    Dates and date-times are written as an Excel file of the workbook's date system holds them
+    (see ``excel_dates``): one outside its days is an ActionError before the sheet is added, and
+    a column of date-times before 1900-03-01 gets the date-time format of the ``dtype_formats``
+    option (Polars' own without one), unless ``column_formats`` has one for it. Date-times with a
+    time zone are written as their local times. Before, date-times of January and February 1900
+    came out a day off (1900-01-01 as Excel's day 0, 1900-02-28 12:00 as its 29th), dates before
+    the first day as other days or as numbers before it, a date-time after the last moment beyond
+    it, and the year 10000 and a time zone stopped with the words of Python and xlsxwriter."""
     names = table_names(frame.columns)
+    frame, day_numbers = excel_dates(frame, book.date_1904)
     target = book.add_worksheet(sheet)
     target.xls_strmax = RICH_TEXT  # the texts are cut before (see RICH_TEXT)
     target.add_write_handler(str, _write_text)
     if not frame.width:
         return
     headers = dict(zip(frame.columns, names))  # add_table writes these without the handler
-    formats = {headers.get(column, column): code for column, code in (column_formats or {}).items()}
+    given = options.get("dtype_formats") or {}
+    moments = next((code for dtype, code in given.items() if dtype == pl.Datetime), _DATETIME_FORMAT)
+    formats = dict.fromkeys(day_numbers, moments) | (column_formats or {})  # a column's own format wins
+    formats = {headers.get(column, column): code for column, code in formats.items()}
     frame.rename(headers).write_excel(workbook=book, worksheet=target, column_formats=formats, **options)
     if not target.tables:  # e.g. a table name that Excel doesn't allow, from a plugin's options
         raise ActionError(
@@ -121,6 +138,136 @@ def write_frame(
     for table in target.tables:  # its list of columns needs the names themselves, in the form of a cell's text
         for column, name in zip(table["columns"], names):
             column["name"] = escaped(name).replace("\t", "_x0009_")  # an XML reader makes a space of a tab here
+
+
+# The days that an Excel file holds: from 1900-01-01, or from 1904-01-01 in a workbook of the 1904
+# date system (some made on a Mac), to 9999-12-31 23:59:59.999. In the 1900 date system, Excel shows
+# a date before the first day as ##### or as its day 0 (1900-01-00). Excel counts in milliseconds: a
+# date-time after its last moment and before 10000-01-01 (the end of SQL Server's datetime2,
+# 9999-12-31 23:59:59.9999999) is written as that moment.
+_FIRST_DAY = {False: dt.date(1900, 1, 1), True: dt.date(1904, 1, 1)}
+_LAST_MOMENT = dt.datetime(9999, 12, 31, 23, 59, 59, 999000)
+_PER_MILLISECOND = {"ms": 1, "us": 10**3, "ns": 10**6}
+# In the 1900 date system, Excel counts a day 1900-02-29 that doesn't exist (ECMA-376): its day 1 is
+# 1900-01-01, day 59 is 1900-02-28, day 60 that 29th and day 61 1900-03-01. xlsxwriter writes dates
+# with these numbers, but a date-time of 1900-01-01 as day 0 and one of 1900-02-28 after midnight as
+# day 60: a column with date-times before 1900-03-01 is written as Excel's day numbers, counted from
+# its day 0 (1899-12-31 before 1900-03-01, 1899-12-30 from then on).
+_MARCH_1900 = dt.datetime(1900, 3, 1)
+_DAY_0 = (dt.datetime(1899, 12, 31), dt.datetime(1899, 12, 30))
+_DATETIME_FORMAT = "yyyy-mm-dd hh:mm:ss"  # Polars' format of date-times in an Excel file
+
+
+def _milliseconds(moment: dt.datetime) -> int:
+    """The moment as Polars holds a date-time of milliseconds: milliseconds since 1970."""
+    return (moment - dt.datetime(1970, 1, 1)) // dt.timedelta(milliseconds=1)
+
+
+def _excel_bounds(dtype: pl.DataType, first: dt.date) -> tuple[int, int]:
+    """The first value that an Excel file holds (see ``_FIRST_DAY``) and the first one after it
+    ends, 10000-01-01, as numbers of ``dtype``'s physical type: days since 1970 for a date, its
+    units since 1970 for a date-time (10000-01-01 in nanoseconds is beyond 64 bits: Polars compares
+    with it as a number of 128)."""
+    first_day = (first - dt.date(1970, 1, 1)).days
+    after = (_LAST_MOMENT.date() - dt.date(1970, 1, 1)).days + 1
+    if dtype == pl.Date:
+        return first_day, after
+    per_day = 86_400_000 * _PER_MILLISECOND[dtype.time_unit]
+    return first_day * per_day, after * per_day
+
+
+def excel_dates(df: pl.DataFrame, date_1904: bool) -> tuple[pl.DataFrame, list[str]]:
+    """The table with its date-times as an Excel file of the 1904 date system (``date_1904``) or of
+    the 1900 one holds them, and the names of the columns that hold Excel's day numbers now (see
+    ``_MARCH_1900``): they need a date-time format. A date-time after Excel's last moment becomes
+    that moment (see ``_FIRST_DAY``). Dates outside are an ActionError (``_dates_beyond_excel``).
+    Only a column with a date-time before 1900-03-01 or after the last moment is looked at again.
+    Date-times with a time zone become their local times first, as the grid shows them (Excel has
+    no time zones), in microseconds for a column of nanoseconds (Excel holds less than that anyway):
+    a local time near 1677 or 2262 that nanoseconds don't hold is right there (see
+    dtypes.local_datetimes). ``write_frame`` writes a table so, as the Export to Excel file step does."""
+    zoned = [
+        dtypes.local_datetimes(col(name), dtype, "us" if dtype.time_unit == "ns" else None)
+        for name, dtype in df.schema.items()
+        if isinstance(dtype, pl.Datetime) and dtype.time_zone
+    ]
+    df = df.with_columns(zoned) if zoned else df
+    changed, day_numbers = [], []
+    march_and_last = (_milliseconds(_MARCH_1900), _milliseconds(_LAST_MOMENT))
+    limits = {unit: [moment * per for moment in march_and_last] for unit, per in _PER_MILLISECOND.items()}
+    for name, dtype, low, high in _dates_beyond_excel(df, date_1904):
+        march, last = limits[dtype.time_unit]
+        if low >= march and high <= last:
+            continue
+        values = col(name).to_physical()
+        if high > last:
+            values = values.clip(upper_bound=last)
+        if low < march:  # (only in the 1900 date system: earlier ones stop the export in a 1904 workbook)
+            changed.append(_excel_day_numbers(values, dtype.time_unit).alias(name))
+            day_numbers.append(name)
+        else:
+            changed.append(values.cast(dtype).alias(name))
+    return (df.with_columns(changed) if changed else df), day_numbers
+
+
+def _excel_day_numbers(values: pl.Expr, unit: str) -> pl.Expr:
+    """Date-times (``values``: their units since 1970) as the time since Excel's day 0 (see
+    ``_MARCH_1900``), which xlsxwriter writes as it is. Nanoseconds are counted as microseconds, as
+    Python's date-times hold them (rounded down, as Polars gives them to Python): counted from
+    Excel's day 0, the nanoseconds after 2192 are beyond 64 bits."""
+    if unit == "ns":
+        values, unit = values // 1000, "us"
+    per_millisecond = _PER_MILLISECOND[unit]
+    march, early_day_0, day_0 = (pl.lit(_milliseconds(m) * per_millisecond, dtype=pl.Int64) for m in (_MARCH_1900, *_DAY_0))
+    return (values - pl.when(values < march).then(early_day_0).otherwise(day_0)).cast(pl.Duration(unit))
+
+
+def _dates_beyond_excel(df: pl.DataFrame, date_1904: bool) -> list[tuple[str, pl.Datetime, int, int]]:
+    """Stops at dates and date-times that an Excel file can't hold (see ``_FIRST_DAY``),
+    in a workbook of the 1904 date system (``date_1904``) or of the 1900 one: before, they were
+    written as other days or as numbers before the first day, and a date after 9999 stopped with a
+    technical message.
+    The lowest and highest value of all columns are looked at in one go (4,000 columns of dates
+    and 4,000 of date-times take about 0.1 seconds); only a column with one outside is counted.
+    Returns the columns of date-times with values, each with its lowest and highest value (as
+    numbers of its physical type)."""
+    first = _FIRST_DAY[date_1904]
+    picked = df.select(cs.date() | cs.datetime())
+    if not picked.width:
+        return []
+    columns = list(picked.schema.items())
+    physical = pl.all().to_physical()  # by place: no name is read as a pattern (^a.*$)
+    ends = picked.select(physical.min().name.suffix("_low"), physical.max().name.suffix("_high")).row(0)
+    found, datetimes = [], []
+    for (name, dtype), low, high in zip(columns, ends[: len(columns)], ends[len(columns) :]):
+        bounds = _excel_bounds(dtype, first)
+        if low is not None and (low < bounds[0] or high >= bounds[1]):
+            found.append((name, dtype, bounds))
+        elif low is not None and dtype != pl.Date:
+            datetimes.append((name, dtype, low, high))
+    if not found:
+        return datetimes
+    parts = []
+    for name, dtype, (lowest, after) in found[:5]:
+        values = col(name).to_physical()
+        outside = (values < lowest) | (values >= after)
+        first_outside = df.select(outside.sum().alias("count"), col(name).filter(outside).first().alias("value"))
+        # the example as the grid shows it (also +10000-01-01, which Python's dates can't hold)
+        count, example = first_outside.select("count", dtypes.text_expr(pl.col("value"), dtype)).row(0)
+        parts.append(f"{name} has {count:,} (e.g. {example})")
+    if len(found) > 5:
+        more = len(found) - 5
+        parts.append(f"{more:,} more column{'s have' if more > 1 else ' has'} some")
+    listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    these = "this column" if len(found) == 1 else "these columns"
+    last = _LAST_MOMENT.isoformat(sep=" ", timespec="milliseconds")
+    if date_1904:
+        holds = f"This workbook holds dates from {first} to {last}, as it uses the 1904 date system"
+    else:
+        holds = f"Excel files hold dates from {first} to {last} (earlier ones are shown as ##### or as another day)"
+    raise ActionError(
+        f"{holds}. Dates outside: {listed}. To export them, change {these} to text before this step (Change type / format)"
+    )
 
 
 def table_names(columns: list[str]) -> list[str]:

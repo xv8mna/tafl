@@ -12,7 +12,7 @@ import polars as pl
 import pytest
 import xlsxwriter
 
-from tafl.api import ActionError, ValidationContext
+from tafl.api import ActionError, ValidationContext, xlsx
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Project
 
@@ -326,15 +326,104 @@ def test_dates_of_january_and_february_1900_are_written_as_excel_counts_them(act
     assert widths[1] == widths[2] == widths[4], widths  # as wide as a column of later date-times
 
 
-@pytest.mark.parametrize("fmt", ["", "General", "yyyy-mm-dd hh:mm"])
-def test_day_number_columns_take_the_steps_date_time_format_as_other_date_times(act, tmp_path, fmt):
+@pytest.mark.parametrize(("fmt", "written"), [("", "dd.mm.yyyy hh:mm:ss"), ("General", "General"), ("yyyy-mm-dd hh:mm", "yyyy-mm-dd hh:mm")])
+def test_day_number_columns_take_the_steps_date_time_format_as_other_date_times(act, tmp_path, fmt, written):
     """A column with a date-time of January 1900, written as Excel's day numbers, gets the format
-    of every other date-time column, also an empty one or General."""
+    of every other date-time column, also General; an empty one is the default format."""
     path = tmp_path / "out.xlsx"
     df = pl.DataFrame({"Early": [dt.datetime(1900, 1, 1, 8, 30)], "Later": [dt.datetime(2025, 1, 1, 8, 30)]})
     act("excel.export", df, {"file": str(path), "datetime_format": fmt}, StubContext(mode="run"))
     sheet = openpyxl.load_workbook(path).worksheets[0]
-    assert [sheet["A2"].number_format, sheet["B2"].number_format] == [fmt, fmt]
+    assert [sheet["A2"].number_format, sheet["B2"].number_format] == [written, written]
+
+
+_FORMATS = {"date_format": "dd.mm.yyyy", "datetime_format": "dd.mm.yyyy hh:mm:ss", "integer_format": "0", "number_format": "#,##0.00"}
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+@pytest.mark.parametrize("existing", ["file", "sheet"])
+def test_an_empty_format_is_the_default_format(act, tmp_path, empty, existing):
+    """An empty format of the export (or one of spaces) is its default format, as when the setting
+    is missing; so is that of a row of the formats for single columns. Before, such a format of a
+    type was written into the file as it is, as an empty format code (formatCode="") or one of
+    spaces, and so was a column's format of spaces."""
+    params = _target(tmp_path, existing) | dict.fromkeys(_FORMATS, empty)
+    params["column_formats"] = [{"column": "Later", "format": empty}]
+    path = Path(params["file"])
+    df = pl.DataFrame(
+        {
+            "Day": [dt.date(2025, 1, 31)],
+            "At": [dt.datetime(2025, 1, 31, 8, 30)],
+            "Early": [dt.datetime(1900, 1, 1, 8, 30)],  # Excel's day numbers
+            "Whole": [7],
+            "Decimal": [1.5],
+            "Exact": pl.Series([decimal.Decimal("2.50")], dtype=pl.Decimal(10, 2)),
+            "Id": pl.Series([decimal.Decimal("12")], dtype=pl.Decimal(20, 0)),
+            "Later": [dt.datetime(2025, 2, 1)],
+        }
+    )
+    act("excel.export", df, params, StubContext(mode="run"))
+    sheet = openpyxl.load_workbook(path).worksheets[0]
+    assert [sheet.cell(row=2, column=column).number_format for column in range(1, 9)] == [
+        _FORMATS["date_format"],
+        *[_FORMATS["datetime_format"]] * 2,
+        _FORMATS["integer_format"],
+        *[_FORMATS["number_format"]] * 2,
+        _FORMATS["integer_format"],
+        _FORMATS["datetime_format"],
+    ]
+    with zipfile.ZipFile(path) as archive:
+        assert 'formatCode=""' not in archive.read("xl/styles.xml").decode()
+
+
+@pytest.mark.parametrize("date_1904", [False, True])
+def test_write_frame_writes_dates_as_the_export_does(tmp_path, date_1904):
+    """A plugin's sheet (``xlsx.write_frame``) gets the dates of the Export to Excel file step:
+    date-times of January and February 1900 as Excel's day numbers, with the date-time format of
+    its ``dtype_formats`` (or Polars' own, or the column's own), a date-time after Excel's last
+    moment as that moment, date-times with a time zone as their local times, and a date that the
+    workbook can't hold stops before the sheet is added. Before, a date-time of 1900-01-01 was
+    written as Excel's day 0, a date-time after the last moment beyond it, a date before the first
+    day as another day or as a number before it, and a time zone stopped with xlsxwriter's words."""
+    path = tmp_path / "book.xlsx"
+    book = xlsxwriter.Workbook(str(path), {"date_1904": date_1904})
+    early = pl.DataFrame({"When": pl.Series(_EARLY, dtype=pl.Datetime("us"))})
+    too_early = pl.DataFrame({"When": [dt.datetime(1903 if date_1904 else 1899, 12, 31, 12)]})
+    with pytest.raises(ActionError) as raised:
+        xlsx.write_frame(too_early, book, "Data")
+    holds = (
+        "This workbook holds dates from 1904-01-01 to 9999-12-31 23:59:59.999, as it uses the 1904 date system"
+        if date_1904
+        else _HOLDS_1900
+    )
+    shown = "1903-12-31 12:00:00" if date_1904 else "1899-12-31 12:00:00"
+    assert str(raised.value) == f"{holds}. Dates outside: When has 1 (e.g. {shown}). {_TO_TEXT}"
+    assert book.worksheets() == []
+    last = pl.DataFrame({"When": [dt.datetime(9999, 12, 31, 23, 59, 59, 999999)]})
+    xlsx.write_frame(last, book, "Last", table_name="Last")
+    moments = pl.Series([dt.datetime(2024, 7, 1, 3), dt.datetime(2262, 4, 11, 23)]).dt.replace_time_zone("UTC")
+    zoned = pl.DataFrame({"When": moments.dt.cast_time_unit("ns").dt.convert_time_zone("Asia/Tokyo")})
+    xlsx.write_frame(zoned, book, "Zone", table_name="Zone")
+    local = [dt.datetime(2024, 7, 1, 12), dt.datetime(2262, 4, 12, 8)]  # the second one: after the last nanosecond
+    if not date_1904:
+        xlsx.write_frame(early, book, "Early", table_name="Early")
+        xlsx.write_frame(early, book, "Own", table_name="Own", dtype_formats={pl.Datetime: "dd.mm.yyyy hh:mm"})
+        xlsx.write_frame(early, book, "Column", table_name="Column", column_formats={"When": "yyyy-mm-dd"})
+    book.close()
+    sheets = openpyxl.load_workbook(path)
+    assert sheets["Last"]["A2"].value == dt.datetime(9999, 12, 31, 23, 59, 59, 999000)
+    assert [sheets["Zone"][f"A{row}"].value for row in (2, 3)] == local
+    if date_1904:
+        return
+    with zipfile.ZipFile(path) as archive:
+        numbers = re.findall(r'<c r="A\d+"(?: s="\d+")?><v>([^<]*)</v>', archive.read("xl/worksheets/sheet3.xml").decode())
+    assert [float(number) for number in numbers] == pytest.approx(_EARLY_DAYS, abs=1e-9)
+    assert [sheets[name]["A2"].number_format for name in ("Early", "Own", "Column")] == [
+        "yyyy-mm-dd hh:mm:ss",
+        "dd.mm.yyyy hh:mm",
+        "yyyy-mm-dd",
+    ]
+    assert [sheets["Early"][f"A{row}"].value for row in range(2, 9)] == _EARLY[:7]  # openpyxl counts as Excel does
 
 
 def test_a_row_without_a_format_leaves_a_day_number_column_the_steps_format(act, tmp_path):
