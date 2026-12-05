@@ -4,6 +4,7 @@ searches and groups it; it has no Qt in it."""
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -660,7 +661,7 @@ class _Finder:
             return
         new = [text for text in dict.fromkeys(texts) if text not in self._first]
         if new:
-            starts = _polars(lambda texts: texts.str.find(self.pattern), new)  # in bytes of UTF-8
+            starts = _polars(lambda texts: texts.str.find(self.pattern), new)  # see _in_characters
             self._first.update((text, _in_characters(text, at)) for text, at in zip(new, starts, strict=True))
 
     def prepare_spans(self, texts: Iterable[str]) -> None:
@@ -748,11 +749,18 @@ _SURROGATE = re.compile(r"[\ud800-\udfff]")  # half of a character, which Polars
 
 
 def _in_characters(text: str, at: int | None) -> int | None:
-    """A position in a text's UTF-8 bytes, as Polars gives it, in characters (None stays None)."""
-    if at is None or text.isascii():
+    """A position in a text as Polars' str.find gives it, in characters (None stays None): Polars
+    2.0 gives it in the text's UTF-8 bytes, 2.2 in characters (``_found_in_bytes``)."""
+    if at is None or text.isascii() or not _found_in_bytes():
         return at
     # A lone surrogate has 3 bytes this way, as the replacement character Polars got (_series)
     return len(text.encode("utf-8", "surrogatepass")[:at].decode("utf-8", "surrogatepass"))
+
+
+@functools.cache
+def _found_in_bytes() -> bool:
+    """Whether Polars' str.find gives a position in UTF-8 bytes (2.0), not in characters (2.2)."""
+    return pl.Series(["éx"]).str.find("x").item() == 2
 
 
 def _series(texts: list[str]) -> pl.Series:

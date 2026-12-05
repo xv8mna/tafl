@@ -1174,8 +1174,8 @@ def test_replace_with_more_digits_than_the_column_holds_makes_its_unit_finer(act
 def test_replace_with_digits_that_no_unit_holds_stops(act, unit):
     """Digits below a nanosecond, and digits below a microsecond in a year that nanoseconds don't
     reach (1677 to 2262), can't be in any column: the step stops, as Fill empty values does."""
-    df = pl.DataFrame({"D": pl.Series([dt.datetime(2025, 1, 1, 9), dt.datetime(2300, 1, 1)], dtype=pl.Datetime(unit))})
-    df = df.head(1) if unit == "ns" else df
+    values = [dt.datetime(2025, 1, 1, 9)] + ([] if unit == "ns" else [dt.datetime(2300, 1, 1)])  # no 2300 in nanoseconds
+    df = pl.DataFrame({"D": pl.Series(values, dtype=pl.Datetime(unit))})
     for new, why in (
         ("2030-01-01 00:00:00.0000000005", "date-times hold no digits below a nanosecond"),
         ("2300-01-01 00:00:00.000000001", "its digits below a microsecond need nanoseconds, which reach only from 1677 to 2262"),
