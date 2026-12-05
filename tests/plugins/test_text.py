@@ -1205,37 +1205,76 @@ def test_replace_of_a_whole_date_time_with_a_time_zone_is_its_moment(act, unit, 
     assert out["D"].dt.convert_time_zone("UTC").to_list() == [m.replace(tzinfo=dt.UTC) for m in moments]  # the first 02:30 in Berlin
 
 
+def _period_message(label: str, typed: str, column: bool = True, zone: str = "America/Vancouver", period: str = "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC") -> str:
+    where = " (column 'D')" if column else ""  # a moment is read once for all columns of its type: the step names the column
+    return (
+        f"{label or 'Column ' + repr('D') + ': '}'{typed}'{where} is in a period in which Tafl's rules of the time zone {zone} are older than its "
+        f"current rules and give other local times: {period}. Before this step, change the column with Change type / format to "
+        "Date and time, which has no time zone and keeps the local times that the grid shows (then 'now', 'today' and "
+        "date-time parameters are this PC's time)"
+    )
+
+
 @pytest.mark.parametrize(
     ("find", "new", "label", "typed"),
     [
         ("", "2026-12-01 12:00", "Replace with: ", "2026-12-01 12:00"),  # a local time there: 20:00 in UTC by Tafl's rules
-        ("2026-12-01 12:00", "2026-07-01 12:00", "Find: ", "2026-12-01 12:00"),
         ("", "2026-12-01T20:00:00Z", "", "2026-12-01T20:00:00Z"),  # a moment there, whose local time would be wrong
         ("", DateTimeText(" 2026-12-01 12:00:00 ", dt.datetime(2026, 12, 1, 12)), "", "2026-12-01 12:00:00"),  # a parameter
     ],
-    ids=["local", "find", "moment", "parameter"],
+    ids=["local", "moment", "parameter"],
 )
 def test_replace_with_a_date_time_in_a_period_of_older_rules_of_the_columns_time_zone_stops(act, find, new, label, typed):
     """America/Vancouver keeps -07:00 from 2026-11-01 on; Tafl's rules still have its clock changes.
     The advice works: without the time zone, the column keeps the local times that the grid shows."""
     at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone("America/Vancouver")
     df = pl.DataFrame({"D": at})
-    where = " (column 'D')" if label else ""  # a moment is read once for all columns of its type: the step names the column
-    message = (
-        f"{label or 'Column ' + repr('D') + ': '}'{typed}'{where} is in a period in which Tafl's rules of the time zone America/Vancouver are older than its "
-        "current rules and give other local times: from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC. Before this "
-        "step, change the column with Change type / format to Date and time, which has no time zone and keeps the local "
-        "times that the grid shows"
-    )
     with pytest.raises(ActionError) as stop:
         replace(act, df, ["D"], [(find, new)], match="whole")
-    assert str(stop.value) == message
+    assert str(stop.value) == _period_message(label, typed, column=bool(label))
     naive = act("columns.change_type", df, {"columns": [{"column": "D", "type": "datetime"}]})
     if label:
         out = replace(act, naive, ["D"], [(find, new)], match="whole")
-        assert out["D"].to_list() == ([dt.datetime(2026, 7, 1, 12), dt.datetime(2026, 12, 1, 12)] if not find else naive["D"].to_list())
+        assert out["D"].to_list() == [dt.datetime(2026, 7, 1, 12), dt.datetime(2026, 12, 1, 12)]
     just_outside = replace(act, df, ["D"], [("", "2026-11-01T08:59:59.999999Z")], match="whole")
     assert just_outside["D"].dt.convert_time_zone("UTC")[1] == dt.datetime(2026, 11, 1, 8, 59, 59, 999999, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize(
+    "find",
+    [
+        "2026-12-01 12:00",  # a local time deep inside the period: by both rules a moment in it (20:00 or 19:00 in UTC)
+        "2026-12-01T20:00:00Z",  # a moment
+        DateTimeText(" 2026-12-01 12:00:00 ", dt.datetime(2026, 12, 1, 12)),  # a parameter: a moment of this PC's clock
+        "2026-11-01T09:30:00+00:00",  # a moment near the start
+    ],
+    ids=["local", "moment", "parameter", "moment near the start"],
+)
+def test_find_compares_a_date_time_in_such_a_period_exactly(act, find):
+    """Find only compares: no value of the column is in the period (every step stops at one), so
+    such a date-time finds no cell, by Tafl's rules as by the current ones. Before, it stopped."""
+    at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone("America/Vancouver")
+    df = pl.DataFrame({"D": at, "E": at})
+    out = replace(act, df, ["D", "E"], [(find, "2026-07-01 13:00")], match="whole")
+    assert out.equals(df) and out.schema == df.schema
+
+
+@pytest.mark.parametrize(
+    ("find", "zone", "period"),
+    [
+        ("2026-11-01 02:30", "America/Vancouver", "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"),  # 10:30 in UTC
+        ("2027-03-13 02:00", "America/Vancouver", "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"),  # a day before its end
+        ("2026-03-29 03:30", "Europe/Chisinau", "from 2026-03-29 00:00:00 to 2026-03-29 01:00:00 in UTC"),  # an hour long
+    ],
+    ids=["start", "end", "Chisinau"],
+)
+def test_find_stops_at_a_local_time_within_a_day_of_the_ends_of_such_a_period(act, find, zone, period):
+    """By the current rules it can be a moment on the other side of the start or the end, where the
+    column can hold values."""
+    df = pl.DataFrame({"D": pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone(zone)})
+    with pytest.raises(ActionError) as stop:
+        replace(act, df, ["D"], [(find, "2026-07-01 13:00")], match="whole")
+    assert str(stop.value) == _period_message("Find: ", find, zone=zone, period=period)
 
 
 @pytest.mark.parametrize(("find", "new"), [("2025-12-31T08:30:00Z", "2026-01-01"), ("2025-12-31", "2026-01-01 08:30+01:00")])

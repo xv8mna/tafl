@@ -394,3 +394,41 @@ def test_a_date_time_in_a_period_of_older_rules_of_its_time_zone_stops_the_impor
     local = pl.Series("Start", [dt.datetime(2026, 7, 1, 12), dt.datetime(2026, 12, 1, 13), None])  # the zone's local times
     pl.DataFrame({"Start": local}).write_parquet(tmp_path / "local.parquet")
     assert act("parquet.import", None, {"file": str(tmp_path / "local.parquet")})["Start"].equals(local)
+
+
+def test_a_value_in_such_a_period_is_still_found_when_the_import_cuts_another_value(act, tmp_path):
+    """The setting "Cut them to the limit": a value of the year 10000 is cut, the one in the period
+    stops."""
+    seconds = [1_796_155_200, 253_402_300_800 + 86_400 * 10]  # 2026-12-01 20:00 and 10000-01-11 00:00, in UTC
+    at = pl.Series("S", [s * 1_000_000 for s in seconds], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+    pl.DataFrame({"S": at.dt.convert_time_zone("America/Vancouver")}).write_parquet(tmp_path / "f.parquet")
+    with pytest.raises(ActionError, match="1 value is in such a period, e.g. 2026-12-01 20:00:00 in UTC"):
+        act("parquet.import", None, {"file": str(tmp_path / "f.parquet"), "outside": "cut"})
+
+
+def test_the_import_of_a_folder_names_the_file_of_a_value_in_such_a_period(act, tmp_path):
+    """Also when the file has the column without a time zone: putting the files together made its
+    dates midnight in America/Vancouver, by Tafl's older rules (08:00 in UTC, by the current ones
+    07:00). The advice for that case works: without a time zone in all the files, they come in."""
+    def zoned(*moments):
+        return pl.Series("Start", list(moments)).dt.replace_time_zone("UTC").dt.convert_time_zone("America/Vancouver")
+
+    pl.DataFrame({"Start": zoned(dt.datetime(2026, 7, 1, 19))}).write_parquet(tmp_path / "a.parquet")
+    pl.DataFrame({"Start": zoned(dt.datetime(2026, 7, 2, 19), dt.datetime(2026, 12, 1, 20))}).write_parquet(tmp_path / "b.parquet")
+    folder = {"source": "folder", "folder": str(tmp_path), "pattern": "*.parquet"}
+    period = "(the period from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC)"
+    with pytest.raises(ActionError) as stop:
+        act("parquet.import", None, folder)
+    assert f"1 value is in such a period, e.g. 2026-12-01 20:00:00 in UTC from b.parquet {period}. Save the column in UTC" in str(stop.value)
+    pl.DataFrame({"Start": [dt.date(2026, 12, 1)]}).write_parquet(tmp_path / "b.parquet")
+    with pytest.raises(ActionError) as stop:
+        act("parquet.import", None, folder)
+    assert str(stop.value) == (
+        "Column “Start”: Tafl's rules of the time zone America/Vancouver are older than its current rules, and give other "
+        f"local times in some periods. 1 value is in such a period, e.g. 2026-12-01 08:00:00 in UTC from b.parquet {period}. "
+        "In that file the column has no time zone, and putting the files together made its values local times of this "
+        "time zone. Save the column without a time zone in all the files, or in UTC in all of them"
+    )
+    pl.DataFrame({"Start": [dt.datetime(2026, 7, 1, 12)]}).write_parquet(tmp_path / "a.parquet")  # its local time
+    out = act("parquet.import", None, folder)
+    assert out["Start"].to_list() == [dt.datetime(2026, 7, 1, 12), dt.datetime(2026, 12, 1)]

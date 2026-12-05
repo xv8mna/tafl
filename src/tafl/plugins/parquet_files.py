@@ -73,7 +73,7 @@ def import_parquet(df, p, ctx):
     if len(files) > 1:
         ctx.log(f"{len(files)} files")
     out = combine(parts, p, folder, prepare=_standard_types, warn=ctx.warn)
-    return ranges.check_frame(out, cuttable=True, cut=ranges.cutting(p), warn=ctx.warn)
+    return ranges.check_frame(out, cuttable=True, cut=ranges.cutting(p), warn=ctx.warn, parts=parts)  # names the file of a value
 
 
 def _standard_types(data: pl.DataFrame) -> pl.DataFrame:

@@ -950,6 +950,17 @@ def test_today_and_now_are_the_local_date_and_time_of_a_columns_time_zone(act, z
 
 
 VANCOUVER = "America/Vancouver"  # from 2026-11-01 on -07:00 all year; Tafl's rules still have its clock changes
+VANCOUVER_PERIOD = "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"
+
+
+def _period_stop(value: str, period: str = VANCOUVER_PERIOD, zone: str = VANCOUVER) -> str:
+    """The whole message of a typed date-time in a period of ``zone``, as a pattern."""
+    return (
+        rf"^'{re.escape(value.strip())}' \(column 'Start'\) is in a period in which Tafl's rules of the time zone "
+        rf"{zone} are older than its current rules and give other local times: {period}\. Before this step, change "
+        r"the column with Change type / format to Date and time, which has no time zone and keeps the local times that "
+        r"the grid shows \(then 'now', 'today' and date-time parameters are this PC's time\)$"
+    )
 
 
 @pytest.mark.parametrize(
@@ -963,20 +974,11 @@ VANCOUVER = "America/Vancouver"  # from 2026-11-01 on -07:00 all year; Tafl's ru
     ids=["local", "moment", "parameter", "last"],
 )
 def test_a_typed_date_time_in_a_period_of_older_rules_of_the_columns_time_zone_stops(act, value):
-    """Filter rows and Fill empty values in a column with a time zone. The advice works: without
-    the time zone, the column keeps the local times that the grid shows, and the typed value is one."""
+    """Fill empty values writes it into a column with a time zone. The advice works: without the
+    time zone, the column keeps the local times that the grid shows, and a typed local time is one."""
     at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone(VANCOUVER)
     df = pl.DataFrame({"Name": ["a", "b"], "Start": at})
-    message = (
-        rf"^'{re.escape(value.strip())}' \(column 'Start'\) is in a period in which Tafl's rules of the time zone "
-        r"America/Vancouver are older than its current rules and give other local times: from 2026-11-01 09:00:00 to "
-        r"2027-03-14 10:00:00 in UTC\. Before this step, change the column with Change type / format to Date and time, "
-        r"which has no time zone and keeps the local times that the grid shows$"
-    )
-    for operator in ("=", "<", "in"):
-        with pytest.raises(ranges.OutsideRange, match=message):
-            flt(act, df, ("Start", operator, value))
-    with pytest.raises(ranges.OutsideRange, match=message):
+    with pytest.raises(ranges.OutsideRange, match=_period_stop(value)):
         act("rows.fill", df, {"columns": ["Start"], "method": "value", "value": value})
     naive = act("columns.change_type", df, {"columns": [{"column": "Start", "type": "datetime"}]})
     assert naive["Start"].to_list() == [dt.datetime(2026, 7, 1, 12), None]
@@ -984,6 +986,65 @@ def test_a_typed_date_time_in_a_period_of_older_rules_of_the_columns_time_zone_s
         filled = act("rows.fill", naive, {"columns": ["Start"], "method": "value", "value": value})
         assert filled["Start"][1] == dt.datetime.fromisoformat(value)
         assert names(flt(act, filled, ("Start", "=", value))) == ["b"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-12-01 12:00",  # a local time deep inside the period: by both rules a moment in it (20:00 or 19:00 in UTC)
+        "2026-12-01T20:00:00Z",  # a moment
+        DateTimeText(" 2026-12-01 12:00:00 ", dt.datetime(2026, 12, 1, 12)),  # a parameter: a moment of this PC's clock
+        "now",
+        "2026-11-02 01:00",  # a day after the period's start, by Tafl's rules (09:00 in UTC)
+        "2027-03-13 01:59:59",  # a day and a second before its end
+        "2026-11-01T09:30:00Z",  # a moment near its start
+        "parameter near the start",
+        "now near the start",
+    ],
+    ids=["local", "moment", "parameter", "now", "a day after its start", "a day before its end", "moment near the start", "parameter near the start", "now near the start"],
+)
+def test_filter_rows_compares_a_date_time_in_such_a_period_exactly(act, value, monkeypatch):
+    """No value of the column is in the period (every step stops at one), so a moment there, and a
+    local time that is one there by both rules, compare the same with each value: the rows are
+    right. Before, these stopped too."""
+    start = dt.datetime(2026, 11, 1, 9, 30, tzinfo=dt.UTC)  # half an hour after the period's start
+    if value == "parameter near the start":  # that moment, as this PC's clock shows it
+        local = start.astimezone().replace(tzinfo=None)
+        value = DateTimeText(local.isoformat(sep=" "), local)
+    elif value == "now near the start":  # this PC's clock at that moment
+        now = pl.Series([start.replace(tzinfo=None)]).dt.replace_time_zone("UTC")
+        monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))
+        value = "now"
+    at = pl.Series([dt.datetime(2026, 7, 1, 19), dt.datetime(2098, 7, 1, 19), None]).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"Name": ["a", "b", "c"], "Start": at.dt.convert_time_zone(VANCOUVER)})
+    assert names(flt(act, df, ("Start", "<", value))) == ["a"]
+    assert names(flt(act, df, ("Start", ">=", value))) == ["b"]
+    assert names(flt(act, df, ("Start", "in", value))) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "zone", "period"),
+    [
+        ("2026-11-01 02:30", VANCOUVER, VANCOUVER_PERIOD),  # 10:30 in UTC by Tafl's rules: an hour and a half after its start
+        ("2026-11-02 00:59:59", VANCOUVER, VANCOUVER_PERIOD),  # a second less than a day after it
+        ("2027-03-13 02:00", VANCOUVER, VANCOUVER_PERIOD),  # a day before its end
+        ("2027-03-14 01:59:59.999999", VANCOUVER, VANCOUVER_PERIOD),  # its last microsecond
+        ("today", VANCOUVER, VANCOUVER_PERIOD),  # a local time too: here 2026-11-02 00:00, 08:00 in UTC by Tafl's rules
+        ("2026-03-29 03:30", "Europe/Chisinau", "from 2026-03-29 00:00:00 to 2026-03-29 01:00:00 in UTC"),  # an hour long
+    ],
+    ids=["start", "within a day of the start", "a day before the end", "end", "today", "Chisinau"],
+)
+def test_filter_rows_stops_at_a_local_time_within_a_day_of_the_ends_of_such_a_period(act, value, zone, period, monkeypatch):
+    """By the current rules such a local time can be a moment on the other side of the period's
+    start or end, where the column can hold values."""
+    if value == "today":  # this PC's clock at 2026-11-02 20:00 in UTC
+        now = pl.Series([dt.datetime(2026, 11, 2, 20)]).dt.replace_time_zone("UTC")
+        monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))
+    at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC")
+    df = pl.DataFrame({"Name": ["a", "b"], "Start": at.dt.convert_time_zone(zone)})
+    for operator in ("=", "<", "in"):
+        with pytest.raises(ranges.OutsideRange, match=_period_stop(value, period, zone)):
+            flt(act, df, ("Start", operator, value))
 
 
 def test_a_typed_date_time_just_outside_such_a_period_is_taken(act):

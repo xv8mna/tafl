@@ -12,8 +12,8 @@ by hour, then to the second), and compares the offsets of both from each transit
 the periods are exact to the second. It compares the moments from the year 1 to the end of 2099:
 Polars knows clock changes only up to 2099, a known limit of its own. Neither has a clock change
 before 1800 (Python's first is in 1844; Polars' offsets are checked twice a year before 1800), so
-Polars' are looked for from 1800 on; a zone's first offset can still differ (since 2024 the zone
-CST6CDT has the local mean time of Chicago before 1883, in Polars' older copy it has -06:00).
+Polars' are looked for from 1800 on; a zone's first offset can still differ (before 1883 the zone
+CST6CDT has -06:00 in Python's rules, and the local mean time of Chicago in Polars' copy).
 """
 
 from __future__ import annotations
@@ -101,15 +101,21 @@ def polars_transitions(name: str) -> list[int]:
     return seconds.filter(changes)["second"].to_list()
 
 
-def periods(name: str) -> list[tuple[int, int]]:
-    """The periods [start, end) in seconds since 1970 (UTC), from FIRST to END, in which Polars'
-    local time of the zone differs from Python's."""
+def offsets(name: str) -> tuple[list[int], list[int], list[int]]:
+    """The moments from FIRST on at which Polars' or Python's offset of the zone changes, in seconds
+    since 1970 (UTC), and Polars' and Python's offsets from each of them to the next."""
     zone = zoneinfo.ZoneInfo(name)
     points = sorted({FIRST, *python_transitions(name), *polars_transitions(name)})
-    theirs = polars_offsets(name, points).to_list()
+    return points, polars_offsets(name, points).to_list(), [python_offset(zone, point) for point in points]
+
+
+def periods(name: str, compared: tuple[list[int], list[int], list[int]] | None = None) -> list[tuple[int, int]]:
+    """The periods [start, end) in seconds since 1970 (UTC), from FIRST to END, in which Polars'
+    local time of the zone differs from Python's; ``compared``: the zone's ``offsets``, if known."""
+    points, theirs, ours = compared or offsets(name)
     found: list[tuple[int, int]] = []
     for index, point in enumerate(points):
-        if theirs[index] == python_offset(zone, point):
+        if theirs[index] == ours[index]:
             continue
         end = points[index + 1] if index + 1 < len(points) else END
         if found and found[-1][1] == point:

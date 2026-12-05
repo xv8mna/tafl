@@ -1,4 +1,5 @@
 import contextlib
+import datetime as dt
 import importlib.util
 import json
 import os
@@ -15,7 +16,7 @@ import duckdb
 import polars as pl
 import pytest
 
-from tafl.api import ActionError, Cancelled, Mode, P, action, connector, expressions
+from tafl.api import ActionError, Cancelled, Mode, P, SkipRest, action, connector, expressions, ranges
 from tafl.api.parameters import Failed
 from tafl.core import Connection, Engine, Parameter, Project, Registry, ResultCache, Status
 from tafl.core import parameters as core_parameters
@@ -1195,3 +1196,121 @@ def test_a_protected_engine_calculates_nothing(project, registry, monkeypatch):
     engine.protected = False  # trusted: the values are worked out, none of the above was kept
     assert engine.parameter_values()["Day"] != Failed(NOT_WORKED_OUT)
     assert engine.evaluate("Orders").ok
+
+
+# --- date-times in a period in which Tafl's rules of their time zone are older than its current rules
+
+VANCOUVER = "America/Vancouver"  # -07:00 all year from 2026-11-01 on; Tafl's rules still have its clock changes
+VANCOUVER_PERIOD = "(the period from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC)"
+
+
+def _vancouver(*moments: dt.datetime) -> pl.Series:
+    """Moments given in UTC, in the time zone America/Vancouver."""
+    return pl.Series(list(moments), dtype=pl.Datetime("us")).dt.replace_time_zone("UTC").dt.convert_time_zone(VANCOUVER)
+
+
+@pytest.fixture
+def zoned(tmp_path):
+    """A project whose tables start from frames of the test (a plugin's import step), its registry,
+    and those frames."""
+    frames: dict[str, pl.DataFrame] = {}
+    module = types.ModuleType("frames")
+
+    @action("demo.frame", "Frame", kind="source", params=[P.Text("name", "Name")])
+    def frame(df, p, ctx):
+        return frames[p.name]
+
+    module.frame = frame
+    registry = Registry()
+    registry.load_builtin()
+    registry.add_module(module)
+    project = Project(name="Zones")
+    project.path = tmp_path / "zones.tafl"
+    return types.SimpleNamespace(project=project, registry=registry, frames=frames)
+
+
+def _table(zoned, name: str, data: pl.DataFrame, *steps: tuple[str, dict]):
+    zoned.frames[name] = data
+    table = zoned.project.add_table(name)
+    zoned.project.add_step(table, "demo.frame", {"name": name})
+    for action_id, params in steps:
+        zoned.project.add_step(table, action_id, params)
+    return table
+
+
+MAIN = pl.DataFrame({"S": _vancouver(dt.datetime(2026, 10, 1, 19), dt.datetime(2027, 4, 1, 19)), "D": [dt.date(2026, 12, 1)] * 2, "g": ["x", "x"]})
+NAIVE_KEY = pl.DataFrame({"S": [dt.datetime(2026, 12, 1, 12)]})  # a local time: 20:00 in UTC by Tafl's rules (by the current ones 19:00)
+DATE_KEY = pl.DataFrame({"S": [dt.date(2026, 12, 1)]})  # midnight there: 08:00 in UTC by Tafl's rules (07:00)
+
+
+@pytest.mark.parametrize(
+    ("action_id", "params", "other", "column", "example"),
+    [
+        ("table.merge", {"other": "Other", "match": [{"column": "S", "other_column": "S"}], "how": "full"}, NAIVE_KEY, "S", "1 value is in such a period, e.g. 2026-12-01 20:00:00"),
+        ("table.merge", {"other": "Other", "match": [{"column": "S", "other_column": "S"}], "how": "full"}, DATE_KEY, "S", "1 value is in such a period, e.g. 2026-12-01 08:00:00"),
+        ("table.append", {"tables": ["Other"], "columns": "all"}, DATE_KEY, "S", "1 value is in such a period, e.g. 2026-12-01 08:00:00"),
+        ("reshape.unpivot", {"mode": "these", "columns": ["S", "D"], "name": "Column", "value": "Value", "drop_empty": False}, None, "Value", "2 values are in such a period, e.g. 2026-12-01 08:00:00"),
+        ("calc.aggregate", {"group_by": [], "calculations": [{"function": "mean", "column": "S", "name": "S"}]}, None, "S", "1 value is in such a period, e.g. 2026-12-31 19:00:00"),
+        ("calc.aggregate", {"group_by": ["g"], "calculations": [{"function": "median", "column": "S", "name": "^a.*$"}]}, None, "^a.*$", "1 value is in such a period, e.g. 2026-12-31 19:00:00"),
+        ("reshape.pivot", {"rows": [], "column": "g", "value": "S", "function": "mean", "order": "sorted"}, None, "x", "1 value is in such a period, e.g. 2026-12-31 19:00:00"),
+    ],
+    ids=["merge a local time", "merge a date", "append a date", "unpivot a date", "average", "median", "pivot average"],
+)
+def test_a_step_that_puts_a_date_time_into_a_period_of_older_rules_stops(zoned, action_id, params, other, column, example):
+    """Merge, Append and Unpivot put another table's or column's values into a column of the time
+    zone, as its local times by Tafl's older rules; Average and Median calculate new moments. The
+    engine looks at the data of every step that ran. The advice works: with the column changed to
+    Date and time before the step (in this table: the other one has none), the step runs."""
+    if other is not None:
+        _table(zoned, "Other", other)
+    table = _table(zoned, "Main", MAIN, (action_id, params))
+    result = Engine(zoned.project, zoned.registry).evaluate("Main")
+    assert [step.status for step in result.steps] == [Status.OK, Status.ERROR]
+    assert result.steps[1].error == (
+        f"Column “{column}”: Tafl's rules of the time zone America/Vancouver are older than its current rules, and give "
+        f"other local times in some periods. {example} in UTC {VANCOUVER_PERIOD}. {ranges.ZONE_RESULT}"
+    )
+    zoned.project.add_step(table, "columns.change_type", {"columns": [{"column": "S", "type": "datetime"}]}, index=1)
+    assert Engine(zoned.project, zoned.registry).evaluate("Main").ok
+
+
+def test_the_data_of_an_import_step_or_a_plugins_step_in_such_a_period_stops(zoned):
+    """The import's message is about the file; a later step's about the steps before it. Also the
+    data of a step that skips the rest of the table."""
+    module = types.ModuleType("winter")
+
+    @action("demo.winter", "Winter")
+    def winter(df, p, ctx):
+        return df.with_columns(_vancouver(dt.datetime(2026, 12, 1, 20), dt.datetime(2026, 7, 1, 19)).alias("S"))
+
+    @action("demo.winter_and_stop", "Winter and the rest skipped")
+    def winter_and_stop(df, p, ctx):
+        raise SkipRest("Nothing more to do", winter(df, p, ctx))
+
+    module.winter, module.winter_and_stop = winter, winter_and_stop
+    zoned.registry.add_module(module)
+    summer = pl.DataFrame({"S": _vancouver(dt.datetime(2026, 7, 1, 19), dt.datetime(2027, 7, 1, 19))})
+    _table(zoned, "Import", pl.DataFrame({"S": _vancouver(dt.datetime(2026, 7, 1, 19), dt.datetime(2026, 12, 1, 20))}))
+    _table(zoned, "Plugin", summer, ("demo.winter", {}))
+    _table(zoned, "Skipped", summer, ("demo.winter_and_stop", {}))
+    engine = Engine(zoned.project, zoned.registry)
+    stop = "1 value is in such a period, e.g. 2026-12-01 20:00:00 in UTC"
+    imported = engine.evaluate("Import").steps[0]
+    assert imported.status == Status.ERROR and stop in imported.error and imported.error.endswith(f". {ranges.ZONE_FILE}")
+    for name in ("Plugin", "Skipped"):
+        step = engine.evaluate(name).steps[1]
+        assert step.status == Status.ERROR and stop in step.error and step.error.endswith(f". {ranges.ZONE_RESULT}")
+
+
+def test_the_check_of_the_time_zones_skips_a_cached_step_and_a_table_passed_through(zoned, monkeypatch, tmp_path):
+    """A cached result was looked at when it was made; an export passes the table through unchanged."""
+    looked: list[list[str]] = []
+    check = ranges.check_zones
+    monkeypatch.setattr(ranges, "check_zones", lambda df, advice: (looked.append(df.columns), check(df, advice)))
+    summer = pl.DataFrame({"S": _vancouver(dt.datetime(2026, 7, 1, 19), dt.datetime(2027, 7, 1, 19)), "N": [1, 2]})
+    _table(zoned, "Main", summer, ("rows.sort", {"by": [{"column": "N", "order": "desc"}]}), ("csv.export", {"file": str(tmp_path / "out.csv")}))
+    engine = Engine(zoned.project, zoned.registry)
+    assert engine.evaluate("Main").ok and len(looked) == 2  # the import and Sort; the export is skipped in a preview
+    assert engine.evaluate("Main").ok and len(looked) == 2  # both cached
+    assert engine.run()["t1"].ok and len(looked) == 4  # a run calculates again; the export passes the table through
+    assert (tmp_path / "out.csv").exists()

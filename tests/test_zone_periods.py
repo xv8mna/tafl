@@ -10,9 +10,10 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-import tzdata
 
-from tafl.api import _zone_periods
+from tafl.api import _zone_periods, expressions, ranges
+
+tzdata = pytest.importorskip("tzdata")  # a dependency on Windows only (pyproject.toml): the table is of its rules
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,13 +38,42 @@ def test_the_table_is_of_the_versions_of_polars_and_tzdata_that_tafl_runs_with()
 
 def test_the_comparison_finds_the_periods_of_the_table_again():
     """The tool compares all zones; a zone that the table leaves out has the same local times in
-    both (with the versions above). Here only the zones of the table, a third of a second each."""
+    both (with the versions above; the release compares all of them). Here only the zones of the
+    table, a third of a second each. In the periods both rules' local times differ by less than a
+    day: by that, Filter rows and Find take a typed local time a day or more inside a period
+    (ranges.typed_period_problem)."""
     tool = _tool()
     zones = list(_zone_periods.PERIODS)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        found = dict(zip(zones, pool.map(tool.periods, zones), strict=True))
+        compared = dict(zip(zones, pool.map(tool.offsets, zones), strict=True))
+    found = {zone: tool.periods(zone, compared[zone]) for zone in zones}
     assert {zone: tuple(periods) for zone, periods in found.items()} == _zone_periods.PERIODS
     assert tool.module_text(found) == (ROOT / "src" / "tafl" / "api" / "_zone_periods.py").read_text(encoding="utf-8")
+    largest = max(abs(theirs - ours) for _, polars, python in compared.values() for theirs, ours in zip(polars, python, strict=True))
+    assert largest == 3600 and largest < ranges._PERIOD_MARGIN  # an hour (Africa/Casablanca, America/Vancouver, ...)
+
+
+def test_the_zones_whose_formulas_have_the_older_rules_too_are_those_that_ranges_names():
+    """In their periods a formula's timezone() gives other local times than the current rules too:
+    DuckDB's copy of the rules is older there as well (America/Winnipeg, Cuba, the zones of Brazil
+    in 1965, Europe/Dublin in 1925, ...). A stop's advice that names UTC says so for them, and puts
+    date-times without a time zone first. At the start, the middle and the last second of each
+    period (from 1800 on: neither rules have a clock change before)."""
+    since = int(dt.datetime(1800, 1, 1, tzinfo=dt.UTC).timestamp())
+    moments = [
+        (zone, second)
+        for zone, periods in _zone_periods.PERIODS.items()
+        for start, end in periods
+        for second in sorted({max(start, since), (max(start, since) + end) // 2, end - 1})
+    ]
+    frame = pl.DataFrame({"Z": [zone for zone, _ in moments], "S": [second * 1_000_000 for _, second in moments]})
+    frame = frame.with_columns(pl.col("S").cast(pl.Datetime("us", "UTC")))
+    local = expressions.evaluate(frame, "timezone([Z], [S])").to_list()
+    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+    current = [(epoch + dt.timedelta(seconds=second)).astimezone(zoneinfo.ZoneInfo(zone)).replace(tzinfo=None) for zone, second in moments]
+    old = {zone for (zone, _), theirs, ours in zip(moments, local, current, strict=True) if theirs != ours}
+    assert old == ranges._OLD_IN_FORMULAS
+    assert "America/Vancouver" not in old  # DuckDB has its current rules: -07:00 all year from 2026-11-01 on
 
 
 @pytest.mark.parametrize(

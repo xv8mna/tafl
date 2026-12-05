@@ -310,7 +310,7 @@ def _condition(
 
     if op in ("in", "not_in"):
         items = _items(c.value)
-        values = [i.lower() if text_column and not case_sensitive else _typed(i, dtype, c.column, typed) for i in items]
+        values = [i.lower() if text_column and not case_sensitive else _typed(i, dtype, c.column, typed, compared=True) for i in items]
         if isinstance(dtype, pl.Decimal):  # values the column can't hold aren't in it
             values = [v for v in (dtypes.decimal_on_scale(v, dtype.scale) for v in values) if v is not None]
         elif dtype.is_integer():  # the same for whole numbers: not 1,5, and 300 not for an Int8
@@ -338,7 +338,7 @@ def _condition(
             )
         value: Any = c.value if case_sensitive else c.value.lower()
     else:
-        value = _typed(c.value, dtype, c.column, typed)
+        value = _typed(c.value, dtype, c.column, typed, compared=True)
         if dtype.is_integer() and not _holds(dtype, value):  # no whole number the column holds: with all its digits
             exact = _exact(c.value, typed)
             if exact is not None:
@@ -549,10 +549,15 @@ def _whole_comparison(column: pl.Expr, op: str, value: Decimal, dtype: pl.DataTy
     return _COMPARE[op](column, pl.lit(floor, dtype=dtype))
 
 
-def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None) -> Any:
+def _typed(
+    text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ...], Any] | None, *, compared: bool = False
+) -> Any:
     """``_literal``, kept in ``typed`` for the next column of the same type: reading a value takes
     Polars a millisecond or more, and a step can have thousands of columns (``_read_numbers``
-    reads the numbers of a step before, all at once)."""
+    reads the numbers of a step before, all at once). ``compared``: the value is only compared
+    with the column's (Filter rows), so in a period of the column's time zone (see
+    ``ranges.typed_period_problem``) a moment is exact (now, a date-time parameter, a date-time
+    with a time zone), and a local time stops only within a day of the period's start or end."""
     if typed is None:
         value = _literal(text, dtype, column)
     else:
@@ -565,12 +570,20 @@ def _typed(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, ..
     if value is _TOO_LONG:  # the same: a number of more digits than Tafl takes in, read before they were written
         raise ranges.OutsideRange(ranges.typed_too_long(text, column))
     if isinstance(value, _Moment) and dtype == pl.Datetime and dtype.time_zone is not None:  # also today, now, parameters
-        if (problem := ranges.typed_period_problem(text, dtype.time_zone, value.ns // 1000, column)) is not None:
-            raise ranges.OutsideRange(problem)
+        if not (compared and _one_moment(text)):  # a moment compares exactly (see ranges.typed_period_problem)
+            if (problem := ranges.typed_period_problem(text, dtype.time_zone, value.ns // 1000, column, compared=compared)) is not None:
+                raise ranges.OutsideRange(problem)
     if dtype.is_float():  # the decimal number is the value (a whole-number column compares the digits: see _condition)
         plain = None if typed is None else typed.get(("plain", text.strip()))  # as _read_numbers read it
         _number_in_range(text.strip(), value, dtype, column, plain)
     return value
+
+
+def _one_moment(text: str) -> bool:
+    """Whether a typed date-time is one moment, whatever the rules of a time zone: now, a date-time
+    parameter, or one with a time zone (2026-12-01T20:00:00Z, see ``_offset``)."""
+    value = text.strip()
+    return isinstance(text, parameters.DateTimeText) or value.lower() in ("now", "jetzt") or _offset(value) is not None
 
 
 def _key(text: str, dtype: pl.DataType) -> tuple[Any, ...]:

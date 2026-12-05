@@ -51,6 +51,7 @@ from tafl.api import (
     Params,
     SkipRest,
     ValidationContext,
+    ranges,
 )
 from tafl.api.database import open_database
 from tafl.api.errors import NO_MEMORY
@@ -952,6 +953,8 @@ class _Evaluation:
             data = e.df if e.df is not None else df if df is not None else pl.DataFrame()
             if not isinstance(data, pl.DataFrame):
                 return _error(step, f"'{action.name}' did not return a table", messages=ctx.messages, seconds=seconds)
+            if data is not df and (zones := _zones(data, index)) is not None:
+                return _error(step, zones, messages=ctx.messages, seconds=time.perf_counter() - started)
             message = str(e.message).strip() or f"Step {index + 1} skips the rest of the table"
             read = _imported(ctx) if index == 0 else None
             if keep:
@@ -983,6 +986,10 @@ class _Evaluation:
             out = df
         if not isinstance(out, pl.DataFrame):
             return _error(step, f"'{action.name}' did not return a table", messages=ctx.messages, seconds=seconds)
+        if out is not df:  # new data (a table passed through unchanged was looked at before)
+            if (zones := _zones(out, index)) is not None:
+                return _error(step, zones, messages=ctx.messages, seconds=time.perf_counter() - started)
+            seconds = time.perf_counter() - started
         own = ctx.messages[len(warnings) :]
         if out is df:  # passed the table through unchanged: later steps keep their cache keys
             key, own = prev_key, None  # the result stays the previous step's, with its messages
@@ -1196,6 +1203,19 @@ def _empty_and_skipped(deps: Mapping[str, TableResult]) -> str | None:
         data = dependency.df
         if dependency.skipped_from is not None and data is not None and data.height == 0:
             return ref
+    return None
+
+
+def _zones(df: pl.DataFrame, index: int) -> str | None:
+    """The message when the data of the step ``index`` of a table has a date-time in a period in which
+    Tafl's rules of its time zone are older than the zone's current rules (``ranges.check_zones``):
+    every step that ran is looked at, as no step can tell all the ways in which it puts values into
+    such a column (Merge, Append, Unpivot, Aggregate, Pivot, a plugin's step). The first step's data
+    comes from a file or a database, which the advice is about."""
+    try:
+        ranges.check_zones(df, ranges.ZONE_FILE if index == 0 else ranges.ZONE_RESULT)
+    except ranges.OutsideRange as e:
+        return str(e)
     return None
 
 
