@@ -947,13 +947,23 @@ def test_excel_day_numbers_count_as_excel_counts_them():
         dt.datetime(1900, 3, 1),
         dt.datetime(2025, 1, 1),
     ]
-    for values, shown in (([60], "1 value (e.g. 60). Correct it"), ([1, 60.5, 59.9999999999], "2 values (e.g. 60.5). Correct them")):
+    for values, shown in (([60], "1 value (e.g. 60): correct it"), ([1, 60.5, 59.9999999999], "2 values (e.g. 60.5): correct them")):
         with pytest.raises(ranges.OutsideRange) as raised:
             dtypes.excel_serial_to_datetime(pl.Series("Day", values, strict=False))  # whole numbers, or decimal numbers
         assert str(raised.value) == (
             "Day: Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel "
-            f"counts it: {shown} before this step"
+            f"counts it; with a fraction, such as 60.25, it is a time of day on that day. {shown} before this step"
         )
+        empty = dtypes.excel_serial_to_datetime(pl.Series("Day", values, strict=False), empty_day_60=True)
+        assert empty.name == "Day" and [value is None for value in empty.to_list()] == [value != 1 for value in values]
+    assert dtypes.excel_day_60(pl.Series("^a.*$", [59.99999999, 59.9999999999, 60.5, 60.99999999999, None, math.nan])).to_list() == [
+        False,
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
 
 
 _ENDS = [2**63 - 1, 2**63 - 1 - 3600 * 10**9, 2**63 - 1 - 2 * 86_400 * 10**9, -(2**63) + 1, -(2**63) + 7200 * 10**9, 0, -1500, -(10**18) - 7, 10**18 + 999]

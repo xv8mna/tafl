@@ -279,12 +279,12 @@ def _check_day_60(reader, sheet: str, p, path: Path, out: pl.DataFrame, places: 
         raise ActionError(f"Could not read sheet '{sheet}' of {path.name}: {e}") from None
     names = {places[name]: name for name in maybe}
     for place, values in sorted(zip(read, days.iter_columns()), key=lambda pair: pair[0]):  # in the sheet's order
-        rows = values.is_between(*_DAY_60, closed="left").arg_true()
+        rows = values.alias("days").is_between(*_DAY_60, closed="left").arg_true()  # a fixed name: arg_true reads ^a.*$ as a pattern
         if rows.len():
             raise ActionError(
                 f"Sheet '{sheet}' of {path.name}, column '{names[place]}': the date 1900-02-29, first in row "
                 f"{p.header_row + 1 + rows[0]}, doesn't exist (1900 was no leap year), although Excel counts it as its "
-                "day 60. Correct the date in the workbook"
+                "day 60; a cell that shows only a time of day can be on that day too. Correct the cell in the workbook"
             )
 
 

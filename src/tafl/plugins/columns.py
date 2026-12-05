@@ -158,8 +158,8 @@ def change_type(df, p, ctx):
             hint = ""
             if c.type == "integer":
                 hint = _whole_number_hint(source.filter(failed), p.decimal)
-            elif _beyond_day_numbers(source, failed, c):
-                hint = ". Numbers are Excel day numbers, up to 2,958,465 (31.12.9999): for a number such as 20260131, give the format yyyymmdd"
+            elif c.type in ("date", "datetime"):
+                hint = _day_number_hint(source.filter(failed), c)
             if p.on_error == "fail":
                 raise ActionError(message + hint)
             ctx.warn(message + " (now empty)" + hint)
@@ -195,12 +195,18 @@ def _whole_number_hint(values: pl.Series, decimal: str) -> str:
     return "".join(f". {hint}" for hint in hints)
 
 
-def _beyond_day_numbers(source: pl.Series, failed: pl.Series, c) -> bool:
-    """Whether numbers that became no date are numbers beyond Excel's days (not NaN or infinity),
-    read as day numbers: then they are probably dates written as digits, such as 20260131."""
-    if c.type not in ("date", "datetime") or not source.dtype.is_numeric() or dtypes.is_digit_format(c.format.strip()):
-        return False
-    return source.filter(failed).cast(pl.Float64).is_finite().any()
+def _day_number_hint(values: pl.Series, c) -> str:
+    """Why ``values`` (named "value"), numbers read as Excel day numbers, became no date: Excel's
+    day 60, which doesn't exist (see ``dtypes.excel_day_60``), or a number beyond Excel's days (not
+    NaN or infinity), which is probably a date written as digits, such as 20260131. Empty for
+    other values, and for numbers read with a format of digits."""
+    if not values.dtype.is_numeric() or dtypes.is_digit_format(c.format.strip()):
+        return ""
+    on_60 = dtypes.excel_day_60(values)
+    hints = [dtypes.EXCEL_DAY_60] if on_60.any() else []
+    if values.filter(~on_60).cast(pl.Float64).is_finite().any():
+        hints.append("Numbers are Excel day numbers, up to 2,958,465 (31.12.9999): for a number such as 20260131, give the format yyyymmdd")
+    return "".join(f". {hint}" for hint in hints)
 
 
 def _warn_rounded(name: str, source: pl.Series, converted: pl.Series, decimal: str, ctx) -> None:
@@ -305,8 +311,8 @@ def _convert(s: pl.Series, target: str, fmt: str, decimal: str) -> pl.Series:
             parsed = s.cast(pl.Datetime("us"))
         elif source == pl.Datetime:  # the local time of a time zone, as the grid shows it, with all its digits
             parsed = _local_times(s, dates=target == "date")
-        elif source.is_numeric():  # Excel day numbers; with a format of digits such as yyyymmdd, the digits
-            parsed = dtypes.numbers_to_datetimes(s, fmt)
+        elif source.is_numeric():  # Excel day numbers; with a format of digits such as yyyymmdd, the digits. Day 60
+            parsed = dtypes.numbers_to_datetimes(s, fmt, empty_day_60=True)  # follows "Values that can't be converted"
         else:
             raise ActionError(f"{s.name}: {_kind(source)} can't become a date")
         if target == "date" and parsed.dtype != pl.Date:

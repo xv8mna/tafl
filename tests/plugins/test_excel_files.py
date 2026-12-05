@@ -912,7 +912,8 @@ def _day_numbers_book(path: Path, columns: dict[str, list], fmt: str = "dd.mm.yy
 def _day_60_message(column: str, row: int, file: str = "days.xlsx") -> str:
     return (
         f"Sheet 'S' of {file}, column '{column}': the date 1900-02-29, first in row {row}, doesn't exist (1900 was no leap "
-        "year), although Excel counts it as its day 60. Correct the date in the workbook"
+        "year), although Excel counts it as its day 60; a cell that shows only a time of day can be on that day too. "
+        "Correct the cell in the workbook"
     )
 
 
@@ -923,6 +924,7 @@ def _day_60_message(column: str, row: int, file: str = "days.xlsx") -> str:
         ([60.5, 59], 2),  # a date-time on that day
         ([59, 60.99998842592], 3),  # its last second
         ([None, 59, 60], 4),
+        ([61, 60.5], 3),  # a date-time on that day, and no midnight of 1900-02-28 in the column
     ],
 )
 def test_excels_day_60_stops_the_import(act, tmp_path, values, row):
@@ -932,6 +934,15 @@ def test_excels_day_60_stops_the_import(act, tmp_path, values, row):
     with pytest.raises(ActionError) as raised:
         act("excel.import", None, {"file": str(path)})
     assert str(raised.value) == _day_60_message("When", row)
+
+
+def test_a_time_of_day_on_excels_day_60_stops_the_import(act, tmp_path):
+    """A cell of Excel's day 60 that shows only a time of day (60.25 as 06:00, as a sum of times
+    can be): the message says that such a cell can be on that day."""
+    path = _day_numbers_book(tmp_path / "days.xlsx", {"When": [0.25, 60.25]}, "hh:mm")
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path)})
+    assert str(raised.value) == _day_60_message("When", 3)
 
 
 def test_the_days_around_excels_day_60_come_in(act, tmp_path):
@@ -960,12 +971,16 @@ def test_excels_day_60_counts_the_rows_of_the_sheet(act, tmp_path):
 
 
 def test_excels_day_60_in_a_column_of_several_kinds_of_cells(act, tmp_path):
-    """Such a column becomes text, with the date 1900-02-28 00:00:00 for day 60: it stops too. The
-    text 1900-02-28 itself is no day 60."""
+    """Such a column becomes text, with the date 1900-02-28 00:00:00 for day 60 (1900-02-28 12:00:00
+    for 60.5): it stops too. The text 1900-02-28 itself is no day 60."""
     path = _day_numbers_book(tmp_path / "days.xlsx", {"Note": ["1900-02-28 00:00:00", 59, "x"], "Mixed": ["x", 59, 60]})
     with pytest.raises(ActionError) as raised:
         act("excel.import", None, {"file": str(path)})
     assert str(raised.value) == _day_60_message("Mixed", 4)
+    path = _day_numbers_book(tmp_path / "noon.xlsx", {"Mixed": ["x", 60.5]})
+    with pytest.raises(ActionError) as raised:
+        act("excel.import", None, {"file": str(path)})
+    assert str(raised.value) == _day_60_message("Mixed", 3, "noon.xlsx")
     path = _day_numbers_book(tmp_path / "text.xlsx", {"Note": ["1900-02-28 00:00:00", 59, "x"]})
     df = act("excel.import", None, {"file": str(path)})
     assert df["Note"].to_list() == ["1900-02-28 00:00:00", "1900-02-28 00:00:00", "x"]

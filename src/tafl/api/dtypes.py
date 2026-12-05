@@ -563,39 +563,55 @@ def parse_booleans(s: pl.Series) -> pl.Series:
     return text.replace_strict(mapping, default=None, return_dtype=pl.Boolean).alias(s.name)
 
 
-def excel_serial_to_datetime(s: pl.Series) -> pl.Series:
+def excel_serial_to_datetime(s: pl.Series, *, empty_day_60: bool = False) -> pl.Series:
     """Excel day numbers (45658 = 2025-01-01, fractions = time of day) -> Datetime, as Excel counts
     them: 1 is 1900-01-01, 59 is 1900-02-28 and 61 is 1900-03-01 (see ``_EXCEL_EPOCH``). Day 60,
-    Excel's 1900-02-29, doesn't exist: it stops with an OutsideRange (so does a time on that day).
-    A day number whose date is not in the years 1 to 9999 (before -693594, which is 0001-01-01,
-    or after 2958465, which is 9999-12-31), NaN and infinity become empty. Before, the days 1 to
-    60 came out one day earlier: 1 as 1899-12-31, 60 as 1900-02-28."""
+    Excel's 1900-02-29, doesn't exist: it stops with an OutsideRange (so does a time on that day;
+    see ``excel_day_60``), or becomes empty with ``empty_day_60``. A day number whose date is not in
+    the years 1 to 9999 (before -693594, which is 0001-01-01, or after 2958465, which is
+    9999-12-31), NaN and infinity become empty. Before, the days 1 to 60 came out one day earlier:
+    1 as 1899-12-31, 60 as 1900-02-28."""
     days = s.alias("days").cast(pl.Float64)  # a fixed name, as in _clean_text
     low = days.min()
     if low is None or low >= 61:  # a quick look: mostly all days are from 1900-03-01 on
         return days.to_frame().select(_LATER_DAYS.alias(s.name)).to_series()
     out = days.to_frame().select(_ALL_DAYS.alias("moment"), _ON_DAY_60.alias("day_60"))
     if count := out["day_60"].sum():
+        if empty_day_60:
+            return out.select(pl.when(~pl.col("day_60")).then(pl.col("moment")).alias(s.name)).to_series()
         example = s.filter(out["day_60"])[0]
         raise OutsideRange(
-            f"{s.name}: Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although "
-            f"Excel counts it: {count:,} value{'s' if count > 1 else ''} (e.g. {example}). Correct "
+            f"{s.name}: {EXCEL_DAY_60}. {count:,} value{'s' if count > 1 else ''} (e.g. {example}): correct "
             f"{'them' if count > 1 else 'it'} before this step"
         )
     return out["moment"].alias(s.name)
 
 
-def numbers_to_datetimes(s: pl.Series, fmt: str = "") -> pl.Series:
+EXCEL_DAY_60 = (
+    "Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel counts it; "
+    "with a fraction, such as 60.25, it is a time of day on that day"
+)
+
+
+def excel_day_60(s: pl.Series) -> pl.Series:
+    """For Excel day numbers: whether each one is on Excel's day 60, 1900-02-29, which doesn't exist
+    (see ``excel_serial_to_datetime``), to the millisecond, as Excel shows them: 59.9999999999 is,
+    60.99999999999 is 1900-03-01. Empty values, NaN and infinity are not."""
+    days = s.alias("days").cast(pl.Float64)  # a fixed name, as in _clean_text
+    return days.to_frame().select(_ON_DAY_60.fill_null(False).alias(s.name)).to_series()
+
+
+def numbers_to_datetimes(s: pl.Series, fmt: str = "", *, empty_day_60: bool = False) -> pl.Series:
     """Numbers -> Datetime. With a date format of digits only (yyyymmdd, ddmmyyyy, yymmdd,
     yyyymmddhhmmss), the digits of each whole number are read with it, as the text of the digits
     would be: 20260131 is 31.01.2026. A number with fewer digits than such a format lost its
     leading zeros, and gets them back (1012026 is 01012026 for ddmmyyyy), unless the format starts
     with a four-digit year. Decimal numbers that are whole count as whole (20260131.0); others
     can't be read with a format and become empty. With another format or none, the numbers are
-    Excel day numbers (``excel_serial_to_datetime``)."""
+    Excel day numbers (``excel_serial_to_datetime``, with ``empty_day_60``)."""
     width = _digit_format(fmt)
     if width is None:
-        return excel_serial_to_datetime(s)
+        return excel_serial_to_datetime(s, empty_day_60=empty_day_60)
     name, s = s.name, s.alias("value")  # a fixed name, as in _clean_text
     text = text_expr(_VALUE, s.dtype).str.replace(r"\.0+$", "")  # 20260131.00 of an exact decimal: its digits
     if width:

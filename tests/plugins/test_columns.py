@@ -209,26 +209,50 @@ def test_excel_day_numbers_before_march_1900_are_the_days_that_excel_shows(act):
     assert change(act, df, "Late", "datetime").to_list()[:2] == [dt.datetime(1900, 3, 1), dt.datetime(1900, 2, 28, 12)]
 
 
+_DAY_60_HINT = (
+    ". Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel counts it; "
+    "with a fraction, such as 60.25, it is a time of day on that day"
+)
+
+
 @pytest.mark.parametrize(
-    ("values", "shown"),
+    ("values", "shown", "kept"),
     [
-        ([1, 60, 61], "1 value (e.g. 60). Correct it"),
-        ([60.5, 60.99998842592, 59], "2 values (e.g. 60.5). Correct them"),
-        ([59.9999999999], "1 value (e.g. 59.9999999999). Correct it"),  # 1900-02-29 00:00:00 to the millisecond
-        ([61.0, 60.5], "1 value (e.g. 60.5). Correct it"),  # the lowest one is on that day
+        ([1, 60, 61], "1 value(s) could not be converted to {}, e.g. '60'", [True, False, True]),
+        ([60.5, 60.99998842592, 59], "2 value(s) could not be converted to {}, e.g. '60.5', '60.99998842592'", [False, False, True]),
+        ([59.9999999999], "1 value(s) could not be converted to {}, e.g. '59.9999999999'", [False]),  # 1900-02-29 to the ms
+        ([61.0, 60.5, None], "1 value(s) could not be converted to {}, e.g. '60.5'", [True, False, False]),  # the lowest one
     ],
 )
 @pytest.mark.parametrize("type_", ["date", "datetime"])
-@pytest.mark.parametrize("on_error", ["empty", "fail"])
-def test_excels_day_number_60_stops_change_type(act, values, shown, type_, on_error):
-    """Excel's 1900-02-29 doesn't exist: the step stops, also where values that can't be converted
-    become empty. Before, 60 became 1900-02-28 without a message."""
+def test_excels_day_number_60_follows_values_that_cant_be_converted(act, values, shown, kept, type_):
+    """Excel's 1900-02-29 doesn't exist: as a number beyond Excel's days, it becomes empty with a
+    warning that says why, or the step stops with that text. Before, 60 became 1900-02-28 without
+    a message (in 0.7.2 at first, the step stopped also where such values become empty)."""
+    message = "Day: " + shown.format("Date" if type_ == "date" else "Date and time")
+    df = pl.DataFrame({"Day": values})
+    ctx = StubContext()
+    out = change(act, df, "Day", type_, ctx=ctx)
+    assert [value is not None for value in out.to_list()] == kept
+    assert ctx.warnings == [message + " (now empty)" + _DAY_60_HINT]
     with pytest.raises(ActionError) as raised:
-        change(act, pl.DataFrame({"Day": values}), "Day", type_, on_error=on_error)
-    assert str(raised.value) == (
-        "Day: Excel's day number 60 is 1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel "
-        f"counts it: {shown} before this step"
-    )
+        change(act, df, "Day", type_, on_error="fail")
+    assert str(raised.value) == message + _DAY_60_HINT
+
+
+def test_day_60_and_numbers_beyond_excels_days_get_both_reasons(act):
+    """A column with both: the warning says why each kind became empty; NaN and infinity get none."""
+    df = pl.DataFrame({"Day": [60.0, 20260131.0, 45658.0], "Odd": [60.0, float("nan"), float("inf")]})
+    ctx = StubContext()
+    assert change(act, df, "Day", "date", ctx=ctx).to_list() == [None, None, dt.date(2025, 1, 1)]
+    beyond = ". Numbers are Excel day numbers, up to 2,958,465 (31.12.9999): for a number such as 20260131, give the format yyyymmdd"
+    assert ctx.warnings == [f"Day: 2 value(s) could not be converted to Date, e.g. '60.0', '20260131.0' (now empty){_DAY_60_HINT}{beyond}"]
+    ctx = StubContext()
+    assert change(act, df, "Odd", "date", ctx=ctx).to_list() == [None, None, None]
+    assert ctx.warnings == [f"Odd: 3 value(s) could not be converted to Date, e.g. '60.0', 'nan', 'inf' (now empty){_DAY_60_HINT}"]
+    ctx = StubContext()  # with a format of digits, 60 is no day number
+    assert change(act, df, "Day", "date", fmt="yyyymmdd", ctx=ctx).to_list() == [None, dt.date(2026, 1, 31), None]
+    assert ctx.warnings == ["Day: 2 value(s) could not be converted to Date, e.g. '60.0', '45658.0' (now empty)"]
 
 
 def test_numbers_to_dates_with_a_format_of_digits(act):

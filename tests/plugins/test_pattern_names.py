@@ -701,21 +701,23 @@ def _csv(r: Run) -> Path:
     return path
 
 
-def _workbook(r: Run) -> Path:
-    """Whole numbers (K), texts (S), date-times (F), date-times at midnight (D) and times (T)."""
+def _workbook(r: Run, day_60: bool = False) -> Path:
+    """Whole numbers (K), texts (S), date-times (F), date-times at midnight (D) and times (T). D has
+    1900-02-28, Excel's day 59, which the import looks at again (``day_60``: Excel's day 60, which
+    stops it)."""
     path = r.folder / "in.xlsx"
     book = xlsxwriter.Workbook(str(path))
     sheet, stamp = book.add_worksheet("Sheet1"), book.add_format({"num_format": "yyyy-mm-dd hh:mm"})
     sheet.write_row(0, 0, [r["K"], "abc", "x", r["S"], r["F"], r["D"], r["T"]])
     rows = [
         (1, 1.5, "a", "p", dt.datetime(2025, 1, 1, 8), dt.datetime(2025, 1, 2), dt.time(8, 30)),
-        (2, 2.5, "b", None, None, None, None),
+        (2, 2.5, "b", None, None, 60 if day_60 else dt.datetime(1900, 2, 28), None),
         (2, 3.0, "c", "q", dt.datetime(2025, 6, 1, 8, 30), dt.datetime(2025, 1, 3), dt.time(9)),
     ]
     for number, values in enumerate(rows, 1):
         for column, value in enumerate(values):
-            if isinstance(value, (dt.datetime, dt.time)):
-                sheet.write_datetime(number, column, value, stamp)
+            if isinstance(value, (dt.datetime, dt.time)) or (day_60 and value == 60):
+                sheet.write(number, column, value, stamp)
             elif value is not None:
                 sheet.write(number, column, value)
     book.close()
@@ -758,6 +760,9 @@ for _role in ("K", "S", "F"):
     )
 for _role in ("K", "S", "F", "D", "T"):
     case(f"excel.import header {_role}", _role)(lambda r: r.step("excel.import", None, {"file": str(_workbook(r))}))
+case("excel.import D with Excel's day 60", "D", refused=True)(
+    lambda r: r.step("excel.import", None, {"file": str(_workbook(r, day_60=True))})
+)
 
 
 @case("parquet.import whole numbers of 128 bits beyond 38 digits in K and K2", "K", "K2", refused=True)
