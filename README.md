@@ -546,12 +546,11 @@ date-times with a time zone are written in that zone's local time. Whole numbers
 decimals with more than 15 significant digits stay numbers, which Excel rounds to 15 digits: the
 step warns how many each column has (change such a column to text to keep every digit). Text
 stays text, exactly as it is, in the cells and in the column names, however the file is written:
-`=1+1` is no formula, and
-a column of web addresses is not clickable in the file. A sheet holds 1,048,575 rows
-below its header: a bigger table stops the export (filter it, or export to CSV). A cell holds
-32,767 characters: longer texts, lists, records and column names are cut, with a warning. Column
-names must differ in more than upper and lower case, as an Excel table can't tell `Name` from `NAME`: the export stops before it
-changes a file. If the file exists:
+`=1+1` is no formula, and a column of web addresses is not clickable in the file. A sheet holds
+1,048,575 rows below its header: a bigger table stops the export (filter it, or export to CSV). A
+cell holds 32,767 characters (an emoji counts as two): longer texts, lists, records and column names
+are cut, with a warning. Column names must differ in more than upper and lower case, as an Excel
+table can't tell `Name` from `NAME`: the export stops before it changes a file. If the file exists:
 
 - **Replace the whole file**, or
 - **Replace only this sheet, keep the other sheets**: for a report workbook whose other sheets
