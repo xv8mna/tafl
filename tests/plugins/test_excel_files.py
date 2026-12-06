@@ -123,6 +123,83 @@ def test_a_format_of_only_invisible_characters_counts_as_none(registry, act, tmp
     assert cells["C2"].value == dt.datetime(2025, 12, 31)
 
 
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [("\u200byyyy", "'<U+200B>yyyy'"), ("yyyy\u00a0", "'yyyy<U+00A0>'"), ("yyyy\t", "'yyyy<U+0009>'"), ("yyyy\x01", "'yyyy<U+0001>'")],
+    ids=["zero-width space", "no-break space", "tab", "U+0001"],
+)
+def test_the_message_of_two_formats_shows_the_characters_that_arent_printable(registry, written, shown):
+    """So that two formats that look the same can be told apart; before, the message showed
+    'yyyy' twice. Printable characters stay as they are."""
+    action = registry.actions["excel.export"]
+    rows = formats(("Day", written), ("Day", "yyyy"))
+    problems = action.check(action.resolve({"file": "x.xlsx", "column_formats": rows}), ValidationContext(columns=["Day"]))
+    assert problems[-1] == f"Formats for single columns, rows 1 and 2: column 'Day' has two formats, {shown} and 'yyyy'. Give each column one row"
+    rows = formats(("Day", "dd.mm.yyyy €"), ("Day", "yyyy 年"))
+    problems = action.check(action.resolve({"file": "x.xlsx", "column_formats": rows}), ValidationContext(columns=["Day"]))
+    assert problems == ["Formats for single columns, rows 1 and 2: column 'Day' has two formats, 'dd.mm.yyyy €' and 'yyyy 年'. Give each column one row"]
+
+
+@pytest.mark.parametrize(
+    ("written", "code"),
+    [("dd.mm.yyyy\x01", "U+0001"), ("\x000", "U+0000"), ("\x0b0%", "U+000B"), ("0%\x1c", "U+001C"), ("0\r", "U+000D"),
+     ("0\ufffe", "U+FFFE"), ("\uffff", "U+FFFF")],
+)
+def test_a_format_with_a_character_that_an_excel_file_cant_hold_stops_the_export(registry, act, tmp_path, written, code):
+    """Control characters other than tab and line feed, U+FFFE and U+FFFF: in the check before the
+    step runs (a preview shows it) and in the run, before a file is written. Before, the character
+    went into the file, which was no valid XML: openpyxl couldn't open it, LibreOffice showed it
+    without any formats (31.01.2025 as 45688)."""
+    df = pl.DataFrame({"Day": [dt.date(2025, 1, 31)], "Qty": [7]})
+    path = tmp_path / "out.xlsx"
+    action = registry.actions["excel.export"]
+    tail = f"holds the character {code}, which an Excel file can't hold in a format. Remove it"
+    for params, problem in (
+        ({"date_format": written}, f"Date format: the format {tail}"),
+        ({"datetime_format": written}, f"Date-time format: the format {tail}"),
+        ({"integer_format": written}, f"Whole number format: the format {tail}"),
+        ({"number_format": written}, f"Decimal number format: the format {tail}"),
+        ({"column_formats": formats(("Qty", "0"), ("Day", written))}, f"Formats for single columns, row 2: the format of column 'Day' {tail}"),
+    ):
+        params = {"file": str(path), **params}
+        assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == [problem]
+        with pytest.raises(ActionError) as stop:
+            act("excel.export", df, params, StubContext(mode="run"))
+        assert str(stop.value) == problem
+        assert not path.exists()
+
+
+@pytest.mark.parametrize("written", ["\x0b", "\x0c\x1c\x1d\x1e\x1f", " \x0b\u200b"], ids=["U+000B", "U+000C, U+001C to U+001F", "mixed"])
+def test_a_format_of_only_such_characters_that_are_whitespace_is_still_none(registry, act, tmp_path, written):
+    """U+000B, U+000C and U+001C to U+001F are whitespace: such a format counts as none (see
+    test_a_format_of_only_invisible_characters_counts_as_none). Tab and line feed don't stop."""
+    df = pl.DataFrame({"Day": [dt.date(2025, 1, 31)], "Qty": [7]})
+    path = tmp_path / "out.xlsx"
+    action = registry.actions["excel.export"]
+    params = {"file": str(path), "date_format": written, "column_formats": formats(("Qty", written))}
+    assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == []
+    act("excel.export", df, params, StubContext(mode="run"))
+    cells = openpyxl.load_workbook(path)["Sheet1"]
+    assert [cells["A2"].number_format, cells["B2"].number_format] == ["dd.mm.yyyy", "0"]
+    tabs = {"file": str(path), "date_format": "dd.mm.yyyy\t", "column_formats": formats(("Qty", "0\n"))}
+    assert action.check(action.resolve(tabs), ValidationContext(columns=df.columns)) == []
+
+
+def test_a_format_that_an_excel_file_cant_hold_is_a_warning_while_editing_and_stops_a_run(registry, tmp_path):
+    (tmp_path / "rates.csv").write_text("Rate\n0,19\n", encoding="utf-8")
+    project = Project(name="Test")
+    project.path = tmp_path / "test.tafl"
+    table = project.add_table("Rates")
+    project.add_step(table, "csv.import", {"file": "rates.csv"})
+    project.add_step(table, "excel.export", {"file": "out.xlsx", "number_format": "0.00\x01"})
+    problem = "Decimal number format: the format holds the character U+0001, which an Excel file can't hold in a format. Remove it"
+    preview = Engine(project, registry).run(mode="preview")[table.id]
+    assert preview.ok and ("warning", problem) in preview.steps[1].messages
+    run = Engine(project, registry).run(mode="run")[table.id]
+    assert not run.ok and run.steps[1].error == problem
+    assert not (tmp_path / "out.xlsx").exists()
+
+
 def test_a_column_with_two_formats_is_a_warning_while_editing_and_stops_a_run(registry, tmp_path):
     (tmp_path / "rates.csv").write_text("Rate\n0,19\n", encoding="utf-8")
     project = Project(name="Test")
@@ -145,6 +222,35 @@ def test_export_checks_file_and_sheet_names(act, tmp_path):
         act("excel.export", df, {"file": str(tmp_path / "out.xls")})
     with pytest.raises(ActionError, match="31 characters"):
         act("excel.export", df, {"file": str(tmp_path / "out.xlsx"), "sheet": "a/b"})
+
+
+SHEET_NAMES = (
+    "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\, no control characters "
+    "and no ' at the start or end"
+)
+
+
+@pytest.mark.parametrize(
+    "name", ["Da\x00ta", "Da\x01ta", "Da\tta", "Da\nta", "Da\x1fta", "Da\ufffeta", "Data\uffffs"],
+    ids=["U+0000", "U+0001", "tab", "line feed", "U+001F", "U+FFFE", "U+FFFF"],
+)
+@pytest.mark.parametrize("existing", [False, True], ids=["new file", "into a workbook"])
+def test_a_sheet_name_with_a_control_character_stops_the_export(act, tmp_path, name, existing):
+    """Before, a new file got the name as it was, and was no valid XML (openpyxl couldn't open it,
+    LibreOffice not load it), without a message; into a workbook, lxml stopped with its own one.
+    The workbook stays as it was."""
+    path = tmp_path / "out.xlsx"
+    frame = pl.DataFrame({"A": [1]})
+    if existing:
+        act("excel.export", frame, {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
+    with pytest.raises(ActionError) as stop:
+        act("excel.export", frame, {"file": str(path), "sheet": name, "existing": "sheet"}, StubContext(mode="run"))
+    assert str(stop.value) == SHEET_NAMES
+    assert path.exists() == existing
+    if existing:
+        assert openpyxl.load_workbook(path).sheetnames == ["First"]
+    act("excel.export", frame, {"file": str(tmp_path / "cut.xlsx"), "sheet": "Data\x1f"}, StubContext(mode="run"))
+    assert openpyxl.load_workbook(tmp_path / "cut.xlsx").sheetnames == ["Data"]  # at the end it is whitespace, cut as before
 
 
 def test_a_sheet_name_counts_as_excel_counts_it(act, tmp_path):

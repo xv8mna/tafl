@@ -56,6 +56,15 @@ _DAY_ZERO = [dt.date(1899, 12, 30), dt.date(1899, 12, 31), dt.date(1904, 1, 1)]
 _MAX_ROWS, _MAX_COLUMNS = 1_048_575, 16_384  # below the header row
 # The formats of the export's columns by type when the setting is missing or empty
 _FORMATS = {"date_format": "dd.mm.yyyy", "datetime_format": "dd.mm.yyyy hh:mm:ss", "integer_format": "0", "number_format": "#,##0.00"}
+_FORMAT_LABELS = {
+    "date_format": "Date format",
+    "datetime_format": "Date-time format",
+    "integer_format": "Whole number format",
+    "number_format": "Decimal number format",
+}
+# Characters that a format in an Excel file can't hold as they are: control characters other than tab and line feed,
+# U+FFFE and U+FFFF (XML has none of them; xlsxwriter would write them, and the file couldn't be read)
+_UNWRITABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ufffe\uffff]")
 
 
 def _migrate_import(params: dict, from_version: int) -> dict:
@@ -363,10 +372,7 @@ def _migrate_export(params: dict, from_version: int) -> dict:
         P.Bool("autofilter", "Filter buttons in the header", default=True),
         P.Bool("autofit", "Fit column widths to the content", default=True),
         P.Choice("table_style", "Table style", _TABLE_STYLES),
-        P.Text("date_format", "Date format", default=_FORMATS["date_format"]),
-        P.Text("datetime_format", "Date-time format", default=_FORMATS["datetime_format"]),
-        P.Text("integer_format", "Whole number format", default=_FORMATS["integer_format"]),
-        P.Text("number_format", "Decimal number format", default=_FORMATS["number_format"]),
+        *(P.Text(key, label, default=_FORMATS[key]) for key, label in _FORMAT_LABELS.items()),
         P.List(
             "column_formats",
             "Formats for single columns",
@@ -381,7 +387,7 @@ def _migrate_export(params: dict, from_version: int) -> dict:
     summary=lambda p: f"Export to {Path(p.file).name} ({p.sheet}"
     + (", other sheets kept)" if p.get("existing") == "sheet" else ")"),
     endpoints=_export_endpoints,
-    checks=lambda p, vc: _formats_twice(p.column_formats),
+    checks=lambda p, vc: _format_problems(p),
 )
 def export_excel(df, p, ctx):
     """Writes the table to an .xlsx file, as an Excel table with formats. An existing file is
@@ -406,11 +412,12 @@ def export_excel(df, p, ctx):
     sheet = (p.sheet or "Sheet1").strip()
     # Excel counts the characters of a name in units of UTF-16: a character beyond U+FFFF, such as an emoji, is two
     units = len(sheet.encode("utf-16-le", "surrogatepass")) // 2
-    if units > 31 or re.search(r"[\[\]:*?/\\]", sheet) or sheet.startswith("'") or sheet.endswith("'"):
+    if units > 31 or re.search(r"[\[\]:*?/\\\x00-\x1f\ufffe\uffff]", sheet) or sheet.startswith("'") or sheet.endswith("'"):
         raise ActionError(
-            "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\ and no ' at the start or end"
+            "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\, no control characters "
+            "and no ' at the start or end"
         )
-    if problems := _formats_twice(p.column_formats):  # the engine reports them before the step runs
+    if problems := _format_problems(p):  # the engine reports them before the step runs
         raise ActionError("\n".join(problems))
     if p.skip_empty and df.height == 0:
         ctx.log("Not exported: the table is empty")
@@ -459,9 +466,41 @@ def export_excel(df, p, ctx):
 
 
 def _blank(written: str) -> bool:
-    """A format of only whitespace and format characters (Unicode category Cf, such as U+200B and
-    U+FEFF, which nothing shows) counts as no format: Excel would show only those characters."""
+    """A format of only whitespace and Unicode format characters (category Cf, such as U+200B and
+    U+FEFF) counts as no format: Excel would show only those characters."""
     return all(c.isspace() or unicodedata.category(c) == "Cf" for c in written)
+
+
+def _format_problems(p) -> list[str]:
+    """Why the formats of the step can't be written: ``_unwritable`` and ``_formats_twice``."""
+    return _unwritable(p) + _formats_twice(p.column_formats)
+
+
+def _unwritable(p) -> list[str]:
+    """The formats (of the types, and of single columns) that hold a character that a format in an
+    Excel file can't hold (``_UNWRITABLE``): the export stops, as such a file is no valid XML
+    (openpyxl couldn't open it, LibreOffice opened it without any of its formats). A format without
+    one (``_blank``) is left out, as the export leaves it out."""
+    problems = []
+    for key, label in _FORMAT_LABELS.items():
+        if (code := _unwritable_in(getattr(p, key, None))) is not None:
+            problems.append(f"{label}: the format holds the character {code}, which an Excel file can't hold in a format. Remove it")
+    for number, row in enumerate(p.column_formats if isinstance(p.column_formats, list) else [], start=1):
+        column = row.get("column")
+        if isinstance(column, str) and column and (code := _unwritable_in(row.get("format"))) is not None:
+            problems.append(
+                f"Formats for single columns, row {number:,}: the format of column '{column}' holds the character {code}, "
+                "which an Excel file can't hold in a format. Remove it"
+            )
+    return problems
+
+
+def _unwritable_in(written) -> str | None:
+    """The first character of a format (a text that is no ``_blank`` one) that an Excel file can't
+    hold, as U+XXXX; None for another format."""
+    if isinstance(written, str) and not _blank(written) and (found := _UNWRITABLE.search(written)):
+        return f"U+{ord(found[0]):04X}"
+    return None
 
 
 def _formats_twice(rows) -> list[str]:
@@ -482,7 +521,7 @@ def _formats_twice(rows) -> list[str]:
                 where = ", ".join(map(str, numbers[:-1])) + f" and {numbers[-1]}"
             else:
                 where = f"{', '.join(map(str, numbers[:3]))} and {len(numbers) - 3:,} more"
-            listed = [f"'{written}'" for written in found]
+            listed = ["'" + "".join(c if c.isprintable() else f"<U+{ord(c):04X}>" for c in written) + "'" for written in found]
             count = "two" if len(listed) == 2 else f"{len(listed):,}"
             problems.append(
                 f"Formats for single columns, rows {where}: column '{column}' has {count} formats, "
