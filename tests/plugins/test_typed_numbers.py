@@ -593,4 +593,3 @@ def test_a_plugins_decimal_numbers_of_32_bits_take_typed_numbers_of_their_range(
     for run in steps.values():
         with pytest.raises(ActionError, match=r"'16777217' has more digits than a decimal number of 32 bits keeps \(about 7\), so "):
             run("16777217")
-
