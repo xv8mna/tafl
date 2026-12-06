@@ -181,7 +181,8 @@ def test_excel_day_numbers_to_dates(act):
 def test_excel_day_numbers_before_march_1900_are_the_days_that_excel_shows(act):
     """Excel's day 1 is 1900-01-01 and day 59 1900-02-28; day 60 is its 1900-02-29, which doesn't
     exist, and day 61 1900-03-01. Below 60 the days count from 1899-12-31 (0 is Excel's 1900-01-00),
-    lower numbers backwards. Before, the days 1 to 60 came out one day earlier: 1 as 1899-12-31."""
+    lower numbers backwards. Before, the days up to 60 came out one day earlier: 1 as 1899-12-31, 0
+    as 1899-12-30."""
     df = pl.DataFrame(
         {
             "Day": [-1, 0, 1, 59, 61, 45658, None],

@@ -931,7 +931,7 @@ def test_excel_day_numbers_count_as_excel_counts_them():
     """Day 1 is 1900-01-01, day 59 1900-02-28 and day 61 1900-03-01: the days before 60 count from
     1899-12-31 (0 is Excel's 1900-01-00, lower numbers go on backwards), the days from 61 on from
     1899-12-30. Day 60, Excel's 1900-02-29, doesn't exist: it stops, also with a time; to the
-    millisecond, 59.9999999999 is that day too, and 60.99999999999 is 1900-03-01. Before, the days 1
+    millisecond, 59.9999999999 is that day too, and 60.99999999999 is 1900-03-01. Before, the days up
     to 60 came out one day earlier."""
     days = [-1, -0.5, 0, 1, 1.25, 59, 59.99999999, 60.99999999999, 61, 45658]
     out = dtypes.excel_serial_to_datetime(pl.Series("Day", days, dtype=pl.Float64))

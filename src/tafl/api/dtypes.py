@@ -569,8 +569,8 @@ def excel_serial_to_datetime(s: pl.Series, *, empty_day_60: bool = False) -> pl.
     Excel's 1900-02-29, doesn't exist: it stops with an OutsideRange (so does a time on that day;
     see ``excel_day_60``), or becomes empty with ``empty_day_60``. A day number whose date is not in
     the years 1 to 9999 (before -693594, which is 0001-01-01, or after 2958465, which is
-    9999-12-31), NaN and infinity become empty. Before, the days 1 to 60 came out one day earlier:
-    1 as 1899-12-31, 60 as 1900-02-28."""
+    9999-12-31), NaN and infinity become empty. Before, the days up to 60 came out one day earlier:
+    0 as 1899-12-30, 1 as 1899-12-31, 60 as 1900-02-28."""
     days = s.alias("days").cast(pl.Float64)  # a fixed name, as in _clean_text
     low = days.min()
     if low is None or low >= 61:  # a quick look: mostly all days are from 1900-03-01 on

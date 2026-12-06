@@ -1010,8 +1010,7 @@ def test_a_typed_date_time_in_a_period_of_older_rules_of_the_columns_time_zone_s
 def test_filter_rows_compares_a_date_time_in_such_a_period_exactly(act, value, monkeypatch):
     """No value of the column is in the period (every step stops at one), so a moment there, and a
     local time two hours or more inside it (by both rules a moment in it), compare the same with
-    each value: the rows are right. Before, these stopped too (in 0.7.1 all of them, then those
-    within a day of an end)."""
+    each value: the rows are right."""
     start = dt.datetime(2026, 11, 1, 9, 30, tzinfo=dt.UTC)  # half an hour after the period's start
     if value == "parameter near the start":  # that moment, as this PC's clock shows it
         local = start.astimezone().replace(tzinfo=None)
@@ -1073,8 +1072,7 @@ def test_filter_rows_with_today_near_such_a_period_gives_the_right_rows(act, clo
     (Python's tzdata), compared as one moment, also in a period: the right rows. In the hour after
     midnight Tafl's rules put this PC's clock on the day before: after 2026-11-02 00:00 by the
     current rules (07:00 in UTC) their today started at 07:00 in UTC on 2026-11-01, two hours
-    before the period, and the values between gave other rows (in 0.7.1); then 'today' stopped
-    within a day of an end, also where both gave the same rows."""
+    before the period, and the values between gave other rows (in 0.7.1)."""
     now = pl.Series([clock]).dt.replace_time_zone("UTC")
     monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))
     df = pl.DataFrame({"Name": [str(k) for k in range(len(_AROUND))], "Start": pl.Series(_AROUND).dt.replace_time_zone("UTC").dt.convert_time_zone(VANCOUVER)})

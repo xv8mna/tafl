@@ -935,8 +935,8 @@ def fill(act, df, column, value):
 @pytest.mark.parametrize("value", ["1,5", "1.5", "-0,005", "1,50", "15e-1", "NaN", "inf", "-infinity", "1e300"])
 def test_replace_with_a_number_with_decimal_places_in_whole_numbers_does_what_fill_does(act, dtype, value):
     """The column becomes decimal numbers, as Fill empty values makes it, with the same values (before,
-    it became text, with a warning). A Find of such a number finds no cell, as in Filter rows: the
-    column keeps its type."""
+    it became text, with a warning; 1e300, a whole number beyond 2^63, made decimal numbers already).
+    A Find of such a number finds no cell, as in Filter rows: the column keeps its type."""
     df = pl.DataFrame({"n": pl.Series([1, 2, None], dtype=dtype)})
     ctx = StubContext()
     out = replace(act, df, ["n"], [("", value)], ctx)
@@ -1031,8 +1031,8 @@ def test_replace_with_a_number_beyond_decimal_numbers_in_whole_numbers_stops_as_
 )
 def test_replace_with_more_digits_than_exact_decimals_have_does_what_fill_does(act, dtype, value, wider):
     """The column gets the decimal places and the digits before the decimal point that the value needs,
-    as Fill empty values gives them (before, it became text, with a warning); a Find of it finds no
-    cell, as in Filter rows."""
+    as Fill empty values gives them (before, it became text, with a warning; 7,00 kept the type
+    already); a Find of it finds no cell, as in Filter rows."""
     df = pl.DataFrame({"n": pl.Series([Decimal(0), None], dtype=dtype)})
     ctx = StubContext()
     out = replace(act, df, ["n"], [("", value)], ctx)
@@ -1267,7 +1267,7 @@ def test_replace_with_a_date_time_in_a_period_of_older_rules_of_the_columns_time
 )
 def test_find_compares_a_date_time_in_such_a_period_exactly(act, find):
     """Find only compares: no value of the column is in the period (every step stops at one), so
-    such a date-time finds no cell, by Tafl's rules as by the current ones. Before, it stopped."""
+    such a date-time finds no cell, by Tafl's rules as by the current ones."""
     at = pl.Series([dt.datetime(2026, 7, 1, 19), None]).dt.replace_time_zone("UTC").dt.convert_time_zone("America/Vancouver")
     df = pl.DataFrame({"D": at, "E": at})
     out = replace(act, df, ["D", "E"], [(find, "2026-07-01 13:00")], match="whole")
@@ -1745,8 +1745,9 @@ def test_a_find_of_spaces_finds_the_empty_cells_also_when_the_column_becomes_tex
 @pytest.mark.parametrize(("find", "row"), [(" ", 2), ("  ", 3), ("\t", 4), ("\u00a0", 5), ("\u001f", 6)])
 def test_a_find_of_spaces_in_a_column_of_binary_values_finds_only_those_spaces(act, find, row):
     """Binary values are their text (as in Filter rows) and never keep their type here: as in a
-    column of texts. Before, such a Find found all empty cells and those of spaces (as in a column
-    that keeps its type), and U+001F not its own cell (Python's strip takes it as a space)."""
+    column of texts. A Find of spaces finds only the cell of those spaces (in a column of another
+    type it is the empty Find), and U+001F finds its own cell (Python's strip would take it as a
+    space). The same as in 0.7.1."""
     cells = [None, "", " ", "  ", "\t", "\u00a0", "\u001f", "a"]
     df = pl.DataFrame({"B": pl.Series([None if c is None else c.encode() for c in cells], dtype=pl.Binary)})
     out = replace(act, df, ["B"], [(find, "x")], match="whole")

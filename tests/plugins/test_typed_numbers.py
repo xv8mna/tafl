@@ -424,7 +424,7 @@ def test_exact_decimals_keep_their_digits_and_zero_fits_every_column(act):
     whole numbers): the column gets the decimal places that the value needs, as Fill empty values
     gives them, and the value keeps all its digits; a Find of it finds no cell (before 0.7.2, the
     column became text, with a warning). In a column of decimal places only (38 of 38), 0 is a
-    value: before, the column became text "because '0' has more digits than ... hold"."""
+    value (in 0.7.0, the column became text "because '0' has more digits than ... hold")."""
     for dtype, text, wider in (
         (pl.Decimal(38, 0), "1234567890123456789012345678.9", pl.Decimal(38, 1)),
         (pl.Decimal(38, 2), "1234567890123456789012345678.901", pl.Decimal(38, 3)),

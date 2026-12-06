@@ -1047,8 +1047,9 @@ def _widened(values: pl.Series, name: str, pairs, typed, read: dict) -> pl.DataT
     (see ``_wider_decimals``). Only rows that change a cell count: a column that keeps its values
     keeps its type, as Fill empty values leaves a column without empty cells. A value of the column
     or a new value that the wider type doesn't keep stops the step, with the message of Fill empty
-    values. None when the type stays. Before, 300 for 0 to 255 stopped the step with Polars' words,
-    and 1,5 for whole numbers or 0,005 for 2 decimal places made the column text."""
+    values. None when the type stays. Before, 1,5 for whole numbers or 0,005 for 2 decimal places
+    made the column text (300 for 0 to 255 made the type wider already; in 0.7.0 it stopped the
+    step with Polars' words)."""
     if not any(isinstance(new, _Beyond) for _, new in typed):
         return None
     values = values.alias("value")  # a fixed name: a Series method reads a name like ^a.*$ as a pattern

@@ -639,8 +639,8 @@ def test_write_frame_writes_dates_as_the_export_does(tmp_path, date_1904):
 def test_write_frame_gives_day_numbers_the_format_of_the_other_date_times(tmp_path, key, expected):
     """A column of date-times before 1900-03-01, written as Excel's day numbers, gets the format
     that a plugin's ``dtype_formats`` gives the other date-times, whatever kind of key has it.
-    Before, only a key equal to pl.Datetime counted: with a group of types, the day numbers got
-    Polars' own format and the other date-times the plugin's."""
+    (In 0.7.1 such date-times were no day numbers: they were written a day off, see
+    test_write_frame_writes_dates_as_the_export_does.)"""
     path = tmp_path / "book.xlsx"
     frame = pl.DataFrame(
         {
