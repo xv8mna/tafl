@@ -229,7 +229,7 @@ _DAY_60_HINT = (
 def test_excels_day_number_60_follows_values_that_cant_be_converted(act, values, shown, kept, type_):
     """Excel's 1900-02-29 doesn't exist: as a number beyond Excel's days, it becomes empty with a
     warning that says why, or the step stops with that text. Before, 60 became 1900-02-28 without
-    a message (in 0.7.2 at first, the step stopped also where such values become empty)."""
+    a message."""
     message = "Day: " + shown.format("Date" if type_ == "date" else "Date and time")
     df = pl.DataFrame({"Day": values})
     ctx = StubContext()

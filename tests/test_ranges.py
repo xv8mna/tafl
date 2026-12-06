@@ -591,7 +591,7 @@ def test_a_compared_local_time_stops_only_within_two_hours_of_the_ends_of_its_pe
     assert ranges.typed_period_problem("x", VANCOUVER, (start + hours) * 1_000_000, "Start") is not None  # written: always
     chisinau = ranges._zone_ends("Europe/Chisinau")  # periods of an hour, at the clock changes
     assert all(stops(second, "Europe/Chisinau") for second in (chisinau[0], chisinau[0] + 1800, chisinau[1] - 1))
-    # 'today' is a moment by the current rules (see rows._today): no rules of its own here any more
+    # 'today' is a moment by the current rules (see rows._today): no rules of its own here
     assert [stops(s, text="today") for s in (start - 1, start + 86_400, end, end + 3_600)] == [False, False, False, False]
 
 

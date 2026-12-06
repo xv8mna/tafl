@@ -1086,7 +1086,7 @@ def test_filter_rows_with_today_near_such_a_period_gives_the_right_rows(act, clo
 def test_filter_rows_with_today_on_a_day_whose_midnight_tafls_rules_skip_gives_the_right_rows(act, monkeypatch):
     """America/Havana on 2027-03-14: at the end of a period Tafl's rules skip 00:00 to 00:59, so their
     today started at the end (05:00 in UTC, outside the period), the current rules' an hour earlier,
-    in it: a value at 05:00 in UTC was today by Tafl's rules only (then Filter stopped all that day)."""
+    in it: a value at 05:00 in UTC was today by Tafl's rules only (in 0.7.1 Filter gave other rows)."""
     zone = "America/Havana"
     now = pl.Series([dt.datetime(2027, 3, 14, 12)]).dt.replace_time_zone("UTC")
     monkeypatch.setattr("tafl.plugins.rows._now", lambda dtype: now.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit))

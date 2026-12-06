@@ -420,9 +420,9 @@ def test_replace_with_takes_exact_decimals_up_to_the_digits_of_the_column(act, d
 
 def test_exact_decimals_keep_their_digits_and_zero_fits_every_column(act):
     """Replace with a value of more than 28 digits whose last ones are beyond the column's decimal
-    places wrote it cut, without a warning (1234567890123456789012345678.9 was ...679 in a column of
+    places wrote it cut in 0.7.0, without a warning (1234567890123456789012345678.9 was ...679 in a column of
     whole numbers): the column gets the decimal places that the value needs, as Fill empty values
-    gives them, and the value keeps all its digits; a Find of it finds no cell (before 0.7.2, the
+    gives them, and the value keeps all its digits; a Find of it finds no cell (in 0.7.1, the
     column became text, with a warning). In a column of decimal places only (38 of 38), 0 is a
     value (in 0.7.0, the column became text "because '0' has more digits than ... hold")."""
     for dtype, text, wider in (

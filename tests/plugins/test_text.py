@@ -1747,7 +1747,7 @@ def test_a_find_of_spaces_in_a_column_of_binary_values_finds_only_those_spaces(a
     """Binary values are their text (as in Filter rows) and never keep their type here: as in a
     column of texts. A Find of spaces finds only the cell of those spaces (in a column of another
     type it is the empty Find), and U+001F finds its own cell (Python's strip would take it as a
-    space). The same as in 0.7.1."""
+    space). For binary values, the same as in 0.7.1."""
     cells = [None, "", " ", "  ", "\t", "\u00a0", "\u001f", "a"]
     df = pl.DataFrame({"B": pl.Series([None if c is None else c.encode() for c in cells], dtype=pl.Binary)})
     out = replace(act, df, ["B"], [(find, "x")], match="whole")
