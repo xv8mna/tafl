@@ -307,11 +307,11 @@ def _parameters(engine: Engine, given: list[str], console: Console) -> int | Non
         overrides[name.strip()] = value
     found = parameters.problems(engine.project, overrides, ignore_unused=True)
     for problem in found:
-        console.error(problem)
+        console.error(_one_line(problem))  # a parameter's name with a line break stays on its line too
     if found:
         return 2
     for warning in parameters.ignored(engine.project):
-        console.warn(warning)
+        console.warn(_one_line(warning))
     engine.parameter_overrides = overrides
     return None
 
@@ -323,7 +323,7 @@ def _list_parameters(engine: Engine, console: Console) -> None:
         console.print("Parameters")
         for name, value in engine.parameter_values().items():
             shown = f"error: {value.message}" if isinstance(value, Failed) else as_text(value)
-            console.print(f"  {{{name}}} = {_one_line(shown)}")  # a value with a line break stays on its line
+            console.print(f"  {{{_one_line(name)}}} = {_one_line(shown)}")  # a name or value with a line break stays on its line
 
 
 def _run(engine: Engine, args: argparse.Namespace, console: Console, stop: threading.Event) -> int:

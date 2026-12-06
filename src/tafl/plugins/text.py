@@ -97,10 +97,14 @@ def replace(df, p, ctx):
                                 finds[dtype] = _value_finds(_each(pairs, ctx), dtype)
                         except ranges.OutsideRange as e:
                             raise ranges.OutsideRange(f"Column '{name}': {e}") from None
-                        if finds[dtype] is not None and isinstance(dtype, pl.Datetime) and dtype.time_zone:
-                            # their local times in the column's time zone, checked as when it keeps its type
+                        if finds[dtype] is not None and isinstance(dtype, pl.Datetime):
+                            # checked as when the column keeps its type: their local times in its time zone; in a
+                            # column without one, a Find with a time zone stops the step (see _new_unit)
                             local = [(None if value is _AS_TEXT else value, None) for value in finds[dtype]]
-                            clocks[dtype] = _check_clock(name, dtype.time_zone, [(find, "") for find, _ in pairs], local)
+                            if dtype.time_zone:
+                                clocks[dtype] = _check_clock(name, dtype.time_zone, [(find, "") for find, _ in pairs], local)
+                            else:
+                                _new_unit(name, dtype, [(find, "") for find, _ in pairs], local)
                     if dtype in clocks:
                         moments[name] = clocks[dtype]
                     if finds[dtype] is not None:
@@ -627,7 +631,7 @@ def _exact(value: _Typed, dtype: pl.Datetime, moments: dict | None = None) -> pl
     nanos = _micros(value, dtype.time_zone, moments) * 1000 + value.nanos if value.nanos else None
     if nanos is not None and _NANOSECONDS[0] <= nanos <= _NANOSECONDS[1]:  # beyond them: see _between, _new_unit
         return pl.lit(nanos, dtype=pl.Datetime("ns", dtype.time_zone))
-    if value.offset is not None:  # its own moment (only in a column with a time zone, see _check_digits)
+    if value.offset is not None:  # its own moment (only in a column with a time zone, see _new_unit)
         utc = _local_lit(value.local, pl.Datetime("us")).dt.replace_time_zone("UTC").dt.offset_by(f"{-value.offset}m")
         stamp = utc.dt.convert_time_zone(dtype.time_zone)
     else:
@@ -727,7 +731,8 @@ def _replace_whole(
     (see ``_local_lit``). ``numbers``: for a column of numbers, dates, date-times, true/false values or
     times made text, the name of a copy of its values and the Finds that are values of its type (see
     ``_number_finds``, ``_value_finds``): those find the cells there. In a column that was not text, a
-    Find of spaces only is the empty one, as when the column keeps its type."""
+    Find of spaces only is the empty one, as when the column keeps its type; not in one of binary
+    values, which are their text (as in Filter rows) and never keep their type."""
     column = col(name)
     number_type = dtype
     if typed is None:
@@ -738,7 +743,7 @@ def _replace_whole(
         if dtype == pl.String:
             if numbers is not None and numbers[1][index] is not _AS_TEXT:  # by its value, as in the column's own type
                 condition = _found(col(numbers[0]), number_type, numbers[1][index], moments).fill_null(False)
-            elif find == "" or (find.strip() == "" and dtypes.type_label(number_type) != "text"):
+            elif find == "" or (find.strip() == "" and dtypes.type_label(number_type) not in ("text", "binary")):
                 condition = column.is_null() | (column.str.strip_chars() == "")
             elif case_sensitive:
                 condition = column == find

@@ -1391,6 +1391,42 @@ def test_the_console_lines_that_programs_read(tmp_path, encoding, symbol):
 
 
 @pytest.mark.parametrize(("encoding", "shown"), [("utf-8", "⏎"), ("cp1252", "\\n")])
+def test_a_parameter_name_with_a_line_break_stays_on_its_lines(tmp_path, encoding, shown):
+    """A project file edited by hand (the app's dialog makes no such name): the warning that Tafl
+    ignores the parameter, its line in the list of parameters and an error that lists it show the
+    break as the other lines do (see test_the_console_lines_that_programs_read; warnings and errors
+    go to stderr, which writes ⏎ as an escape where the console can't show it, as other symbols).
+    Before, the rest of the name started a line of its own."""
+    (tmp_path / "orders.csv").write_text("Id\n1\n", encoding="utf-8")
+    project = Project(name="Lines")
+    table = project.add_table("Orders")
+    project.add_step(table, "csv.import", {"file": "orders.csv"})
+    path = project.save(tmp_path / "lines.tafl")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["parameters"] = [{"name": "No\nte", "value": "x"}]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    environment = {**os.environ, "APPDATA": str(tmp_path / "appdata"), "PYTHONIOENCODING": encoding}
+    for name in ("TAFL_PLUGINS", "PYTHONUTF8"):
+        environment.pop(name, None)
+
+    def run(*options: str) -> list[str]:
+        done = subprocess.run(
+            [sys.executable, "-m", "tafl", "run", str(path), *options],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=environment,
+            timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return done.stdout.decode(encoding).splitlines()
+
+    lines, escaped = run(), "⏎" if encoding == "utf-8" else "\\u23ce"
+    assert [line.split(" ", 1)[0] for line in lines if line[:1] not in ("", " ")][:-1] == ["Warning:", "Parameters", "Orders"], lines
+    assert f"No{escaped}te" in lines[0] and lines[lines.index("Parameters") + 1] == f"  {{No{shown}te}} = x", lines
+    assert run("--set", "Other=1") == [f"Error: The project has no parameter 'Other' (its parameters: No{escaped}te)"]
+
+
+@pytest.mark.parametrize(("encoding", "shown"), [("utf-8", "⏎"), ("cp1252", "\\n")])
 def test_the_reason_a_table_was_skipped_stays_on_its_line(tmp_path, encoding, shown):
     """The name of a table that is turned off, in the reason why a table that uses it was skipped:
     a line break in it shows as in the table's own name (see

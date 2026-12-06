@@ -1675,6 +1675,45 @@ def test_a_typed_find_at_a_clock_change_stops_also_when_the_column_becomes_text(
         replace(act, df, ["V"], [("29.3.2026 02:30", "abc")], match="whole")
 
 
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+@pytest.mark.parametrize(
+    ("find", "zone"),
+    [("2026-01-01T08:30:00Z", "Z"), ("2026-01-01 09:30 +01:00", "+01:00"), ("2026-01-01 08:30 +0100", "+0100"), ("2026-01-01T00:30-08:00", "-08:00")],
+)
+@pytest.mark.parametrize(
+    "pairs",
+    [[("{find}", "2.2.2026 10:00")], [("{find}", "abc")], [("x", "a"), ("{find}", "b")], [("{find}", "")]],
+    ids=["kept", "made text", "after a text", "made empty"],
+)
+def test_a_find_with_a_time_zone_stops_in_a_column_without_one_also_when_it_becomes_text(act, unit, find, zone, pairs):
+    """As when the column keeps its type, and as in Filter rows: such a Find is a moment, which the
+    column holds none of. Made text, the step failed with a Python error (TypeError) before."""
+    df = pl.DataFrame({"V": _STAMPS.dt.cast_time_unit(unit)})
+    with pytest.raises(ActionError) as stop:
+        replace(act, df, ["V"], [(f.format(find=find), new) for f, new in pairs], match="whole")
+    assert str(stop.value) == (
+        f"Find: '{find}' has a time zone ({zone}), but column 'V' has none: use the date and time without it, as the grid shows them"
+    )
+
+
+@pytest.mark.parametrize(
+    ("unit", "find", "zone"),
+    [
+        ("ns", "2026-01-01T09:30:00.000000001+01:00", "+01:00"),
+        ("ns", "2026-01-01T08:30:00.000000001Z", "Z"),
+        ("us", "2026-01-01T08:30:00.0000001Z", "Z"),
+    ],
+)
+@pytest.mark.parametrize("new", ["2.2.2026 10:00", "abc"], ids=["kept", "made text"])
+def test_a_find_with_a_time_zone_and_digits_below_the_columns_unit_stops_too(act, unit, find, zone, new):
+    """Made text, the first two found the cell 08:30:00.000000001 (their moment compared with the
+    local times), the third no cell, without a message."""
+    cells = pl.Series(["2026-01-01 08:30:00.000000001", None]).str.to_datetime(time_unit="ns").dt.cast_time_unit(unit)
+    with pytest.raises(ActionError) as stop:
+        replace(act, pl.DataFrame({"V": cells}), ["V"], [(find, new)], match="whole")
+    assert str(stop.value).startswith(f"Find: '{find}' has a time zone ({zone}), but column 'V' has none: ")
+
+
 def test_a_typed_find_beyond_the_years_stops_also_when_the_column_becomes_text(act):
     """As when the column keeps its type, and as in Filter rows: the year 0 is a date that Tafl
     doesn't take in. 10000-01-01 is no date (as in Filter rows): that Find is a text."""
@@ -1701,6 +1740,17 @@ def test_a_find_of_spaces_finds_the_empty_cells_also_when_the_column_becomes_tex
     keeps its type. Before, it found no cell when a new value made the column text."""
     out = replace(act, pl.DataFrame({"V": values}), ["V"], [(" \t ", "abc")], match="whole")
     assert out["V"].dtype == pl.String and out["V"][0] != "abc" and out["V"][1] == "abc"
+
+
+@pytest.mark.parametrize(("find", "row"), [(" ", 2), ("  ", 3), ("\t", 4), ("\u00a0", 5), ("\u001f", 6)])
+def test_a_find_of_spaces_in_a_column_of_binary_values_finds_only_those_spaces(act, find, row):
+    """Binary values are their text (as in Filter rows) and never keep their type here: as in a
+    column of texts. Before, such a Find found all empty cells and those of spaces (as in a column
+    that keeps its type), and U+001F not its own cell (Python's strip takes it as a space)."""
+    cells = [None, "", " ", "  ", "\t", "\u00a0", "\u001f", "a"]
+    df = pl.DataFrame({"B": pl.Series([None if c is None else c.encode() for c in cells], dtype=pl.Binary)})
+    out = replace(act, df, ["B"], [(find, "x")], match="whole")
+    assert out["B"].to_list() == ["x" if k == row else c for k, c in enumerate(cells)]
 
 
 def test_a_find_of_spaces_in_a_column_of_texts_finds_only_those_spaces(act):
