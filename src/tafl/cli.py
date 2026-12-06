@@ -302,7 +302,7 @@ def _parameters(engine: Engine, given: list[str], console: Console) -> int | Non
     for item in given:
         name, sign, value = item.partition("=")
         if not sign or not name.strip():
-            console.error(f"--set needs NAME=VALUE, not '{item}'")
+            console.error(_one_line(f"--set needs NAME=VALUE, not '{item}'"))  # an item with a line break too
             return 2
         overrides[name.strip()] = value
     found = parameters.problems(engine.project, overrides, ignore_unused=True)

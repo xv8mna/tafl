@@ -1426,6 +1426,34 @@ def test_a_parameter_name_with_a_line_break_stays_on_its_lines(tmp_path, encodin
     assert run("--set", "Other=1") == [f"Error: The project has no parameter 'Other' (its parameters: No{escaped}te)"]
 
 
+@pytest.mark.parametrize(("encoding", "escaped"), [("utf-8", "⏎"), ("cp1252", "\\u23ce")])
+@pytest.mark.parametrize("item", ["a\nb", "\n=1", "a\r\nb"], ids=["line feed", "line feed before =", "line break of Windows"])
+def test_a_set_item_without_a_name_and_value_stays_on_its_line(tmp_path, encoding, escaped, item):
+    """An item without "=" (or without a name before it) that a program or a script passes with a
+    line break: the error shows the break as the other errors about parameters do (see
+    test_a_parameter_name_with_a_line_break_stays_on_its_lines). Before (0.7.1), the rest of the
+    item started a line of its own."""
+    (tmp_path / "orders.csv").write_text("Id\n1\n", encoding="utf-8")
+    project = Project(name="Lines")
+    table = project.add_table("Orders")
+    project.add_step(table, "csv.import", {"file": "orders.csv"})
+    path = project.save(tmp_path / "lines.tafl")
+    environment = {**os.environ, "APPDATA": str(tmp_path / "appdata"), "PYTHONIOENCODING": encoding}
+    for name in ("TAFL_PLUGINS", "PYTHONUTF8"):
+        environment.pop(name, None)
+    done = subprocess.run(
+        [sys.executable, "-m", "tafl", "run", str(path), "--set", item],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=environment,
+        timeout=120,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    shown = item.replace("\r\n", escaped).replace("\n", escaped)
+    assert done.returncode == 2
+    assert done.stdout.decode(encoding).splitlines() == [f"Error: --set needs NAME=VALUE, not '{shown}'"]
+
+
 @pytest.mark.parametrize(("encoding", "shown"), [("utf-8", "⏎"), ("cp1252", "\\n")])
 def test_the_reason_a_table_was_skipped_stays_on_its_line(tmp_path, encoding, shown):
     """The name of a table that is turned off, in the reason why a table that uses it was skipped:
