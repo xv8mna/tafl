@@ -1,5 +1,332 @@
 # Changes
 
+## 0.7.2 – DATE
+
+This version updates two libraries: XlsxWriter 3.3.5, which writes the Excel files, and tzdata
+2026.6, Python's rules of the time zones. Polars, which works out the local times of date-times
+with a time zone, has its own copy of those rules, which is older: where the two differ, a value
+stops the step now, with a message, where 0.7.1 showed and wrote a local time up to one hour off.
+The version also repairs known faults: **Replace** with a number with decimal places keeps a column
+of numbers, as **Fill empty values** does, Excel's day numbers 1 to 59 become the days that Excel
+shows, and Excel's day 60, a 29 February 1900 that doesn't exist, comes with a message instead of
+becoming 28 February. Some results of stored projects change: **Results that change** lists them
+first.
+
+### Results that change
+
+Where a project of 0.7.1 meets one of these changes, it gives other results now, or a step stops
+with a message that says what to change. The repairs under **Wrong results that are now right**
+change results too, where those of 0.7.1 were wrong.
+
+- **Date-times with a time zone** in a period in which Tafl's rules of their zone are older than
+  the current rules, and give another local time, stop the step that brings them in or makes them
+  (the zones are under **Tafl's ranges** below): "Column “At”: Tafl's rules of the time zone
+  America/Vancouver are older than its current rules, and give other local times in some periods.
+  1 value is in such a period, e.g. 2026-12-01 20:00:00 in UTC (the period from 2026-11-01
+  09:00:00 to 2027-03-14 10:00:00 in UTC). Save the column in UTC, or as date-times without a time
+  zone, in the file". In a folder of files, the message names the file. Such date-times inside
+  lists, arrays and records stop too, at any depth, and the message names the column (the check of
+  such columns can take time and memory: see the known limits in chapter 15). Where they come from
+  a plugin, through its step at the start of a table or its connection in **Import from
+  database**, the message ends "Read the column in UTC, or as date-times without a time zone, from
+  the database or the plugin of this step". Each step checks the data that it makes, so
+  **Merge**, **Append** or **Unpivot** with dates or date-times of another column or table,
+  *Average* and *Median* in **Aggregate** and **Pivot**, and later steps of plugins stop too where
+  they put such a value into a column of these zones; their message says to change the columns of
+  that zone to *Date and time* with **Change type / format** before the step. That of **Merge**
+  says so for its key where the other table's key has no time zone or holds dates, and else to
+  save the key in UTC in its file, or to read it in UTC from its database or plugin. Before, no
+  step stopped, and the grid, the filter cards, **Change type / format** and the exports gave a
+  local time up to one hour off: 20:00 in UTC on 1 December 2026 showed as 12:00 in Vancouver,
+  where the current rules give 13:00, and the average of 12:00 on 1 October 2026 and 12:00 on 1
+  April 2027 showed as 11:00 on 31 December 2026, not 12:00.
+- A local date-time typed into **Fill empty values**, or into **Replace with** of **Replace**, for
+  a column of such a zone stops the step when it is in such a period: "'2026-12-01 12:00' (column
+  'At') is in a period in which Tafl's rules of the time zone America/Vancouver are older than its
+  current rules and give other local times: from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC.
+  Before this step, change the column with Change type / format to Date and time, which has no time
+  zone and keeps the local times that the grid shows (then 'now', 'today' and date-time parameters
+  are this PC's time)". So do a date-time with its offset, such as `2026-11-01 09:30Z`, and a
+  date-time parameter there, and `now` and `jetzt` in **Fill empty values**, where their moment is
+  in such a period: in America/Vancouver, for example, a step that fills in `now` stops each
+  winter. In **Filter rows** and in **Find** of **Replace**, a typed local date-time in such a
+  period stops the step only within two hours of the period's start or end; elsewhere it finds the
+  same rows as by the current rules. In the hour that the older rules repeat or skip, a typed local
+  time is still read by them (see the known limits in chapter 15). Before, a typed local date-time
+  was read by the older rules, without a message: a typed 12:00 on 1 December 2026 in Vancouver was
+  the moment 20:00 in UTC, where the current rules mean 19:00. A date-time with its offset, a
+  date-time parameter, `now` and `jetzt` were written as the moments they are, and the grid showed
+  them up to one hour off.
+- `today` in **Filter rows** and **Fill empty values**, for a column with a time zone, is the start
+  of the day by the zone's current rules. **Filter rows** compares it as that moment and never
+  stops for it; **Fill empty values** writes it, or stops with the message above where that start
+  is in such a period. Before, it was the start of the day by Tafl's older rules, without a
+  message: in America/Vancouver on 2 November 2026, from 00:00 to 01:00 it was still 1 November,
+  and later that day it was an hour late, so **Fill empty values** wrote such a value and **Filter
+  rows** kept the rows of the day before or left out the first hour of the day. On a day whose
+  midnight a clock change repeats, in Atlantic/Azores each autumn and in America/Havana and Cuba
+  from 2027, `today` is now the first of the two midnights, an hour earlier than before: *is
+  greater than or equal to* `today` keeps the rows of the first hour, which 0.7.1 left out.
+- **Replace** (*Whole cell value*) with a number with decimal places, or with NaN or infinity, in a
+  column of whole numbers, such as `2` → `1,5`, gives the column decimal numbers, as **Fill empty
+  values** does. In a column of exact decimals, a number with more digits before or after the
+  decimal point than the column has, such as `123456789012` or `1,005` in a column of 10 digits
+  with 2 decimal places, gives the column those digits, as **Fill** does. Only a column in which a
+  cell gets such a number changes, and a **Find** that is such a number finds no cell. Where the new
+  type can't hold the number or the column's other values, the step stops, as **Fill** does, with
+  messages such as "Replace with: '1,5' doesn't fit column 'A': with it the column holds decimal
+  numbers, which keep about 15 digits, but it has longer whole numbers (e.g. 9007199254740993
+  would become 9007199254740992)" and "Replace with: 'NaN' doesn't fit column 'A': an exact
+  decimal holds no NaN or infinity (a decimal number does)". In a column of whole numbers, a number
+  beyond the decimal numbers or too close to 0 for them, such as `1e400` or `1e-400`, stops the
+  step also where no cell gets it. Before, the column became text, also where no cell got the
+  number or the **Find** was such a number, with the warning "'A' was converted to text because
+  '1,5' isn't an integer", "… because '1e400' isn't an integer", "… because '1,005' has more digits
+  than the column's exact decimals hold" or "… because 'NaN' isn't a number".
+- **Replace** (*Whole cell value*) in a column of exact decimals: `1_000` and digits of other
+  scripts, such as `١٠٠٠`, are no numbers now, as in **Fill empty values**: the column becomes
+  text, with the warning "'A' was converted to text because '1_000' isn't a number". Before, they
+  were the number 1000.
+- **Replace** (*Whole cell value*) in a column of date-times with a time zone that a **Replace
+  with** makes text: a **Find** of a local time that a clock change repeats or skips stops the
+  step, as it does where the column keeps its type: "Find: '2026-10-25 02:30' happens twice in the
+  time zone of column 'A' (Europe/Berlin): a clock change repeats it". So does the cell's own text,
+  such as `2026-10-25 02:30:00`. Before, `2026-10-25 02:30` found no cell there, and
+  `2026-10-25 02:30:00` found the cells of that text.
+- **Replace** (*Whole cell value*) in a column of date-times without a time zone that a **Replace
+  with** makes text: a **Find** with a time zone stops the step, as it does where the column keeps
+  its type: "Find: '2026-01-01T08:30:00Z' has a time zone (Z), but column 'V' has none: use the date
+  and time without it, as the grid shows them". Before, the column became text and the **Find**
+  found no cell; the warning named only the value that made the column text: "'V' was converted to
+  text because 'abc' isn't a date-time".
+- **Change type / format** of numbers to *Date* or *Date and time*: the numbers below 60 come out
+  one day later. 1 is 1900-01-01 and 59 is 1900-02-28, as in Excel (before, 1899-12-31 and
+  1900-02-27); 0 is 1899-12-31, and -693594 is 0001-01-01 (before, it became empty, with a
+  warning). 60, Excel's 1900-02-29, which doesn't exist, is a value that can't be converted: it
+  becomes empty with a warning, or stops the step, as **Values that can't be converted** says: "Day:
+  1 value(s) could not be converted to Date, e.g. '60.0' (now empty). Excel's day number 60 is
+  1900-02-29, a day that doesn't exist (1900 was no leap year), although Excel counts it; with a
+  fraction, such as 60.25, it is a time of day on that day"; before, it became 1900-02-28. From 61,
+  1900-03-01, nothing changes. If you added the guide's formula `IIF([Day] < DATE '1900-02-28', …)`
+  after **Change type / format**, remove it: it now moves the days 1 to 58 one day more.
+- **Import Excel files**: a cell on Excel's day 60, which Excel shows as 29.02.1900, a day that
+  doesn't exist, stops the import: "Sheet 'Data' of days.xlsx, column 'When': the date 1900-02-29,
+  first in row 3, doesn't exist (1900 was no leap year), although Excel counts it as its day 60; a
+  cell that shows only a time of day can be on that day too. Correct the cell in the workbook".
+  Before, it came in as 1900-02-28, the day before, without a message.
+- **Export to Excel file** counts characters as Excel counts them, in which a character beyond
+  U+FFFF, such as an emoji, counts as two. A sheet name of more than 31 of them stops the step:
+  "Sheet names have 1 to 31 characters (an emoji counts as two; spaces at the ends don't count), no
+  [ ] : * ? / \, no control characters and no ' at the start or end"; before, a name of 31
+  characters with an emoji was written. Texts, lists, records and column names of more than 32,767
+  are cut to 32,767, never inside such a character, with the warning "1 text was cut to 32,767
+  characters (an emoji counts as two), the most an Excel cell holds" ("1 column name was cut …" for
+  a column name), also in a replaced sheet; for a data sheet, the dialog asks for another format.
+  Before, the cut counted each character as one: a text of 16,384 emojis, 32,768 as Excel counts
+  them, was written whole, and a longer text was cut to 32,767 characters, up to 65,534 as Excel
+  counts them.
+- **Export to Excel file**: a sheet name of only spaces, also others such as U+00A0 and U+3000,
+  stops the step with the message above, as the spaces at the start and end of a sheet name are
+  cut; an empty **Sheet name** is still `Sheet1`. Before, such a name gave the sheet `Sheet1` in a
+  new file and in a file replaced as a whole, and with **Replace only this sheet, keep the other
+  sheets** a sheet without a name, which Excel doesn't allow.
+- **Export to Excel file**: a format with a control character from U+0000 to U+001F other than a
+  line feed, such as a tab or a carriage return, or with U+FFFE, U+FFFF or a lone surrogate half (a
+  broken character that only a program writes, through a plugin or `--set`), stops the step, in
+  **Date format**, **Date-time format**, **Whole number format**, **Decimal number format** and
+  **Formats for single columns**: "Date format: the format holds the character U+0001, which an
+  Excel file can't hold in a format. Remove it". Before you run the project, the step shows this as
+  a warning. A line feed, DEL and U+0080 to U+009F are written as they are, and a format of only
+  spaces, tabs, line breaks, the control characters U+000B, U+000C and U+001C to U+001F, and
+  Unicode format characters gets the default format instead. A sheet name with a control
+  character (U+0000 to U+001F and U+007F to U+009F), U+FFFE, U+FFFF or a lone surrogate half stops
+  the step too, also at its start or end (see the message above); spaces at its start and end are
+  still cut (see the known limits in chapter 15), so that a name of only spaces stops the step.
+  Before, such a format was written as it was: LibreOffice showed the file without any of its
+  formats, or, for a tab or a carriage return, with a space in its place. In a replaced sheet, a tab
+  or a carriage return became a space, and the other characters stopped the step with a technical
+  message. A sheet name with U+0001 or U+FFFF made a new file invalid, or stopped a replaced sheet
+  with a technical message; a tab or a line feed at its start or end was cut without a message,
+  while one inside it, DEL or U+0080 became part of the name. A lone surrogate half in a format or
+  a sheet name stopped the step with a technical message and could leave a temporary file whose
+  name starts with `~$` beside the file.
+- Columns of 32-bit decimal numbers, which only plugins make (**Import Parquet files** makes such
+  columns 64-bit): a value typed into **Fill empty values**, **Filter rows** or **Replace** is
+  checked against the range of 32-bit numbers: "'3,5e38' is too big for a decimal number of 32 bits
+  (column 'V'): decimal numbers of 32 bits reach up to 3.4028235e+38", and "'16777217' has more
+  digits than a decimal number of 32 bits keeps (about 7), so in column 'V' it would be 16777216".
+  Before, **Fill** and **Replace** wrote `3,5e38` as infinity, `1e-46` as 0 and `16777217` as
+  16777216, without a message; a **Find** of `16777217` replaced the cell 16777216, and
+  **Filter rows** compared such values without a message.
+
+### Tafl's ranges
+
+Two ranges are new. A number typed into **Fill empty values**, **Filter rows** or **Replace** for a
+column of 32-bit decimal numbers, which only plugins make, is inside when such a number holds it
+with its digits: up to 3.4028235e38, other than 0 at least 1.1754944e-38, and about 7 digits. A
+date-time with a time zone is inside when it is in no period in which Tafl's rules of its zone,
+which Polars has, give another local time than the current rules (tzdata 2026.6). Such periods are
+in 49 zones, for example:
+
+- each winter from November 2026 to 2099, from the first Sunday of November to the second Sunday
+  of March: America/Vancouver, America/Edmonton, America/Winnipeg and six other zone names of
+  Canada;
+- from 1 November 2026 to 14 March 2027: America/Havana and Cuba;
+- from 20 September 2026 on, nearly all year: Africa/Casablanca and Africa/El_Aaiun;
+- since 2022, the hour of each clock change: Europe/Chisinau and Europe/Tiraspol;
+- days and summers of the past in 34 zones, such as those of Brazil in 1965 and 1966.
+
+[Chapter 15](https://github.com/xv8mna/tafl/blob/main/docs/guide.md#what-tafl-takes-in) of the user
+guide lists all zones and periods. The message names the column, the zone and the period, with what
+to do; the setting **Values outside Tafl's ranges** of an import doesn't cut such values. In
+America/Winnipeg, America/Rainy_River, Canada/Central, America/Havana and Cuba, in the zones of
+Brazil in 1965 and 1966, and in Europe/Dublin and Eire in 1925, formulas have the older rules too:
+see the known limits in chapter 15. In all other zones, formulas give the local times of the
+current rules from 1900 to 2100.
+
+In Excel files, Tafl counts characters as Excel does, in which an emoji or another character beyond
+U+FFFF counts as two: a sheet name has 1 to 31 of them (spaces at its start and end don't count),
+and a cell 32,767.
+
+### Wrong results that are now right
+
+- **Export to Excel file**: a text that looks like the XML of Excel's rich text, such as
+  `<r>bold</r>`, is written as plain text, as XlsxWriter 3.3.5 writes it, and a fitting column
+  width follows the text. Before, the width followed the XML that Tafl put around such a text, and
+  the column was wider than needed: for `<r>bold</r>`, three times as wide.
+- **Export to Excel file**: an empty format, or one of only spaces, tabs, line breaks, the control
+  characters U+000B, U+000C and U+001C to U+001F, and Unicode format characters (category Cf), such
+  as U+200B and U+FEFF, in **Date format**, **Date-time format**, **Whole number format** or
+  **Decimal number format** is the default format (`dd.mm.yyyy`, `dd.mm.yyyy hh:mm:ss`, `0` and
+  `#,##0.00`), and a row of **Formats for single columns** with such a format keeps the format of
+  the column's type, as one with an empty format did before. Other invisible characters still count
+  as a format (see the known limits in chapter 15). Before, the cells got that format: an empty one
+  in the four formats of the types, which shows dates as day numbers, such as 46053, or one of
+  spaces, tabs or format characters, which shows no value at all. A format with U+000B, U+000C or
+  U+001C to U+001F made a new file invalid, or stopped a replaced sheet with a technical message.
+- **Replace** (*Whole cell value*): a **Find** that is a value of the column's type finds its cells
+  also where a **Replace with** that is no such value makes the column text: `1` → `abc` replaces
+  the cell 1.00 in a column of exact decimals with 2 decimal places, `1,5` → `abc` the cell 1.5 in
+  a column of decimal numbers, `1.1.2026` → `abc` the date 2026-01-01, `1.1.2026 08:30` → `abc`
+  the date-time 2026-01-01 08:30:00, and `TRUE` → `abc` the value true. In a column of times, which
+  **Replace** always makes text, a typed time finds its cells: `8:30` → `abc` replaces 08:30:00.
+  Before, such cells stayed as they were, and in a column of times only `08:30:00` found 08:30:00.
+- **Replace** (*Whole cell value*) in a column that is neither text nor binary values: a **Find** of
+  only spaces finds the empty cells, as an empty **Find** does, also where a **Replace with** makes
+  the column text: a **Find** of two spaces with the **Replace with** `abc` writes `abc` into the
+  empty cells of a column of whole numbers. Before, they stayed empty.
+- **Replace** (*Whole cell value*): a number in **Find** with an invisible control character before
+  or after it, such as U+001C, is read as **Fill empty values** reads it: `1.000` with U+001C
+  before it finds the cell 1000. Before, it found the cell 1.
+- **Filter rows** in a column of 32-bit decimal numbers, which only plugins make: *is one of* and
+  *is none of* read the typed values as *equals* does, so `0,1; 7` finds 0.1 and 7. Before, it
+  found only 7, and *is none of* kept 0.1.
+
+### Steps that work now
+
+- **Export to Excel file**: a row of **Formats for single columns** with a format of only spaces,
+  tabs, line breaks, the control characters U+000B, U+000C and U+001C to U+001F, and Unicode format
+  characters sets no format, as a row with an empty format does, also beside another row for the
+  same column. Before, such a row beside another row for the same column stopped the step:
+  "Formats for single columns, rows 1 and 2: column 'Day' has two formats, '  ' and 'yyyy'. Give
+  each column one row".
+- **Replace** (*Whole cell value*) in a column of whole numbers whose name starts with `^` and ends
+  with `$`, such as `^Total$`: a **Replace with** that the column's type can't hold, such as 300 in
+  a column of 0 to 255, gives the column the wider type. Before, the step stopped with a technical
+  message.
+
+### Plain messages
+
+- **Import Parquet files** and **Change type / format**: a date-time or a date at the highest or the
+  lowest value of its type is named as the date it is: "Column “At” holds date-times in
+  nanoseconds, which Tafl takes in from 1677-09-22 to 2262-04-10, and 1 is beyond (e.g.
+  2262-04-11 23:47:16.854775807); …", or "e.g. 294247-01-10 04:00:54.775807" in microseconds and
+  "e.g. 5881580-07-11" for dates, and for the lowest values "e.g. 1677-09-21 00:12:43.145224193",
+  "e.g. -290308-12-21 19:59:05.224193" and "e.g. -5877641-06-24". Before, the message said
+  "e.g. infinity" or "e.g. -infinity". In formulas, where DuckDB reads such a value as infinity
+  or as -infinity, the message keeps these words.
+- **Replace** (*Whole cell value*): a new value that is no number makes a column of whole numbers
+  text with the warning "'A' was converted to text because 'x' isn't a number", as in the other
+  columns of numbers; before, "… isn't an integer".
+- The messages about a column name that can't be used, in the imports, **Calculate columns**,
+  **Number rows**, **Aggregate**, **Rename columns**, **Merge with another table**, **Pivot**,
+  **Unpivot** and **Split column**, show U+0085, U+2028 and U+2029 in that name as ␤, as they show
+  a line break as ␊ and a tab as ␉, so that the name stays on one line. Before, these characters
+  were shown as they are, and `tafl run` printed the rest of the message on a line of its own.
+- **Pivot**: the message about a value that can't become a column's name shows the name of the
+  column in **Column names from** on one line too: "The value “North␁” of “Region␊Name” can't
+  become a column's name: …". Before, that name was shown as it is, and at a line break in it
+  `tafl run` printed the rest of the message on a line of its own.
+- **Export to Excel file**: the two messages about the formats of a column in **Formats for single
+  columns** name the column on one line: a line break shows as ␊, a tab as ␉, and U+0085, U+2028
+  and U+2029 as ␤, and a name of more than 60 characters is cut. The message about a column with
+  two formats shows a character of a format that isn't printable as `<U+XXXX>`: "Formats for single
+  columns, rows 1 and 2: column 'Day' has two formats, '<U+200B>yyyy' and 'yyyy'. Give each column
+  one row". Before, it showed such characters as they are, so that the two formats looked the same,
+  and a line break in the column's name, also U+0085, U+2028 or U+2029, started a new line.
+
+### Command line
+
+- **tafl run**: a line break in a table's name, in a table's own error, in the reason why a table
+  was skipped, in the line of a step, such as a column name over two lines from a CSV header or a
+  formula over two lines, and in a parameter's name or value in the list of parameters at the start
+  shows as ⏎ (`\n` where the marks are `OK` and `ERR`), so that each stays on its line, and the
+  further lines of a message below a step are indented. A line break in a parameter's name, which
+  only a project file edited by hand can have, shows as ⏎ in the warning and in the error about it
+  too, and so does one in an item of `--set` without `=`, in its error: "--set needs NAME=VALUE, not
+  'a⏎b'" (as `\u23ce` where the console can't show it). Before, the rest of such a name, line or
+  value started at the beginning of the next line, where a program that reads the console expects
+  the name of a table: "  ✓ 2. Keep Kunde" was followed by the line
+  "Name, Id   1 row × 2 columns   0.00s", and "  {Note} = first line" by the line "second line".
+  Four rare cases remain for such a program, and an error that names a column with a line break in
+  its name still gives it only the part before the line break (see the known limits in chapter 15).
+
+### Tools and plugins
+
+- Plugin API, changes (it stays at version 1): `tafl.api.xlsx.write_frame` writes dates and
+  date-times as **Export to Excel file** does, with the new `xlsx.excel_dates(df, date_1904)`,
+  which gives the table with Excel's day numbers and the names of the columns that hold them now:
+  a date-time with a time zone as its local time, and dates outside the file's range stop with the
+  export's message. Before, it wrote 1900-01-01 00:00 as 0, 1900-02-28 12:00 as 60.5, which Excel
+  shows as 29.02.1900 12:00, 9999-12-31 23:59:59.9999 beyond the last moment that Excel holds, and
+  the date 1899-12-31 as 0; the year 10000 stopped with "year must be in 1..9999, not 10000", and a
+  time zone with a TypeError of XlsxWriter. It cuts texts and column names to 32,767 characters as
+  Excel counts them, an emoji as two; before, a text of 16,384 emojis was written whole.
+- Plugin API, changes: `xlsx.cell_text(value)` gives the text as it is, as XlsxWriter 3.3.5 writes
+  a text such as `<r>…</r>` as text itself; before, it gave the text inside XML of rich text.
+  `ranges.check_values(s, column=None, *, infinity=False)` names the highest and the lowest value
+  of a type as the date it is (see **Plain messages**); with `infinity=True`, as formulas pass it,
+  it says "infinity" or "-infinity". `ranges.text_of(…, *, infinity=True)` takes the same keyword.
+  `dtypes.excel_serial_to_datetime` and `dtypes.numbers_to_datetimes` give the numbers below 60
+  one day later, and stop with `OutsideRange` at day 60; with the new keyword `empty_day_60=True`,
+  day 60 becomes empty instead. `ranges.check_frame` also stops at date-times in the periods of
+  **Tafl's ranges** (see `check_zones` below), with the new keyword `advice=` for what its message
+  says to do (`ZONE_FILE` when it is None, `ZONE_SOURCE` for data from a database or a plugin), and
+  takes the new keyword `parts=`: the files that a folder import puts together, so that a message
+  names the file of a value.
+- Plugin API, additions: `tafl.api.ranges.check_zone_periods(values, name, advice, low=None,
+  high=None)` stops at date-times in the periods of **Tafl's ranges**, with the advice `ZONE_FILE`,
+  `ZONE_SOURCE`, `ZONE_STEP`, `ZONE_RESULT` or `ZONE_MERGE`, and `check_zones(df, advice)` does so
+  for all columns of a table, also inside lists, arrays and records, as Tafl does after each step.
+  `typed_period_problem(text, zone, moment, column=None, *, compared=False)` says when a typed
+  date-time is in such a period; with `compared=True`, for a value that is only compared, only
+  within two hours of the period's start or end. `FLOAT32_LARGEST` and `FLOAT32_SMALLEST` are the
+  limits of 32-bit decimal numbers, and `typed_float_problem`, `float_problem` and
+  `typed_digits_problem` take the column's type with `dtype=`.
+  `tafl.api.dtypes.decimal_on_scale(value, scale)`, `decimal_type_with(dtype, value)` and
+  `decimal_problem(values, value, text, name)` give the type of exact decimals that a typed value
+  needs, as **Fill empty values** and **Replace** use them; `dtypes.excel_day_60(s)` tells which
+  day numbers are on Excel's day 60, and `dtypes.EXCEL_DAY_60` explains that day.
+  `tafl.api.xlsx.text_units(value)`, `cut_text(value)` and `long_texts(texts)` count and cut texts
+  as Excel counts them.
+- (Source installs) Tafl needs XlsxWriter 3.3.5 or newer: `pip install -r requirements.lock` brings
+  it, and on Windows tzdata 2026.6.
+- (Development) `tools\lock.py --upgrade-package NAME` takes the newest version of only that
+  library into the three lock files. `tools\zone_periods.py` writes the periods in which Polars'
+  rules of a zone differ from those of tzdata (`src\tafl\api\_zone_periods.py`): run it after an
+  update of Polars or tzdata; with `--check`, it only compares them, as the release workflow does
+  before each build.
+
 ## 0.7.1 – 2026-12-03
 
 This version takes in only the values it supports, and says so where a value is outside: dates of
