@@ -402,12 +402,18 @@ def test_an_empty_sheet_name_is_the_default_sheet1(act, tmp_path, existing):
 
 
 def test_a_sheet_name_counts_as_excel_counts_it(act, tmp_path):
-    """An emoji is two characters for Excel (two units of UTF-16): 15 of them fit, 16 don't."""
+    """An emoji is two characters for Excel (two units of UTF-16): 15 of them fit, 16 don't. Spaces
+    at the ends don't count (they are cut): 31 characters between them fit, 32 don't."""
     df = pl.DataFrame({"a": [1]})
     act("excel.export", df, {"file": str(tmp_path / "fits.xlsx"), "sheet": "\U0001f600" * 15 + "x"})
     assert openpyxl.load_workbook(tmp_path / "fits.xlsx").sheetnames == ["\U0001f600" * 15 + "x"]
     with pytest.raises(ActionError, match="31 characters"):
         act("excel.export", df, {"file": str(tmp_path / "out.xlsx"), "sheet": "\U0001f600" * 16})
+    assert not (tmp_path / "out.xlsx").exists()
+    act("excel.export", df, {"file": str(tmp_path / "ends.xlsx"), "sheet": "  " + "x" * 31 + " "})
+    assert openpyxl.load_workbook(tmp_path / "ends.xlsx").sheetnames == ["x" * 31]
+    with pytest.raises(ActionError, match="31 characters"):
+        act("excel.export", df, {"file": str(tmp_path / "out.xlsx"), "sheet": " " + "x" * 32 + " "})
     assert not (tmp_path / "out.xlsx").exists()
 
 
