@@ -109,7 +109,10 @@ def pivot(df, p, ctx):
     names = _free_names(labels, rows, ctx, where if has_empty else None)
     for name in names:  # names that Tafl takes in: the values that give them
         if (problem := ranges.name_problem(name)) is not None:
-            raise ranges.OutsideRange(f"The value “{ranges.shown_name(name)}” of “{p.column}” can't become a column's name: {problem}")
+            raise ranges.OutsideRange(
+                f"The value “{ranges.shown_name(name)}” of “{ranges.shown_name(p.column)}” can't become a "
+                f"column's name: {problem}"
+            )
     if apart := _apart_by_spaces(names):
         (one, other), more = apart[0], len(apart) - 1
         also = f" (and {more:,} more pair{'s' if more > 1 else ''})" if more else ""

@@ -9,7 +9,7 @@ from decimal import Decimal as D
 import polars as pl
 import pytest
 
-from tafl.api import ActionError, Params
+from tafl.api import ActionError, Params, ranges
 from tafl.api.params import ValidationContext
 from tafl.api.testing import StubContext
 from tafl.core import Engine, Project
@@ -631,3 +631,39 @@ def test_a_value_that_cant_be_a_column_name_stops(act):
     with pytest.raises(ActionError) as stop:
         act("reshape.pivot", df, {"rows": ["r"], "column": "c", "value": "v", "function": "sum"})
     assert str(stop.value).startswith("The value “a␀b” of “c” can't become a column's name: it holds the control character U+0000")
+
+
+# Every character at which str.splitlines ends a line (found by trying all characters, not from a list), and CRLF
+LINE_BREAKS = [
+    *(chr(code) for code in range(sys.maxunicode + 1) if len(("a" + chr(code) + "b").splitlines()) > 1),
+    "\r\n",
+]
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=[ascii(brk) for brk in LINE_BREAKS])
+def test_the_message_about_a_value_that_cant_be_a_column_name_names_the_pivot_column_on_one_line(act, brk):
+    """The pivot column's own name can hold a line break (a line feed, a carriage return, U+0085,
+    U+2028 or U+2029): the message shows it as it shows the value (␊, ␍, ␤), so that it stays on
+    one line. Before (0.7.1), the name was shown as it is, and the console of tafl run printed the
+    rest of the message on a line of its own."""
+    column = "P" + brk + "Q"
+    df = pl.DataFrame({"K": [1, 2], column: ["a\x01", "b"], "V": [1, 2]})
+    with pytest.raises(ActionError) as stop:
+        pivot(act, df, rows=["K"], column=column, value="V")
+    assert len(str(stop.value).splitlines()) == 1, ascii(str(stop.value))
+    assert str(stop.value).startswith(f"The value “a␁” of “{ranges.shown_name(column)}” can't become a column's name: ")
+
+
+@pytest.mark.parametrize(
+    ("column", "shown"),
+    [("P\nQ", "P␊Q"), ("P\r\nQ", "P␍␊Q"), ("P\u2028Q", "P␤Q"), ("*", "*"), ("^P.*$", "^P.*$"), ("Region", "Region")],
+    ids=["line feed", "line break of Windows", "U+2028", "star", "regular expression", "plain"],
+)
+def test_the_message_about_a_value_that_cant_be_a_column_name_shows_the_pivot_column(act, column, shown):
+    """The name as the message shows it: a line break as its picture, a name like a pattern as it is typed."""
+    df = pl.DataFrame({"K": [1, 2], column: ["a\x01", "b"], "V": [1, 2]})
+    with pytest.raises(ActionError) as stop:
+        pivot(act, df, rows=["K"], column=column, value="V")
+    assert str(stop.value).startswith(
+        f"The value “a␁” of “{shown}” can't become a column's name: it holds the control character U+0001"
+    )
