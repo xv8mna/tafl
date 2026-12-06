@@ -14,7 +14,7 @@ import xlsxwriter
 
 from tafl.api import ActionError, ValidationContext, xlsx
 from tafl.api.testing import StubContext
-from tafl.core import Engine, Project
+from tafl.core import Engine, Parameter, Project
 
 
 @pytest.fixture
@@ -274,8 +274,8 @@ def test_export_checks_file_and_sheet_names(act, tmp_path):
 
 
 SHEET_NAMES = (
-    "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\, no control characters "
-    "and no ' at the start or end"
+    "Sheet names have 1 to 31 characters (an emoji counts as two; spaces at the ends don't count), "
+    "no [ ] : * ? / \\, no control characters and no ' at the start or end"
 )
 
 
@@ -326,6 +326,77 @@ def test_spaces_at_the_ends_of_a_sheet_name_are_cut(act, tmp_path, name, existin
         act("excel.export", frame, {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
     act("excel.export", frame, {"file": str(path), "sheet": name, "existing": "sheet"}, StubContext(mode="run"))
     assert openpyxl.load_workbook(path).sheetnames == (["First", "Data"] if existing else ["Data"])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [" ", "   ", "\xa0", "\u3000", " \u3000\xa0 ", "\u2028"],
+    ids=["space", "spaces", "U+00A0", "U+3000", "mixed", "U+2028"],
+)
+@pytest.mark.parametrize("existing", ["new file", "file", "sheet"], ids=["new file", "existing=file", "existing=sheet"])
+def test_a_sheet_name_of_only_spaces_stops_the_export(act, tmp_path, name, existing):
+    """A sheet's name can't be empty, and the cut at the ends (see
+    test_spaces_at_the_ends_of_a_sheet_name_are_cut) leaves nothing of a name of only spaces or other
+    whitespace: the export stops before it writes a file. Before (0.7.1), a new file, and a workbook
+    replaced as a whole, got the sheet Sheet1 while the message said "(sheet '')", and a sheet
+    written into a workbook got an empty name."""
+    path = tmp_path / "out.xlsx"
+    frame = pl.DataFrame({"A": [1]})
+    if existing != "new file":
+        act("excel.export", frame, {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
+    kept = path.read_bytes() if existing != "new file" else None
+    params = {"file": str(path), "sheet": name, "existing": "sheet" if existing == "sheet" else "file"}
+    with pytest.raises(ActionError) as stop:
+        act("excel.export", frame, params, StubContext(mode="run"))
+    assert str(stop.value) == SHEET_NAMES
+    assert [item.name for item in tmp_path.iterdir()] == ([] if kept is None else ["out.xlsx"])  # no temporary file
+    if kept is not None:
+        assert path.read_bytes() == kept
+
+
+def test_a_sheet_name_of_only_characters_that_the_cut_takes_stops_the_export(act, tmp_path):
+    """Every character that the cut at the ends takes (Python's whitespace; those that are control
+    characters stop as such): found by trying all characters, not from a list."""
+    blanks = [chr(code) for code in range(sys.maxunicode + 1) if not chr(code).strip()]
+    assert {" ", "\t", "\x85", "\xa0", "\u2000", "\u2028", "\u3000"} <= set(blanks)
+    for blank in blanks:
+        with pytest.raises(ActionError) as stop:
+            act("excel.export", pl.DataFrame({"A": [1]}), {"file": str(tmp_path / "out.xlsx"), "sheet": blank * 2})
+        assert str(stop.value) == SHEET_NAMES, ascii(blank)
+    assert not any(tmp_path.iterdir())
+
+
+def test_a_sheet_name_of_only_spaces_from_a_parameter_stops_the_run(act, registry, tmp_path):
+    """The name is known when the project runs: a preview writes nothing, and the run stops before
+    it changes the workbook."""
+    (tmp_path / "t.csv").write_text("A;B\n1;2\n", encoding="utf-8")
+    path = tmp_path / "out.xlsx"
+    act("excel.export", pl.DataFrame({"A": [1]}), {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
+    kept = path.read_bytes()
+    project = Project(name="Test")
+    project.path = tmp_path / "test.tafl"
+    project.parameters = [Parameter("Sheet", "\u3000 ")]
+    table = project.add_table("T")
+    project.add_step(table, "csv.import", {"file": "t.csv"})
+    project.add_step(table, "excel.export", {"file": "out.xlsx", "sheet": "{Sheet}", "existing": "sheet"})
+    assert Engine(project, registry).run(mode="preview")[table.id].ok
+    run = Engine(project, registry).run(mode="run")[table.id]
+    assert not run.ok and run.steps[1].error == SHEET_NAMES
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["out.xlsx", "t.csv"]
+    assert path.read_bytes() == kept
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new file", "into a workbook"])
+def test_an_empty_sheet_name_is_the_default_sheet1(act, tmp_path, existing):
+    """As in 0.7.1: an empty setting is the setting's default, not a name of only spaces."""
+    path = tmp_path / "out.xlsx"
+    frame = pl.DataFrame({"A": [1]})
+    if existing:
+        act("excel.export", frame, {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
+    ctx = StubContext(mode="run")
+    act("excel.export", frame, {"file": str(path), "sheet": "", "existing": "sheet"}, ctx)
+    assert openpyxl.load_workbook(path).sheetnames == (["First", "Sheet1"] if existing else ["Sheet1"])
+    assert "sheet 'Sheet1'" in [text for level, text in ctx.messages if level == "info"][-1]
 
 
 def test_a_sheet_name_counts_as_excel_counts_it(act, tmp_path):

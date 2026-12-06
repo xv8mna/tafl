@@ -414,20 +414,20 @@ def export_excel(df, p, ctx):
     suffix = path.suffix.lower()
     if suffix not in (".xlsx", ".xlsm"):
         raise ActionError("The file name must end with .xlsx (or .xlsm for a workbook with macros)")
-    given = p.sheet or "Sheet1"
+    given = p.sheet or "Sheet1"  # an empty setting is the default
     sheet = given.strip()  # spaces at the ends (and other whitespace that is no control character) are cut
     # Excel counts the characters of a name in units of UTF-16: a character beyond U+FFFF, such as an emoji, is two
     units = len(sheet.encode("utf-16-le", "surrogatepass")) // 2
     if (
-        units > 31
+        not 1 <= units <= 31  # a name of only such whitespace is empty after the cut: a sheet's name can't be empty
         or re.search(r"[\[\]:*?/\\]", sheet)
         or _SHEET_CONTROL.search(given)
         or sheet.startswith("'")
         or sheet.endswith("'")
     ):
         raise ActionError(
-            "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\, no control characters "
-            "and no ' at the start or end"
+            "Sheet names have 1 to 31 characters (an emoji counts as two; spaces at the ends don't count), "
+            "no [ ] : * ? / \\, no control characters and no ' at the start or end"
         )
     if problems := _format_problems(p):  # the engine reports them before the step runs
         raise ActionError("\n".join(problems))
