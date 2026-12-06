@@ -216,14 +216,16 @@ def test_a_format_keeps_a_line_feed_del_and_the_control_characters_from_u0080(re
 
 @pytest.mark.parametrize(
     ("column", "shown"),
-    [("A\nB", "A␊B"), ("A\tB", "A␉B"), ("A\r\nB", "A␍␊B"), ("L" * 70, "L" * 59 + "…"), ("*", "*"), ("^A.*$", "^A.*$")],
-    ids=["line feed", "tab", "line break of Windows", "long", "star", "regular expression"],
+    [("A\nB", "A␊B"), ("A\tB", "A␉B"), ("A\r\nB", "A␍␊B"), ("A\x85B", "A␤B"), ("A\u2028B", "A␤B"), ("A\u2029B", "A␤B"),
+     ("L" * 70, "L" * 59 + "…"), ("*", "*"), ("^A.*$", "^A.*$")],
+    ids=["line feed", "tab", "line break of Windows", "U+0085", "U+2028", "U+2029",
+         "long", "star", "regular expression"],
 )
 def test_the_messages_about_the_formats_of_a_column_show_its_name_on_one_line(registry, column, shown):
     """A column's name can hold a line break (an Excel header often does) or a tab: the messages
-    show such a name as other messages do (with ␊, ␉ and ␍; a long one cut). Before (0.7.1), the
-    message of two formats showed the name as it was, and a line break in it ran the message
-    over two lines."""
+    show such a name as other messages do (with ␊, ␉ and ␍, and ␤ for the line breaks U+0085, U+2028
+    and U+2029; a long one cut). Before (0.7.1), the message of two formats showed the name as it
+    was, and a line break in it ran the message over two lines."""
     action = registry.actions["excel.export"]
     rows = formats((column, "0"), (column, "0\x01"))
     problems = action.check(action.resolve({"file": "x.xlsx", "column_formats": rows}), ValidationContext(columns=[column]))

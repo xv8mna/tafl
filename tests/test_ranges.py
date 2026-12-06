@@ -1,6 +1,7 @@
 """The supported ranges (tafl.api.ranges): each limit, and just beyond it."""
 
 import datetime as dt
+import sys
 from decimal import Decimal as D
 
 import polars as pl
@@ -188,6 +189,29 @@ def test_column_names():
             ranges.check_names([name])
     with pytest.raises(OutsideRange, match="it has 1,001 characters, and a column's name can have at most 1,000"):
         ranges.check_frame(pl.DataFrame({"x" * 1001: [1]}))
+
+
+@pytest.mark.parametrize("brk", ["\x85", "\u2028", "\u2029"], ids=["U+0085", "U+2028", "U+2029"])
+def test_a_name_with_next_line_or_a_unicode_line_break_is_shown_on_one_line(brk):
+    """U+0085 (next line), U+2028 (line separator) and U+2029 (paragraph separator) end a line, as a
+    line feed does, and a column's name can hold them: a message shows them as ␤. Before (0.7.1), a
+    message showed them as they are, and the console printed the rest of it on a line of its own."""
+    assert ranges.name_problem("A" + brk + "B") is None
+    assert ranges.shown_name("A" + brk + "B") == "A␤B"
+    assert ranges.shown_name("^A" + brk + ".*$") == "^A␤.*$"
+    assert ranges.shown_name(brk * 70) == "␤" * 59 + "…"
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_names(["A" + brk + "B\x00"])
+    assert str(stop.value).startswith("Column 1 (“A␤B␀”) can't be used: it holds the control character U+0000")
+
+
+def test_a_shown_name_stays_on_one_line_whatever_line_break_it_holds():
+    """Every character at which str.splitlines ends a line (the console splits messages at the same
+    ones): found by trying all characters, not from a list."""
+    breaks = [chr(code) for code in range(sys.maxunicode + 1) if len(("a" + chr(code) + "b").splitlines()) > 1]
+    assert {"\n", "\r", "\x0b", "\x85", "\u2028", "\u2029"} <= set(breaks)
+    for brk in [*breaks, "\r\n"]:
+        assert len(ranges.shown_name("a" + brk + "b").splitlines()) == 1, ascii(brk)
 
 
 def test_numbers_read_from_text_reach_as_far_as_decimal_numbers_do():

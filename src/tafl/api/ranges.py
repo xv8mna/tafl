@@ -100,7 +100,10 @@ _DAY_SECONDS = 86_400
 _PER_SECOND = {"ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
 _UNIT_WORDS = {"ms": "milliseconds", "us": "microseconds", "ns": "nanoseconds"}
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # tab, line feed and carriage return are allowed
-_SHOWN_CONTROL = {code: chr(0x2400 + code) for code in range(32)} | {0x7F: "␡"}  # ␀ ␁ … ␡
+# What shown_name shows instead of a character: the control characters of ASCII (U+0000 to U+001F and DEL) as their
+# pictures (␀ ␁ … ␟ ␡), so that they can be seen, and the other characters at which str.splitlines ends a line
+# (U+0085, U+2028 and U+2029) as ␤, so that a name stays on its line of a message: the console splits messages there
+_SHOWN_CONTROL = {code: chr(0x2400 + code) for code in range(32)} | {0x7F: "␡", 0x85: "␤", 0x2028: "␤", 0x2029: "␤"}
 
 
 class OutsideRange(ActionError):
@@ -1203,7 +1206,8 @@ def name_problem(name: str) -> str | None:
 
 
 def shown_name(name: str) -> str:
-    """A column's name for a message: control characters as their pictures (␀), a long one cut."""
+    """A column's name for a message, on one line: the control characters of ASCII as their pictures
+    (␀), the other line breaks as ␤ (see _SHOWN_CONTROL), a long one cut."""
     shown = name if len(name) <= 60 else name[:59] + "…"
     return shown.translate(_SHOWN_CONTROL)
 
