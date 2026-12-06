@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import importlib.resources
 import operator
 import re
 import threading
+import zoneinfo
 from collections.abc import Callable
 from decimal import ROUND_FLOOR, Context, Decimal
 from typing import Any, NamedTuple
@@ -556,9 +558,9 @@ def _typed(
     Polars a millisecond or more, and a step can have thousands of columns (``_read_numbers``
     reads the numbers of a step before, all at once). ``compared``: the value is only compared
     with the column's (Filter rows), so in a period of the column's time zone (see
-    ``ranges.typed_period_problem``) a moment is exact (now, a date-time parameter, a date-time
-    with a time zone), and a local time stops only within two hours of the period's start or end
-    ('today' within a day, also before the period's start, and up to two hours after its end)."""
+    ``ranges.typed_period_problem``) a moment is exact (now, today, a date-time parameter, a
+    date-time with a time zone), and a local time stops only within two hours of the period's
+    start or end. A written value (Fill empty values) stops in such a period, a moment too."""
     if typed is None:
         value = _literal(text, dtype, column)
     else:
@@ -581,10 +583,11 @@ def _typed(
 
 
 def _one_moment(text: str) -> bool:
-    """Whether a typed date-time is one moment, whatever the rules of a time zone: now, a date-time
-    parameter, or one with a time zone (2026-12-01T20:00:00Z, see ``_offset``)."""
+    """Whether a typed date-time is one moment, whatever the rules of a time zone: now, today (by the
+    zone's current rules, see ``_today``), a date-time parameter, or one with a time zone
+    (2026-12-01T20:00:00Z, see ``_offset``)."""
     value = text.strip()
-    return isinstance(text, parameters.DateTimeText) or value.lower() in ("now", "jetzt") or _offset(value) is not None
+    return isinstance(text, parameters.DateTimeText) or value.lower() in _WORDS or _offset(value) is not None
 
 
 def _key(text: str, dtype: pl.DataType) -> tuple[Any, ...]:
@@ -688,7 +691,7 @@ def _read_dates(wanted: list[tuple[str, pl.DataType]], typed: dict[tuple[Any, ..
             typed.update(zip([("zone", stamp, zone) for stamp in stamps], _in_zones(stamps, zone), strict=True))
 
 
-_TODAY = ("today", "heute")  # the start of this PC's day (ranges.typed_period_problem: the same words)
+_TODAY = ("today", "heute")  # the start of this PC's day (see _today)
 _WORDS = (*_TODAY, "now", "jetzt")  # moments of this PC's clock: read alone (see _literal)
 
 
@@ -807,7 +810,7 @@ def _literal(text: str, dtype: pl.DataType, column: str, typed: dict[tuple[Any, 
         return number
     if dtype == pl.Date or dtype == pl.Datetime:
         if value.lower() in _TODAY:
-            return dt.date.today() if dtype == pl.Date else _moment(_now(dtype).dt.truncate("1d"))  # the start of the local day
+            return dt.date.today() if dtype == pl.Date else _moment(_today(dtype))  # the start of the local day
         if value.lower() in ("now", "jetzt") and dtype == pl.Datetime:
             return _moment(_now(dtype))
         if dtype == pl.Datetime and dtype.time_zone is not None and isinstance(text, parameters.DateTimeText):
@@ -900,6 +903,54 @@ def _now(dtype: pl.DataType) -> pl.Series:
     if dtype.time_zone is None:
         return pl.Series([dt.datetime.now()], dtype=pl.Datetime(dtype.time_unit))
     return pl.Series([dt.datetime.now(dt.UTC)]).dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit)
+
+
+def _today(dtype: pl.DataType) -> pl.Series:
+    """The start of this PC's day as a value of a date-time column (see ``_literal``): of its local
+    day for a column without a time zone; for one with a time zone, of the day in that zone by the
+    zone's current rules (``_current_rules``, see ``_day_start``), also where Tafl's rules of the
+    zone are older (see ``ranges.typed_period_problem``): Filter rows compares it as one moment,
+    and Fill empty values writes it, or stops when it is in such a period. A zone that Python
+    doesn't know: the start of the day by Tafl's rules."""
+    now = _now(dtype)
+    rules = None if dtype.time_zone is None else _current_rules(dtype.time_zone)
+    if rules is None:
+        return now.dt.truncate("1d")
+    start = pl.Series([_day_start(rules, now.dt.epoch("us")[0])], dtype=pl.Int64).cast(pl.Datetime("us", "UTC"))
+    return start.dt.convert_time_zone(dtype.time_zone).dt.cast_time_unit(dtype.time_unit)
+
+
+def _day_start(rules: dt.tzinfo, moment: int) -> int:
+    """The first moment of the day of ``moment`` by the rules of a time zone (both in microseconds
+    since 1970 in UTC): its midnight, the first one where a clock change repeats it (fold 0), and
+    where one skips it the moment of the change (fold 0 too: from 1970 to 2099 every such change of
+    the time zone database starts at midnight)."""
+    local = (_EPOCH_UTC + dt.timedelta(microseconds=moment)).astimezone(rules)
+    start = dt.datetime(local.year, local.month, local.day, tzinfo=rules)
+    return (start - _EPOCH_UTC) // dt.timedelta(microseconds=1)
+
+
+@functools.cache
+def _current_rules(zone: str) -> dt.tzinfo | None:
+    """The current rules of the time zone ``zone``: those of the tzdata package where it is
+    installed, as the periods of ``ranges.check_zone_periods`` come from it (on Windows Python
+    reads only it anyway), else those that Python finds itself (zoneinfo: the system's first);
+    None for a zone that neither knows."""
+    if _ZONE_NAME.fullmatch(zone):  # a name of the time zone database, never a path
+        *folders, name = zone.split("/")
+        try:
+            with importlib.resources.files(".".join(["tzdata", "zoneinfo", *folders])).joinpath(name).open("rb") as file:
+                return zoneinfo.ZoneInfo.from_file(file, key=zone)
+        except (ImportError, OSError, ValueError):  # no tzdata package, or no such zone in it
+            pass
+    try:
+        return zoneinfo.ZoneInfo(zone)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+
+
+_EPOCH_UTC = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+_ZONE_NAME = re.compile(r"[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*")  # America/Port-au-Prince, Etc/GMT+5, EST5EDT
 
 
 def _in_zone(parsed: int, text: str, column: str, zone: str, typed: dict[tuple[Any, ...], Any] | None = None) -> int:

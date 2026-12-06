@@ -567,32 +567,8 @@ def test_a_compared_local_time_stops_only_within_two_hours_of_the_ends_of_its_pe
     assert ranges.typed_period_problem("x", VANCOUVER, (start + hours) * 1_000_000, "Start") is not None  # written: always
     chisinau = ranges._zone_ends("Europe/Chisinau")  # periods of an hour, at the clock changes
     assert all(stops(second, "Europe/Chisinau") for second in (chisinau[0], chisinau[0] + 1800, chisinau[1] - 1))
-
-
-@pytest.mark.parametrize("word", ["today", " Heute ", "TODAY"])
-def test_a_compared_today_stops_within_a_day_of_the_ends_of_a_period_also_before_its_start(word):
-    """'today' is the start of this PC's day by Tafl's rules. In the hour after midnight its date can
-    be the day before, whose start is up to a day before the start that the current rules give:
-    a day inside a period, a day before its start (the day before can begin outside it), and two
-    hours after its end (a day whose midnight Tafl's rules skip begins at the end by them, as in
-    America/Havana on 2027-03-14, but earlier by the current rules). tests/plugins/test_rows.py
-    compares the rows of both near every period."""
-    day, hours = 86_400, 7_200
-    start, end = WINTER
-
-    def stops(second: int) -> str | None:
-        return ranges.typed_period_problem(word, VANCOUVER, second * 1_000_000, "Start", compared=True)
-
-    inside = [start, start + day - 1, start + day, end - day - 1, end - day, end - 1]
-    assert [stops(s) is not None for s in inside] == [True, True, False, False, True, True]
-    before = [start - day - 1, start - day, start - 1]
-    after = [end, end + hours - 1, end + hours]
-    assert [stops(s) is not None for s in before + after] == [False, True, True, True, True, False]
-    period = "from 2026-11-01 09:00:00 to 2027-03-14 10:00:00 in UTC"
-    near = f"'{word.strip()}' (column 'Start') is near a period in which Tafl's rules of the time zone {VANCOUVER} are older"
-    assert stops(start - 1) == f"{near} than its current rules and give other local times: {period}. {ranges.ZONE_STEP}"
-    assert stops(end) == f"{near} than its current rules and give other local times: {period}. {ranges.ZONE_STEP}"
-    assert ranges.typed_period_problem(word, VANCOUVER, (start - 1) * 1_000_000, "Start") is None  # not compared: not 'today'
+    # 'today' is a moment by the current rules (see rows._today): no rules of its own here any more
+    assert [stops(s, text="today") for s in (start - 1, start + 86_400, end, end + 3_600)] == [False, False, False, False]
 
 
 def test_a_column_of_nanoseconds_that_becomes_microseconds_is_still_checked_for_the_periods():
@@ -686,6 +662,8 @@ frame = frame.with_columns(pl.all().cast(zone))
 lists = pl.DataFrame({name: values.reshape((1_000, 1)).cast(pl.List(zone)) for name, values in frame.to_dict().items()})
 ranges.check_zones(frame, ranges.ZONE_RESULT)
 ranges.check_zones(lists, ranges.ZONE_RESULT)
+years = pl.Series([[summer, summer + 365 * 86_400_000_000]] * 1_000).cast(pl.List(zone))  # 2026-07-01 and 2027-07-01
+ranges.check_zones(pl.DataFrame({f"c{k}": years for k in range(4_000)}), ranges.ZONE_RESULT)  # on none of a period's days
 last = pl.Series("c3999", [summer] * 999 + [winter], dtype=pl.Int64).cast(zone)
 records = pl.DataFrame({"*": [1] * 1_000, "^a.*$": last.reshape((1_000, 1)).cast(pl.List(zone))}).to_struct("c3999")
 for wide in (frame.with_columns(last), lists.with_columns(records)):  # the last column: lists of records of lists
@@ -699,8 +677,8 @@ for wide in (frame.with_columns(last), lists.with_columns(records)):  # the last
 
 
 def test_check_zones_in_a_table_of_4000_columns():
-    """Of date-times and of lists of them. In a process of its own, so that a crash shows as a
-    failed test."""
+    """Of date-times and of lists of them (also of values on both sides of a period). In a process
+    of its own, so that a crash shows as a failed test."""
     import subprocess
     import sys
 
@@ -788,16 +766,38 @@ def test_check_zones_looks_into_lists_arrays_and_records(kind, width):
     assert ranges.check_frame(pl.DataFrame([NESTED[kind]([SUMMER, SUMMER + 60, WINTER[1]])])).width == 1
 
 
-def test_check_zones_looks_further_only_at_the_lists_whose_values_reach_a_day_of_a_period(monkeypatch):
-    """The lowest and the highest value of each kind come from one query: a look at each of 4,000
-    columns of lists took 8 s."""
+def test_check_zones_looks_further_only_at_the_lists_with_a_value_on_a_day_of_a_period(monkeypatch):
+    """The lowest and the highest value of each kind come from one query, and for those that reach
+    a day of a period, whether a value is on such a day from one more: a look at each of 4,000
+    columns of lists took 6 s, also when their values were only on both sides of periods."""
     looked = []
     each = ranges._check_nested
     monkeypatch.setattr(ranges, "_check_nested", lambda df, name, *rest: (looked.append(name), each(df, name, *rest))[1])
     far = [NESTED[kind]([SUMMER, SUMMER + 60]).alias(f"far {kind}") for kind in NESTED]
+    around = [NESTED[kind]([SUMMER, SUMMER + 365 * 86_400]).alias(f"around {kind}") for kind in NESTED]  # 2026-07-01, 2027-07-01
     near = NESTED["record of a list of records"]([SUMMER, WINTER[1]]).alias("near")  # the day a period ends, after its end
-    ranges.check_zones(pl.DataFrame([*far, near]), ranges.ZONE_RESULT)
-    assert looked == ["near"]
+    second = ranges._zone_ends(VANCOUVER)[2]  # the start of the next period (2027-11-07 09:00 in UTC)
+    start = NESTED["list"]([second - second % 86_400, SUMMER]).alias("start")  # 00:00 in UTC that day, before it
+    ranges.check_zones(pl.DataFrame([*far, *around, near, start]), ranges.ZONE_RESULT)
+    assert looked == ["near", "start"]
+
+
+@pytest.mark.parametrize("name", ["*", "^a.*$", "^x$"])
+def test_check_zones_looks_further_at_lists_named_like_a_pattern(name, monkeypatch):
+    """The query of the days of the periods reads a column named like a pattern as itself, not as
+    a pattern (beside a column "x" of summers, which "^x$" would find)."""
+    looked = []
+    each = ranges._check_nested
+    monkeypatch.setattr(ranges, "_check_nested", lambda df, column, *rest: (looked.append(column), each(df, column, *rest))[1])
+    summers = _lists("x", [[SUMMER], [SUMMER + 60]])
+    second = ranges._zone_ends(VANCOUVER)[2]  # the start of the next period (2027-11-07 09:00 in UTC)
+    ranges.check_zones(pl.DataFrame([summers, _lists(name, [[SUMMER], [second - second % 86_400]])]), ranges.ZONE_RESULT)
+    assert looked == [name]
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_zones(pl.DataFrame([summers, _lists(name, [[SUMMER], [SUMMER, IN_WINTER]])]), ranges.ZONE_RESULT)
+    period = "2026-11-01 09:00:00 to 2027-03-14 10:00:00"
+    assert str(stop.value) == _zone_stop(1, "2026-12-01 09:00:00", period, ranges.ZONE_RESULT, name=name)
+    assert stop.value.row == 1
 
 
 def test_lists_of_another_time_zone_or_without_one_are_left_out():
@@ -864,3 +864,47 @@ def test_check_zones_puts_many_small_chunks_together(monkeypatch):
     ranges.check_zones(one, ranges.ZONE_RESULT)
     ranges.check_zones(long, ranges.ZONE_RESULT)
     assert put == [16] and long.n_chunks() == 2
+
+
+def test_check_zones_puts_small_chunks_together_only_up_to_256_mib(monkeypatch):
+    """A copy of more costs more memory than the time it saves (200 columns of a million values in
+    200 chunks took 1.5 GB more): bigger columns stay as they are, and a value in a period stops as
+    well (here a limit of 20,000 bytes, for 2 columns of 1,600 values: 25,600)."""
+    assert ranges._CHUNK_BYTES == 256 * 2**20
+    parts = [pl.DataFrame([_zoned(name, [SUMMER + k] * 100) for name in ("a", "*")]) for k in range(16)]
+    parts[9] = parts[9].with_columns(_zoned("*", [SUMMER] * 50 + [IN_WINTER] + [SUMMER] * 49))
+    chunks = pl.concat(parts, rechunk=False)
+    put = []
+    rechunk = pl.DataFrame.rechunk
+    monkeypatch.setattr(pl.DataFrame, "rechunk", lambda self: (put.append(self.n_chunks()), rechunk(self))[1])
+    monkeypatch.setattr(ranges, "_CHUNK_BYTES", 20_000)
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_zones(chunks, ranges.ZONE_RESULT)
+    assert str(stop.value).startswith("Column “*”: ") and stop.value.row == 950 and put == []
+    monkeypatch.setattr(ranges, "_CHUNK_BYTES", 25_600)
+    with pytest.raises(OutsideRange):
+        ranges.check_zones(chunks, ranges.ZONE_RESULT)
+    assert put == [16]
+
+
+@pytest.mark.parametrize("width", [0, 60], ids=["narrow", "wide"])
+@pytest.mark.parametrize("kind", ["zoned", "zoned in a period", "list", "list in a period", "record", "record in a period"])
+def test_check_zones_takes_a_column_named_with_empty_text(kind, width):
+    """A frame made of a list of columns names a column "" column_0 (Polars): the check looked for
+    the column "" there and crashed at every such column (ColumnNotFoundError), also when all of
+    its values were right."""
+    values = [SUMMER, IN_WINTER] if kind.endswith("in a period") else [SUMMER, SUMMER]
+    column = {
+        "zoned": lambda: _zoned("", values),
+        "list": lambda: _lists("", [[SUMMER], values]),
+        "record": lambda: pl.DataFrame({"t": _zoned("t", values)}).to_struct(""),
+    }[kind.removesuffix(" in a period")]()
+    frame = pl.DataFrame({**{f"n{k}": [k] * 2 for k in range(width)}, "": column, "n": [1, 2]})
+    if values == [SUMMER, SUMMER]:
+        ranges.check_zones(frame, ranges.ZONE_RESULT)
+        return
+    with pytest.raises(OutsideRange) as stop:
+        ranges.check_zones(frame, ranges.ZONE_RESULT)
+    period = "2026-11-01 09:00:00 to 2027-03-14 10:00:00"
+    assert str(stop.value) == _zone_stop(1, "2026-12-01 09:00:00", period, ranges.ZONE_RESULT, name="")
+    assert stop.value.row == 1

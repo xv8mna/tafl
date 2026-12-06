@@ -621,7 +621,7 @@ def check_zones(df: pl.DataFrame, advice: str) -> None:
     reach a day of a period are looked at further: those of one type put one after the other, a
     million values at a time (a look at each of 4,000 columns of 1,000 values took 0.8 s, at all
     of them 0.09 s). Columns of many small chunks (after Filter rows, Append) are put into one chunk
-    first (see ``_CHUNK_ROWS``)."""
+    first, up to 256 MiB of them (see ``_CHUNK_ROWS`` and ``_CHUNK_BYTES``)."""
     if not df.height:
         return
     # the columns of such zones told by Polars from the types alone: their types in Python took 3 ms for 4,000
@@ -635,8 +635,8 @@ def check_zones(df: pl.DataFrame, advice: str) -> None:
             nested.append((name, dtype))
     if not columns and not nested:
         return
-    picked = pl.DataFrame([df.get_column(name) for name, _ in [*columns, *nested]])
-    if (chunks := max(picked.n_chunks("all"))) > 1 and picked.height < _CHUNK_ROWS * chunks:
+    picked = pl.DataFrame({name: df.get_column(name) for name, _ in [*columns, *nested]})  # (a list names a column "" column_0)
+    if (chunks := max(picked.n_chunks("all"))) > 1 and picked.height < _CHUNK_ROWS * chunks and picked.estimated_size() <= _CHUNK_BYTES:
         picked = picked.rechunk()  # 4,000 columns of 64 chunks: 6 ms, and the look at them took 0.5 s instead of 0.1 s
     if columns:
         _check_columns(picked, columns, advice)
@@ -682,16 +682,28 @@ def _leaf_types(dtype: pl.DataType) -> Iterator[pl.Datetime]:
 def _check_nested_columns(df: pl.DataFrame, nested: list[tuple[str, pl.DataType]], advice: str) -> None:
     """``check_zones`` for the columns ``nested`` of ``df``: lists, arrays and records with
     date-times of zones with periods. The lowest and the highest value of each kind in them come
-    from one query, and only the columns whose values reach a day of a period are looked at
-    further (a look at each of 4,000 columns of lists of 1,000 rows took 8 s, at all of them 0.2 s)."""
+    from one query; for the kinds whose values reach a day of a period, one more query tells
+    whether a value is on a day on which a period starts, lasts or ends (``_zone_days``, as in
+    ``_in_periods``). Only the columns with such a value are looked at further: for 4,000 columns
+    of lists of 1,000 rows a look at each took 6 s, at all of them 0.1 s, or 0.5 s for values of
+    many years (beside many periods, on none of their days)."""
     leaves = [(name, expr.to_physical(), leaf_type) for name, dtype in nested for expr, leaf_type in _leaf_exprs(col(name), dtype)]
     bounds = df.select(
         *(expr.min().alias(f"low{k}") for k, (_, expr, _) in enumerate(leaves)),
         *(expr.max().alias(f"high{k}") for k, (_, expr, _) in enumerate(leaves)),
     ).row(0)
-    near = {name for k, (name, _, leaf_type) in enumerate(leaves) if _period_days(leaf_type, bounds[k], bounds[len(leaves) + k]) is not None}
+    near = [k for k, (_, _, leaf_type) in enumerate(leaves) if _period_days(leaf_type, bounds[k], bounds[len(leaves) + k]) is not None]
+    if not near:
+        return
+    days = []  # the highest kind of the days of each such kind's values (0 when none is on a day of a period)
+    for k in near:
+        _, expr, leaf_type = leaves[k]
+        first, kinds = _zone_days(leaf_type.time_zone)
+        day = expr // (_DAY_SECONDS * _PER_SECOND[leaf_type.time_unit]) - first  # toward the earlier day, as _in_periods
+        days.append(pl.lit(kinds).gather(day.clip(0, kinds.len() - 1)).filter(day.is_between(0, kinds.len() - 1)).max().alias(f"d{k}"))
+    on_days = {leaves[k][0] for k, kind in zip(near, df.select(days).row(0), strict=True) if kind}
     for name, dtype in nested:
-        if name in near:
+        if name in on_days:
             _check_nested(df, name, dtype, advice)
 
 
@@ -746,9 +758,8 @@ _TOGETHER = 1_000_000  # values that check_zones looks at together
 _NARROW = 50  # columns whose types check_zones looks at itself (a selector costs more for fewer)
 _ZONED = cs.datetime(time_zone=sorted(_ZONE_PERIODS))  # the date-times of the zones with periods, in each unit
 _CHUNK_ROWS = 10_000  # fewer rows a chunk on average (Filter rows gives 16, Append one a part): check_zones puts them together
+_CHUNK_BYTES = 256 * 2**20  # of such columns at most: a copy of more costs more memory than the time it saves
 _TYPED_MARGIN = 2 * 3600  # of a compared local time (see typed_period_problem)
-_TODAY_MARGIN = _DAY_SECONDS  # of a compared 'today' (the same)
-_TODAY = ("today", "heute")  # the words of Filter rows for the start of this PC's day (see rows._literal)
 
 
 def _period_days(dtype: pl.Datetime, low: int | None, high: int | None) -> tuple[int, pl.Series, int, int] | None:
@@ -847,37 +858,19 @@ def typed_period_problem(
     or after both, and the same rows match. Two hours: a local time that the current rules skip
     (2026-03-29 03:30 in Europe/Chisinau) is no moment by them, and Tafl's rules read each such
     time within two hours of an end. Outside the periods both rules read a local time as the same
-    moment. 'today' (as Filter rows reads it: the start of this PC's day in the zone, by Tafl's
-    rules) is checked within a day of both ends, also outside the period before its start, and
-    within two hours after its end: in the hour after midnight this PC's date by Tafl's rules can
-    be the day before, whose start is up to a day earlier than the current rules' one, and a day
-    whose midnight Tafl's rules skip starts at the period's end by them, but earlier, in the
-    period, by the current rules (America/Havana on 2027-03-14). Near every period
-    tests/plugins/test_rows.py compares the rows of both rules. A typed moment (now, a date-time
-    parameter, one with a time zone) is compared exactly anyway: it needn't be checked."""
+    moment. Near every period tests/plugins/test_rows.py compares the rows of both rules. A typed
+    moment (now, today by the current rules, a date-time parameter, one with a time zone) is
+    compared exactly anyway: it needn't be checked; written, it stops in a period too."""
     if zone not in _ZONE_PERIODS:
         return None
     ends = _zone_ends(zone)
     second = moment // 1_000_000
     place = bisect.bisect_right(ends, second)
-    today = compared and text.strip().lower() in _TODAY
-    where = f" (column '{column}')" if column is not None else ""
     if place % 2 == 0:  # outside the periods
-        if not today:
-            return None
-        if place < len(ends) and ends[place] - second <= _TODAY_MARGIN:  # a day or less before a period's start
-            near = place + 1
-        elif place and second - ends[place - 1] < _TYPED_MARGIN:  # less than two hours after its end
-            near = place - 1
-        else:
-            return None
-        return (
-            f"'{_short(text.strip())}'{where} is near a period in which Tafl's rules of the time zone {zone} are older "
-            f"than its current rules and give other local times: from {_period(ends, near)}. {ZONE_STEP}"
-        )
-    margin = _TODAY_MARGIN if today else _TYPED_MARGIN
-    if compared and ends[place - 1] + margin <= second < ends[place] - margin:
         return None
+    if compared and ends[place - 1] + _TYPED_MARGIN <= second < ends[place] - _TYPED_MARGIN:
+        return None
+    where = f" (column '{column}')" if column is not None else ""
     return (
         f"'{_short(text.strip())}'{where} is in a period in which Tafl's rules of the time zone {zone} are older than "
         f"its current rules and give other local times: from {_period(ends, place)}. {ZONE_STEP}"
