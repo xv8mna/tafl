@@ -62,9 +62,14 @@ _FORMAT_LABELS = {
     "integer_format": "Whole number format",
     "number_format": "Decimal number format",
 }
-# Characters that a format in an Excel file can't hold as they are: control characters other than tab and line feed,
-# U+FFFE and U+FFFF (XML has none of them; xlsxwriter would write them, and the file couldn't be read)
-_UNWRITABLE = re.compile(r"[\x00-\x08\x0b-\x1f\ufffe\uffff]")
+# Characters that a format in an Excel file can't hold as they are: the control characters U+0000 to U+001F other
+# than line feed (most of them are no XML; xlsxwriter writes a tab and a carriage return as they are, and an XML
+# reader makes a space of them; a line feed it writes as &#xA;, which comes back as a line feed), U+FFFE and U+FFFF
+# (no XML) and a lone surrogate (no UTF-8). DEL and U+0080 to U+009F are XML, and a format keeps them.
+_UNWRITABLE = re.compile(r"[\x00-\x09\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
+# The characters that a sheet's name can't hold: all control characters (Unicode category Cc), U+FFFE, U+FFFF and a
+# lone surrogate; checked before spaces are cut from the ends of the name, so that one at an end stops as one inside
+_SHEET_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\ufffe\uffff]")
 
 
 def _migrate_import(params: dict, from_version: int) -> dict:
@@ -409,10 +414,17 @@ def export_excel(df, p, ctx):
     suffix = path.suffix.lower()
     if suffix not in (".xlsx", ".xlsm"):
         raise ActionError("The file name must end with .xlsx (or .xlsm for a workbook with macros)")
-    sheet = (p.sheet or "Sheet1").strip()
+    given = p.sheet or "Sheet1"
+    sheet = given.strip()  # spaces at the ends (and other whitespace that is no control character) are cut
     # Excel counts the characters of a name in units of UTF-16: a character beyond U+FFFF, such as an emoji, is two
     units = len(sheet.encode("utf-16-le", "surrogatepass")) // 2
-    if units > 31 or re.search(r"[\[\]:*?/\\\x00-\x1f\ufffe\uffff]", sheet) or sheet.startswith("'") or sheet.endswith("'"):
+    if (
+        units > 31
+        or re.search(r"[\[\]:*?/\\]", sheet)
+        or _SHEET_CONTROL.search(given)
+        or sheet.startswith("'")
+        or sheet.endswith("'")
+    ):
         raise ActionError(
             "Sheet names have at most 31 characters (an emoji counts as two), no [ ] : * ? / \\, no control characters "
             "and no ' at the start or end"
@@ -478,9 +490,11 @@ def _format_problems(p) -> list[str]:
 
 def _unwritable(p) -> list[str]:
     """The formats (of the types, and of single columns) that hold a character that a format in an
-    Excel file can't hold (``_UNWRITABLE``): the export stops, as such a file is no valid XML
-    (openpyxl couldn't open it, LibreOffice opened it without any of its formats). A format without
-    one (``_blank``) is left out, as the export leaves it out."""
+    Excel file can't hold (``_UNWRITABLE``): the export stops. With most control characters, U+FFFE
+    or U+FFFF the file would be no valid XML (openpyxl couldn't open it, LibreOffice opened it
+    without any of its formats); a tab or a carriage return would come back as a space ("0<tab>%"
+    as "0 %"); a lone surrogate can't be written at all (no UTF-8). A format without one
+    (``_blank``) is left out, as the export leaves it out."""
     problems = []
     for key, label in _FORMAT_LABELS.items():
         if (code := _unwritable_in(getattr(p, key, None))) is not None:
@@ -489,8 +503,8 @@ def _unwritable(p) -> list[str]:
         column = row.get("column")
         if isinstance(column, str) and column and (code := _unwritable_in(row.get("format"))) is not None:
             problems.append(
-                f"Formats for single columns, row {number:,}: the format of column '{column}' holds the character {code}, "
-                "which an Excel file can't hold in a format. Remove it"
+                f"Formats for single columns, row {number:,}: the format of column '{ranges.shown_name(column)}' holds the "
+                f"character {code}, which an Excel file can't hold in a format. Remove it"
             )
     return problems
 
@@ -524,7 +538,7 @@ def _formats_twice(rows) -> list[str]:
             listed = ["'" + "".join(c if c.isprintable() else f"<U+{ord(c):04X}>" for c in written) + "'" for written in found]
             count = "two" if len(listed) == 2 else f"{len(listed):,}"
             problems.append(
-                f"Formats for single columns, rows {where}: column '{column}' has {count} formats, "
+                f"Formats for single columns, rows {where}: column '{ranges.shown_name(column)}' has {count} formats, "
                 f"{', '.join(listed[:-1])} and {listed[-1]}. Give each column one row"
             )
     return problems

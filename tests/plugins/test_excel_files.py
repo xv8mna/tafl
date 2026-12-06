@@ -143,36 +143,50 @@ def test_the_message_of_two_formats_shows_the_characters_that_arent_printable(re
 @pytest.mark.parametrize(
     ("written", "code"),
     [("dd.mm.yyyy\x01", "U+0001"), ("\x000", "U+0000"), ("\x0b0%", "U+000B"), ("0%\x1c", "U+001C"), ("0\r", "U+000D"),
-     ("0\ufffe", "U+FFFE"), ("\uffff", "U+FFFF")],
+     ("0\ufffe", "U+FFFE"), ("\uffff", "U+FFFF"), ("0\t%", "U+0009"), ("dd\tmm\tyyyy", "U+0009"), ("0\t", "U+0009"),
+     ('0"\tpcs"', "U+0009"), ("yyyy\ud800", "U+D800"), ("\udc80yyyy", "U+DC80")],
 )
 def test_a_format_with_a_character_that_an_excel_file_cant_hold_stops_the_export(registry, act, tmp_path, written, code):
-    """Control characters other than tab and line feed, U+FFFE and U+FFFF: in the check before the
-    step runs (a preview shows it) and in the run, before a file is written. Before, the character
-    went into the file, which was no valid XML: openpyxl couldn't open it, LibreOffice showed it
-    without any formats (31.01.2025 as 45688)."""
+    """Control characters other than line feed, U+FFFE, U+FFFF and a lone surrogate (half of a
+    character; a plugin or tafl run --set can give one): in the check before the step runs (a
+    preview shows it) and in the run, before a file is written. A file that is there stays as it
+    was, and no temporary file is left. Before (0.7.1), the character went into the file: with
+    most control characters, U+FFFE or U+FFFF it was no valid XML (openpyxl couldn't open it,
+    LibreOffice showed it without any formats, 31.01.2025 as 45688); a tab or a carriage return
+    came back from the file as a space ("0<tab>%" as "0 %"); a lone surrogate stopped the run with
+    Python's UnicodeEncodeError and left a temporary file (~$out.<…>.xlsx) beside a new file or one
+    replaced as a whole."""
     df = pl.DataFrame({"Day": [dt.date(2025, 1, 31)], "Qty": [7]})
-    path = tmp_path / "out.xlsx"
+    path, there = tmp_path / "out.xlsx", tmp_path / "there.xlsx"
+    act("excel.export", df, {"file": str(there)}, StubContext(mode="run"))
+    kept = there.read_bytes()
     action = registry.actions["excel.export"]
     tail = f"holds the character {code}, which an Excel file can't hold in a format. Remove it"
-    for params, problem in (
+    for given, problem in (
         ({"date_format": written}, f"Date format: the format {tail}"),
         ({"datetime_format": written}, f"Date-time format: the format {tail}"),
         ({"integer_format": written}, f"Whole number format: the format {tail}"),
         ({"number_format": written}, f"Decimal number format: the format {tail}"),
         ({"column_formats": formats(("Qty", "0"), ("Day", written))}, f"Formats for single columns, row 2: the format of column 'Day' {tail}"),
     ):
-        params = {"file": str(path), **params}
-        assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == [problem]
-        with pytest.raises(ActionError) as stop:
-            act("excel.export", df, params, StubContext(mode="run"))
-        assert str(stop.value) == problem
-        assert not path.exists()
+        for file, existing in ((path, "file"), (there, "file"), (there, "sheet")):
+            params = {"file": str(file), "existing": existing, **given}
+            assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == [problem]
+            with pytest.raises(ActionError) as stop:
+                act("excel.export", df, params, StubContext(mode="run"))
+            assert str(stop.value) == problem
+            assert sorted(item.name for item in tmp_path.iterdir()) == ["there.xlsx"]  # no new file, no temporary file
+            assert there.read_bytes() == kept
 
 
-@pytest.mark.parametrize("written", ["\x0b", "\x0c\x1c\x1d\x1e\x1f", " \x0b\u200b"], ids=["U+000B", "U+000C, U+001C to U+001F", "mixed"])
+@pytest.mark.parametrize(
+    "written", ["\x0b", "\x0c\x1c\x1d\x1e\x1f", " \x0b\u200b", "\t", "\t\n", " \t \r"],
+    ids=["U+000B", "U+000C, U+001C to U+001F", "mixed", "tab", "tab and line feed", "spaces, tab and carriage return"],
+)
 def test_a_format_of_only_such_characters_that_are_whitespace_is_still_none(registry, act, tmp_path, written):
-    """U+000B, U+000C and U+001C to U+001F are whitespace: such a format counts as none (see
-    test_a_format_of_only_invisible_characters_counts_as_none). Tab and line feed don't stop."""
+    """Tab, line feed, carriage return, U+000B, U+000C and U+001C to U+001F are whitespace: such a
+    format counts as none, and doesn't stop (see test_a_format_of_only_invisible_characters_counts_as_none).
+    Before (0.7.1), a format of only a tab was written, and came back from the file as a space."""
     df = pl.DataFrame({"Day": [dt.date(2025, 1, 31)], "Qty": [7]})
     path = tmp_path / "out.xlsx"
     action = registry.actions["excel.export"]
@@ -181,8 +195,43 @@ def test_a_format_of_only_such_characters_that_are_whitespace_is_still_none(regi
     act("excel.export", df, params, StubContext(mode="run"))
     cells = openpyxl.load_workbook(path)["Sheet1"]
     assert [cells["A2"].number_format, cells["B2"].number_format] == ["dd.mm.yyyy", "0"]
-    tabs = {"file": str(path), "date_format": "dd.mm.yyyy\t", "column_formats": formats(("Qty", "0\n"))}
-    assert action.check(action.resolve(tabs), ValidationContext(columns=df.columns)) == []
+
+
+@pytest.mark.parametrize(
+    "written", ["0\n%", "0%\x7f", "0%\x80", "0%\x85", "0%\x9f"], ids=["line feed", "DEL", "U+0080", "U+0085", "U+009F"]
+)
+def test_a_format_keeps_a_line_feed_del_and_the_control_characters_from_u0080(registry, act, tmp_path, written):
+    """They are XML: xlsxwriter writes a line feed as &#xA; and the others as they are, and the
+    file gives them back as they were (a tab or a carriage return it would give back as a space:
+    they stop, see above). The same as in 0.7.1."""
+    df = pl.DataFrame({"Rate": [0.25], "Qty": [7]})
+    path = tmp_path / "out.xlsx"
+    action = registry.actions["excel.export"]
+    params = {"file": str(path), "number_format": written, "column_formats": formats(("Qty", written))}
+    assert action.check(action.resolve(params), ValidationContext(columns=df.columns)) == []
+    act("excel.export", df, params, StubContext(mode="run"))
+    cells = openpyxl.load_workbook(path)["Sheet1"]
+    assert [cells["A2"].number_format, cells["B2"].number_format] == [written, written]
+
+
+@pytest.mark.parametrize(
+    ("column", "shown"),
+    [("A\nB", "A␊B"), ("A\tB", "A␉B"), ("A\r\nB", "A␍␊B"), ("L" * 70, "L" * 59 + "…"), ("*", "*"), ("^A.*$", "^A.*$")],
+    ids=["line feed", "tab", "line break of Windows", "long", "star", "regular expression"],
+)
+def test_the_messages_about_the_formats_of_a_column_show_its_name_on_one_line(registry, column, shown):
+    """A column's name can hold a line break (an Excel header often does) or a tab: the messages
+    show such a name as other messages do (with ␊, ␉ and ␍; a long one cut). Before (0.7.1), the
+    message of two formats showed the name as it was, and a line break in it ran the message
+    over two lines."""
+    action = registry.actions["excel.export"]
+    rows = formats((column, "0"), (column, "0\x01"))
+    problems = action.check(action.resolve({"file": "x.xlsx", "column_formats": rows}), ValidationContext(columns=[column]))
+    assert problems == [
+        f"Formats for single columns, row 2: the format of column '{shown}' holds the character U+0001, which an Excel file "
+        "can't hold in a format. Remove it",
+        f"Formats for single columns, rows 1 and 2: column '{shown}' has two formats, '0' and '0<U+0001>'. Give each column one row",
+    ]
 
 
 def test_a_format_that_an_excel_file_cant_hold_is_a_warning_while_editing_and_stops_a_run(registry, tmp_path):
@@ -231,26 +280,52 @@ SHEET_NAMES = (
 
 
 @pytest.mark.parametrize(
-    "name", ["Da\x00ta", "Da\x01ta", "Da\tta", "Da\nta", "Da\x1fta", "Da\ufffeta", "Data\uffffs"],
-    ids=["U+0000", "U+0001", "tab", "line feed", "U+001F", "U+FFFE", "U+FFFF"],
+    "name",
+    ["Da\x00ta", "Da\x01ta", "Da\tta", "Da\nta", "Da\rta", "Da\x1fta", "Da\x7fta", "Da\x80ta", "Da\x85ta", "Da\x9fta", "Da\ufffeta",
+     "Data\uffffs", "Da\ud800ta", "\udfffData", "Data\x1f", "Data\n", "\tData", "\rData", "Data\x0b", "Data\x85", " Data\t ", "\t"],
+    ids=["U+0000", "U+0001", "tab", "line feed", "carriage return", "U+001F", "DEL", "U+0080", "U+0085", "U+009F", "U+FFFE",
+         "U+FFFF", "lone surrogate", "lone surrogate at the start", "U+001F at the end", "line feed at the end",
+         "tab at the start", "carriage return at the start", "U+000B at the end", "U+0085 at the end",
+         "tab between spaces at the end", "only a tab"],
 )
 @pytest.mark.parametrize("existing", [False, True], ids=["new file", "into a workbook"])
 def test_a_sheet_name_with_a_control_character_stops_the_export(act, tmp_path, name, existing):
-    """Before, a new file got the name as it was, and was no valid XML (openpyxl couldn't open it,
-    LibreOffice not load it), without a message; into a workbook, lxml stopped with its own one.
-    The workbook stays as it was."""
+    """All control characters (Unicode category Cc: U+0000 to U+001F and U+007F to U+009F), U+FFFE,
+    U+FFFF and a lone surrogate, also at the start or end of the name (spaces there are cut, see
+    test_spaces_at_the_ends_of_a_sheet_name_are_cut). The workbook stays as it was, and no
+    temporary file is left. Before (0.7.1): with most control characters, U+FFFE or U+FFFF a new
+    file got the name as it was and was no valid XML (openpyxl couldn't open it), without a
+    message, and into a workbook lxml stopped with its own message; a tab, line feed or carriage
+    return inside went into the name (in a new file a tab or a carriage return came back as a
+    space), as DEL and U+0080 to U+009F did; a lone surrogate stopped the run with Python's
+    UnicodeEncodeError and left a temporary file (~$out.<…>.xlsx) beside a new file; at the start
+    or end, the control characters that are whitespace (tab, line feed, carriage return, U+000B,
+    U+000C, U+001C to U+001F and U+0085) were cut without a message."""
     path = tmp_path / "out.xlsx"
     frame = pl.DataFrame({"A": [1]})
     if existing:
         act("excel.export", frame, {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
+    kept = path.read_bytes() if existing else None
     with pytest.raises(ActionError) as stop:
         act("excel.export", frame, {"file": str(path), "sheet": name, "existing": "sheet"}, StubContext(mode="run"))
     assert str(stop.value) == SHEET_NAMES
-    assert path.exists() == existing
+    assert sorted(item.name for item in tmp_path.iterdir()) == (["out.xlsx"] if existing else [])  # no temporary file
     if existing:
-        assert openpyxl.load_workbook(path).sheetnames == ["First"]
-    act("excel.export", frame, {"file": str(tmp_path / "cut.xlsx"), "sheet": "Data\x1f"}, StubContext(mode="run"))
-    assert openpyxl.load_workbook(tmp_path / "cut.xlsx").sheetnames == ["Data"]  # at the end it is whitespace, cut as before
+        assert path.read_bytes() == kept
+
+
+@pytest.mark.parametrize("name", ["  Data ", "Data\xa0", "\u3000Data"], ids=["spaces", "U+00A0", "U+3000"])
+@pytest.mark.parametrize("existing", [False, True], ids=["new file", "into a workbook"])
+def test_spaces_at_the_ends_of_a_sheet_name_are_cut(act, tmp_path, name, existing):
+    """As in 0.7.1. So is other whitespace that is no control character, such as U+00A0 and
+    U+3000 (a known limit: a workbook can have a sheet "Data " with a space at the end, and an
+    export to it adds a sheet "Data")."""
+    path = tmp_path / "out.xlsx"
+    frame = pl.DataFrame({"A": [1]})
+    if existing:
+        act("excel.export", frame, {"file": str(path), "sheet": "First"}, StubContext(mode="run"))
+    act("excel.export", frame, {"file": str(path), "sheet": name, "existing": "sheet"}, StubContext(mode="run"))
+    assert openpyxl.load_workbook(path).sheetnames == (["First", "Data"] if existing else ["Data"])
 
 
 def test_a_sheet_name_counts_as_excel_counts_it(act, tmp_path):
