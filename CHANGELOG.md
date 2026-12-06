@@ -1,6 +1,6 @@
 # Changes
 
-## 0.7.2 – DATE
+## 0.7.2 – 2026-12-06
 
 This version updates two libraries: XlsxWriter 3.3.5, which writes the Excel files, and tzdata
 2026.6, Python's rules of the time zones. Polars, which works out the local times of date-times
