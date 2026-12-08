@@ -788,6 +788,20 @@ def test_a_quote_out_of_place_that_mixes_lines_stops_the_import(act, tmp_path, d
         act("csv.import", None, {"source": "folder", "folder": str(tmp_path / "folder")})
 
 
+def _locked(package: str) -> str:
+    """The version of ``package`` in requirements.lock: the tests of a release and the download use it."""
+    lock = (Path(__file__).resolve().parents[2] / "requirements.lock").read_text(encoding="utf-8")
+    return re.search(rf"^{package}==([^\s;\\]+)", lock, re.MULTILINE)[1]
+
+
+# Polars 2.2 reads these files otherwise: Tafl's own check then stops the import with a message ("line 5 has a
+# quote in a value that doesn't start with one"), and no wrong value comes in. The lock keeps Polars 2.0.0 until
+# that is decided; the weekly run with the newest versions shows whether a newer Polars still does so.
+_READ_OTHERWISE = pytest.mark.xfail(
+    pl.__version__ != _locked("polars"), reason="a newer Polars reads this file otherwise", strict=True
+)
+
+
 @pytest.mark.parametrize(
     ("data", "rows"),
     [
@@ -799,16 +813,33 @@ def test_a_quote_out_of_place_that_mixes_lines_stops_the_import(act, tmp_path, d
         (b'"Name\nfirst";Price\nAnna;1\n', [("Anna", "1")]),
         (b'Id;Note\r1;"a\rb"\r2;c\r', [("1", "a\nb"), ("2", "c")]),  # line ends of old Macs
         # a quote out of place that mixes no lines: read as before
-        (b'h0;h1\ntab\there;"two\nlines"\nPad;24 inch\na"Pad;"two\nlines"\n', [("tab\there", "two\nlines"), ("Pad", "24 inch"), ('a"Pad', "two\nlines")]),
+        pytest.param(
+            b'h0;h1\ntab\there;"two\nlines"\nPad;24 inch\na"Pad;"two\nlines"\n',
+            [("tab\there", "two\nlines"), ("Pad", "24 inch"), ('a"Pad', "two\nlines")],
+            marks=_READ_OTHERWISE,
+        ),
         (b'Name;Size;Note\nMonitor;24";"two\nlines"\nTV;55";x\n', [("Monitor", '24"', "two\nlines"), ("TV", '55"', "x")]),
-        (b'h0;h1;"h2";h3\r\nMouse;"24 inch";tab\there;"a;b"\r\n;12,"50;;"two\nlines"\r\n', [("Mouse", "24 inch", "tab\there", "a;b"), (None, '12,"50', None, "two\nlines")]),
+        pytest.param(
+            b'h0;h1;"h2";h3\r\nMouse;"24 inch";tab\there;"a;b"\r\n;12,"50;;"two\nlines"\r\n',
+            [("Mouse", "24 inch", "tab\there", "a;b"), (None, '12,"50', None, "two\nlines")],
+            marks=_READ_OTHERWISE,
+        ),
         # beside a quote out of place: a value with a byte that is no UTF-8, one with doubled quotes, values in two columns
-        (
+        pytest.param(
             'h0;h1\nKöln;Köln Köln\nB;"x'.encode() + b'\xff\ny"\na"Pad;"two\nlines"\n',
             [("Köln", "Köln Köln"), ("B", "x�\ny"), ('a"Pad', "two\nlines")],
+            marks=_READ_OTHERWISE,
         ),
-        (b'h0;h1\nB;"say ""hi""\nthere"\na"Pad;"two\nlines"\n', [("B", 'say "hi"\nthere'), ('a"Pad', "two\nlines")]),
-        (b'A;B;Size\n"a\n1";"b\n1";24"\n"a\n2";"b\n2";5\n', [("a\n1", "b\n1", '24"'), ("a\n2", "b\n2", "5")]),
+        pytest.param(
+            b'h0;h1\nB;"say ""hi""\nthere"\na"Pad;"two\nlines"\n',
+            [("B", 'say "hi"\nthere'), ('a"Pad', "two\nlines")],
+            marks=_READ_OTHERWISE,
+        ),
+        pytest.param(
+            b'A;B;Size\n"a\n1";"b\n1";24"\n"a\n2";"b\n2";5\n',
+            [("a\n1", "b\n1", '24"'), ("a\n2", "b\n2", "5")],
+            marks=_READ_OTHERWISE,
+        ),
     ],
     ids=["LF", "CRLF", "delimiter in it", "comma", "doubled quotes", "column name", "CR", "stray 1", "stray 2", "stray 3", "invalid byte", "stray 4", "two columns"],
 )

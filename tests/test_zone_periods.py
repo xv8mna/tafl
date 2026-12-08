@@ -4,7 +4,9 @@ tools/zone_periods.py writes into tafl.api._zone_periods."""
 
 import concurrent.futures
 import datetime as dt
+import functools
 import importlib.util
+import re
 import zoneinfo
 from pathlib import Path
 
@@ -16,6 +18,20 @@ from tafl.api import _zone_periods, expressions, ranges
 tzdata = pytest.importorskip("tzdata")  # a dependency on Windows only (pyproject.toml): the table is of its rules
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _locked(package: str) -> str:
+    """The version of ``package`` in requirements.lock: the tests of a release and the download use it."""
+    lock = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+    return re.search(rf"^{package}==([^\s;\\]+)", lock, re.MULTILINE)[1]
+
+
+# The weekly run with the newest versions has others: there the table can't be of the versions that Tafl runs
+# with, but its periods must still be found again (a newer Polars or tzdata with other periods shows there).
+_LOCKED_ONLY = pytest.mark.skipif(
+    (pl.__version__, tzdata.__version__) != (_locked("polars"), _locked("tzdata")),
+    reason="not the versions of requirements.lock (the weekly run with the newest versions)",
+)
 
 
 def _tool():
@@ -31,26 +47,40 @@ def _offsets(zone: str, moment: dt.datetime) -> tuple[dt.timedelta, dt.timedelta
     return polars, moment.astimezone(zoneinfo.ZoneInfo(zone)).utcoffset()
 
 
+@_LOCKED_ONLY
 def test_the_table_is_of_the_versions_of_polars_and_tzdata_that_tafl_runs_with():
     """After an update of either, tools/zone_periods.py writes the table again."""
     assert (_zone_periods.POLARS, _zone_periods.TZDATA) == (pl.__version__, tzdata.__version__)
 
 
-def test_the_comparison_finds_the_periods_of_the_table_again():
-    """The tool compares all zones; a zone that the table leaves out has the same local times in
-    both (with the versions above; the release compares all of them). Here only the zones of the
-    table, a third of a second each. In the periods both rules' local times differ by an hour at
-    most: by that, Filter rows and Find take a typed local time two hours or more inside a period
-    (ranges.typed_period_problem)."""
+@functools.cache
+def _compared():
+    """The tool, its comparison of the zones of the table (a third of a second each) and the periods
+    that it finds."""
     tool = _tool()
     zones = list(_zone_periods.PERIODS)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         compared = dict(zip(zones, pool.map(tool.offsets, zones), strict=True))
-    found = {zone: tool.periods(zone, compared[zone]) for zone in zones}
+    return tool, compared, {zone: tool.periods(zone, compared[zone]) for zone in zones}
+
+
+def test_the_comparison_finds_the_periods_of_the_table_again():
+    """The tool compares all zones; a zone that the table leaves out has the same local times in
+    both (with the versions above; the release compares all of them). Here only the zones of the
+    table. In the periods both rules' local times differ by an hour at most: by that, Filter rows
+    and Find take a typed local time two hours or more inside a period
+    (ranges.typed_period_problem)."""
+    _, compared, found = _compared()
     assert {zone: tuple(periods) for zone, periods in found.items()} == _zone_periods.PERIODS
-    assert tool.module_text(found) == (ROOT / "src" / "tafl" / "api" / "_zone_periods.py").read_text(encoding="utf-8")
     largest = max(abs(theirs - ours) for _, polars, python in compared.values() for theirs, ours in zip(polars, python, strict=True))
     assert largest == 3600 and largest < ranges._TYPED_MARGIN  # an hour (Africa/Casablanca, America/Vancouver, ...)
+
+
+@_LOCKED_ONLY
+def test_the_tool_writes_the_file_of_the_table_as_it_is():
+    """With the versions of the table in its first lines."""
+    tool, _, found = _compared()
+    assert tool.module_text(found) == (ROOT / "src" / "tafl" / "api" / "_zone_periods.py").read_text(encoding="utf-8")
 
 
 def test_the_zones_whose_formulas_have_the_older_rules_too_are_those_that_ranges_names():
