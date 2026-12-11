@@ -1,5 +1,47 @@
 # Changes
 
+## 0.7.3 – DATE
+
+This version updates Polars, the library that holds Tafl's tables, from 2.0.0 to 2.2.0. Two kinds
+of results change with it: some CSV files with a quote out of place, which 0.7.2 read, stop the
+import now with a message, as other such files did before; and **Replace** with a regular
+expression without punctuation writes the `$` signs of **Replace with** as the guide says.
+
+### Results that change
+
+- **Import CSV files**: a file with a quote inside a value that is not in quotes (`24"` or `a"Pad`)
+  beside values of several lines in quotes stops the import more often now, with the message that
+  names and shows the line: "Could not read orders.csv: line 5 has a quote in a value that doesn't
+  start with one: 'a"Pad;"two'. In a CSV file, such a value is in quotes and its quotes are doubled
+  ("24""" for 24"). Correct the file, or export it again in that form." 0.7.2 read some such files
+  with the values meant, when they had few rows; with more rows, or with other values, the same
+  quote stopped the import already. Files that have such values in quotes, with their quotes doubled
+  (`"24"""`), are read as before.
+
+### Wrong results that are now right
+
+- **Replace** with *Regular expression*, **Upper/lower case matters** on (its first setting), and
+  a **Find** without punctuation, such as `PA` or `1004`: a `$` in **Replace with** came out
+  wrong: `US$` became `US$$`, `$$` stayed `$$`, and `$0` (the whole match) became `${0}`. It is
+  written as the guide says now, as with any other regular expression: `US$`, `$`, and the match.
+
+### Tools and plugins
+
+- Plugin API, changes (it stays at version 1): `tafl.api.database.make_series`, and so
+  `frame_from_cursor`, keeps a date-time or time span beyond the range of the unit of its type in a
+  coarser unit: a connector's date-times in nanoseconds before the year 1677 or after 2262, or its
+  time spans of more than 292 years, keep their values in microseconds. Before, they became other
+  values without a message (9999-12-31 became 1816-03-29). A time span beyond the 10,000 years of
+  **Tafl's ranges** stops the reading, as before, and date-times of several time zones in one
+  column become text, as before. A driver's times in a column for which the connector gives a
+  date-time or time-span type stay times, as dates and time spans keep their own type there; 0.7.2
+  made them text.
+- (Source installs) Tafl needs Polars 2.2 or newer: `pip install -r requirements.lock` brings
+  Polars 2.2.0.
+- Plugins that use Polars themselves run with Polars 2.2.0 now; its release notes list the changes.
+  For example, `str.find` gives a position in characters, where Polars 2.0 gave it in bytes, and
+  `str.replace` reads the `$` signs of the replacement also for a pattern without punctuation.
+
 ## 0.7.2 – 2026-12-06
 
 This version updates two libraries: XlsxWriter 3.3.5, which writes the Excel files, and tzdata
