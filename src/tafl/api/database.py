@@ -536,10 +536,30 @@ def make_series(name: str, values: list[Any], dtype: pl.DataType | None = None, 
         series = pl.Series(values=values, dtype=dtype, strict=False).alias(name)
     except Exception:
         return pl.Series(name, [None if v is None else str(v) for v in values], dtype=pl.String)
+    if series.dtype == pl.Object:  # date-times of several time zones, or with and without one
+        return pl.Series(name, [None if v is None else str(v) for v in values], dtype=pl.String)
+    if isinstance(series.dtype, (pl.Datetime, pl.Duration)) and series.null_count() > values.count(None):
+        series = _coarser(name, values, series)
     # Whole numbers beyond Int64 as decimals: Polars would make them UInt64 or Int128, and empty
     # those beyond Int128
     if kinds == {int} and dtype in (None, pl.Int64) and (series.dtype != pl.Int64 or series.null_count() > values.count(None)):
         return _decimals(name, values, pl.Int64, exact_values=True)
+    return series
+
+
+def _coarser(name: str, values: list[Any], series: pl.Series) -> pl.Series:
+    """Date-times or time spans of which ``series`` emptied some: a value beyond the range of the
+    unit of its type (9999-12-31 in nanoseconds, a time span of more than 292,000 years in
+    microseconds), which Polars makes empty. In a coarser unit they keep their values (Python's have
+    no digits below a microsecond), and Tafl's range then stops a value beyond it with its message
+    (``ranges.check_frame``), as for any other value. A unit that doesn't keep them all isn't taken:
+    milliseconds would cut the digits of the others for nothing."""
+    dtype = series.dtype
+    for unit in {"ns": ("us", "ms"), "us": ("ms",)}.get(dtype.time_unit, ()):
+        wider = pl.Datetime(unit, dtype.time_zone) if isinstance(dtype, pl.Datetime) else pl.Duration(unit)
+        coarser = pl.Series(values=values, dtype=wider, strict=False).alias(name)  # named afterwards, see make_series
+        if coarser.null_count() == values.count(None):
+            return coarser
     return series
 
 

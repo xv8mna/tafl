@@ -1217,6 +1217,65 @@ def test_a_column_named_like_a_pattern_keeps_its_type(name):
     assert frame.rows() == [(stamp, 1), (None, 2)]
 
 
+def test_date_times_of_several_time_zones_from_a_driver_become_text():
+    """A driver's date-times of several time zones in one column, or with and without one: Polars
+    2.2 keeps them as Python objects, which later steps can't sort or change. They become text, as
+    with Polars 2.0. Date-times with offsets of UTC become date-times in UTC."""
+    from tafl.api import make_series
+
+    berlin, new_york = ZoneInfo("Europe/Berlin"), ZoneInfo("America/New_York")
+    zones = [dt.datetime(2024, 1, 1, 10, tzinfo=berlin), dt.datetime(2024, 7, 1, 10, tzinfo=new_york), None]
+    assert make_series("At", zones).to_list() == ["2024-01-01 10:00:00+01:00", "2024-07-01 10:00:00-04:00", None]
+    mixed = [dt.datetime(2024, 1, 1, 10, tzinfo=dt.UTC), dt.datetime(2024, 1, 1, 10)]
+    for dtype in (None, pl.Datetime("us")):
+        assert make_series("At", mixed, dtype).to_list() == ["2024-01-01 10:00:00+00:00", "2024-01-01 10:00:00"]
+    offsets = [dt.datetime(2024, 1, 1, 10, tzinfo=dt.timezone(dt.timedelta(hours=hours))) for hours in (1, 2)]
+    offsets = make_series("At", offsets)
+    assert offsets.dtype == pl.Datetime("us", "UTC")
+    assert offsets.to_list() == [dt.datetime(2024, 1, 1, 9, tzinfo=dt.UTC), dt.datetime(2024, 1, 1, 8, tzinfo=dt.UTC)]
+
+
+def test_a_drivers_date_times_and_time_spans_beyond_the_unit_of_their_type_keep_their_values():
+    """A value beyond the range of the unit of its type (a date-time after 2262 or a time span of
+    more than 292 years in nanoseconds, a time span of more than 292,000 years in microseconds):
+    Polars 2.2 makes it empty, 2.0 made it another value (9999-12-31 became 1816-03-29). A coarser
+    unit keeps it; a time span beyond the 10,000 years of Tafl's range stops the reading, as before."""
+    from tafl.api import make_series, ranges
+
+    late = [dt.datetime(9999, 12, 31), dt.datetime(2024, 1, 1), None]
+    series = make_series("At", late, pl.Datetime("ns"))
+    assert (series.dtype, series.to_list()) == (pl.Datetime("us"), late)
+    zoned = [dt.datetime(9999, 12, 31, tzinfo=dt.UTC), None]
+    series = make_series("At", zoned, pl.Datetime("ns", "UTC"))
+    assert (series.dtype, series.to_list()) == (pl.Datetime("us", "UTC"), zoned)
+    long = [dt.timedelta(days=1), dt.timedelta(days=200_000)]  # 547 years
+    series = make_series("Span", long, pl.Duration("ns"))
+    assert (series.dtype, series.to_list()) == (pl.Duration("us"), long)
+    beyond = [dt.timedelta(days=1), dt.timedelta(days=106_751_992), None]  # beyond microseconds
+    for dtype in (None, pl.Duration("us"), pl.Duration("ns")):
+        series = make_series("Span", beyond, dtype)
+        assert (series.dtype, series.to_list()) == (pl.Duration("ms"), beyond)
+        with pytest.raises(ranges.OutsideRange, match="1 time span is longer than the 10,000 years that Tafl takes in"):
+            ranges.check_frame(series.to_frame())
+
+
+def test_a_drivers_times_dates_and_time_spans_keep_their_type_in_a_column_of_another_type():
+    """A connector's type of another kind than the driver's values: times, dates and time spans
+    keep their own type, as without a type. Polars 2.0 made the times text."""
+    from tafl.api import make_series
+
+    times, dates = [dt.time(10, 30, 0, 5), None], [dt.date(2024, 1, 1), None]
+    spans = [dt.timedelta(days=1, microseconds=7), None]
+    for values, kind, others in [
+        (times, pl.Time, [pl.Date, pl.Datetime("us"), pl.Datetime("ns"), pl.Duration("us"), pl.Duration("ns")]),
+        (dates, pl.Date, [pl.Time, pl.Duration("us"), pl.Duration("ns")]),
+        (spans, pl.Duration("us"), [pl.Date, pl.Time, pl.Datetime("us")]),
+    ]:
+        for dtype in others:
+            series = make_series("v", values, dtype)
+            assert (series.dtype, series.to_list()) == (kind, values), dtype
+
+
 def test_no_two_engines_share_a_read_of_a_database(project, registry, tmp_path):
     """A window keeps its cache for the next project, and a database can't say that it changed:
     the same file opened again, or another project with the same query, reads again."""
