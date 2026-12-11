@@ -76,6 +76,28 @@ def test_replace_with_the_groups_of_a_regular_expression(act, replace_with, expe
     assert upper["c"].to_list() == [expected, "x"]
 
 
+@pytest.mark.parametrize(
+    ("replace_with", "expected"),
+    [
+        ("US$", "US$1004"),
+        ("$$", "$1004"),
+        ("$0!", "PA!1004"),
+        ("${0}", "PA1004"),
+        ("[$0]", "[PA]1004"),
+        ("$ 5", "$ 51004"),
+    ],
+)
+def test_a_regular_expression_without_punctuation_writes_the_match_and_the_signs(act, replace_with, expected):
+    """A regular expression without punctuation (PA) is a plain text for the library: up to Polars
+    2.0 it then wrote the "Replace with" that Tafl gives it as it is, US$ as US$$ and $0! as ${0}!.
+    It writes the match and the $ signs as for any other regular expression now."""
+    df = pl.DataFrame({"c": ["PA1004", "x"]})
+    out = replace(act, df, ["c"], [("PA", replace_with)], match="regex")
+    assert out["c"].to_list() == [expected, "x"]
+    upper = replace(act, df, ["c"], [("pa", replace_with)], match="regex", case_sensitive=False)
+    assert upper["c"].to_list() == [expected, "x"]
+
+
 def test_replace_with_named_groups(act):
     df = pl.DataFrame({"c": ["PA1004"]})
     named = r"^(?P<L>[A-Z]+)(?P<N>[0-9]+)$"
