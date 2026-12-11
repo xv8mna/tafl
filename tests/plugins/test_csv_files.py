@@ -788,18 +788,42 @@ def test_a_quote_out_of_place_that_mixes_lines_stops_the_import(act, tmp_path, d
         act("csv.import", None, {"source": "folder", "folder": str(tmp_path / "folder")})
 
 
-def _locked(package: str) -> str:
-    """The version of ``package`` in requirements.lock: the tests of a release and the download use it."""
-    lock = (Path(__file__).resolve().parents[2] / "requirements.lock").read_text(encoding="utf-8")
-    return re.search(rf"^{package}==([^\s;\\]+)", lock, re.MULTILINE)[1]
+STRAY = [  # a quote out of place beside values of several lines in quotes
+    (
+        b'h0;h1\ntab\there;"two\nlines"\nPad;24 inch\na"Pad;"two\nlines"\n',
+        "line 5 has a quote in a value that doesn't start with one: 'a\"Pad;\"two'",
+    ),
+    (
+        b'h0;h1;"h2";h3\r\nMouse;"24 inch";tab\there;"a;b"\r\n;12,"50;;"two\nlines"\r\n',
+        "line 3 has a quote in a value that doesn't start with one: ';12,\"50;;\"two'",
+    ),
+    (
+        'h0;h1\nKöln;Köln Köln\nB;"x'.encode() + b'\xff\ny"\na"Pad;"two\nlines"\n',
+        "line 5 has a quote in a value that doesn't start with one: 'a\"Pad;\"two'",
+    ),
+    (
+        b'h0;h1\nB;"say ""hi""\nthere"\na"Pad;"two\nlines"\n',
+        "line 4 has a quote in a value that doesn't start with one: 'a\"Pad;\"two'",
+    ),
+    (
+        b'A;B;Size\n"a\n1";"b\n1";24"\n"a\n2";"b\n2";5\n',
+        "line 4 has a quote in a value that doesn't start with one: '1\";24\"'",
+    ),
+]
 
 
-# Polars 2.2 reads these files otherwise: Tafl's own check then stops the import with a message ("line 5 has a
-# quote in a value that doesn't start with one"), and no wrong value comes in. The lock keeps Polars 2.0.0 until
-# that is decided; the weekly run with the newest versions shows whether a newer Polars still does so.
-_READ_OTHERWISE = pytest.mark.xfail(
-    pl.__version__ != _locked("polars"), reason="a newer Polars reads this file otherwise", strict=True
+@pytest.mark.parametrize(
+    ("data", "message"), STRAY, ids=["stray 1", "stray 3", "invalid byte", "stray 4", "two columns"]
 )
+def test_a_quote_out_of_place_beside_values_of_several_lines_stops_the_import(act, tmp_path, data, message):
+    """Polars 2.0 read these files with the values meant, as such a file with few rows can be read;
+    with more rows, or with other values, the same quote stopped the import. Polars 2.2 reads none
+    of them: the import stops with the line of the quote, as for the other quotes out of place. A
+    newer Polars that reads them otherwise shows here, in the weekly run with the newest versions."""
+    (tmp_path / "m.csv").write_bytes(data)
+    expected = f"^Could not read m\\.csv: {re.escape(message)}\\. In a CSV file, such a value is in quotes"
+    with pytest.raises(ActionError, match=expected):
+        act("csv.import", None, {"file": str(tmp_path / "m.csv"), "detect_types": False})
 
 
 @pytest.mark.parametrize(
@@ -812,44 +836,19 @@ _READ_OTHERWISE = pytest.mark.xfail(
         (b'Name;Size\nMonitor;"24"" wide\n27"" high"\nMouse;"a ""b"" c\nd"\n', [("Monitor", '24" wide\n27" high'), ("Mouse", 'a "b" c\nd')]),
         (b'"Name\nfirst";Price\nAnna;1\n', [("Anna", "1")]),
         (b'Id;Note\r1;"a\rb"\r2;c\r', [("1", "a\nb"), ("2", "c")]),  # line ends of old Macs
-        # a quote out of place that mixes no lines: read as before
-        pytest.param(
-            b'h0;h1\ntab\there;"two\nlines"\nPad;24 inch\na"Pad;"two\nlines"\n',
-            [("tab\there", "two\nlines"), ("Pad", "24 inch"), ('a"Pad', "two\nlines")],
-            marks=_READ_OTHERWISE,
-        ),
+        # a small file with a quote out of place at the end of a value, before a value of several lines in quotes
         (b'Name;Size;Note\nMonitor;24";"two\nlines"\nTV;55";x\n', [("Monitor", '24"', "two\nlines"), ("TV", '55"', "x")]),
-        pytest.param(
-            b'h0;h1;"h2";h3\r\nMouse;"24 inch";tab\there;"a;b"\r\n;12,"50;;"two\nlines"\r\n',
-            [("Mouse", "24 inch", "tab\there", "a;b"), (None, '12,"50', None, "two\nlines")],
-            marks=_READ_OTHERWISE,
-        ),
-        # beside a quote out of place: a value with a byte that is no UTF-8, one with doubled quotes, values in two columns
-        pytest.param(
-            'h0;h1\nKöln;Köln Köln\nB;"x'.encode() + b'\xff\ny"\na"Pad;"two\nlines"\n',
-            [("Köln", "Köln Köln"), ("B", "x�\ny"), ('a"Pad', "two\nlines")],
-            marks=_READ_OTHERWISE,
-        ),
-        pytest.param(
-            b'h0;h1\nB;"say ""hi""\nthere"\na"Pad;"two\nlines"\n',
-            [("B", 'say "hi"\nthere'), ('a"Pad', "two\nlines")],
-            marks=_READ_OTHERWISE,
-        ),
-        pytest.param(
-            b'A;B;Size\n"a\n1";"b\n1";24"\n"a\n2";"b\n2";5\n',
-            [("a\n1", "b\n1", '24"'), ("a\n2", "b\n2", "5")],
-            marks=_READ_OTHERWISE,
-        ),
     ],
-    ids=["LF", "CRLF", "delimiter in it", "comma", "doubled quotes", "column name", "CR", "stray 1", "stray 2", "stray 3", "invalid byte", "stray 4", "two columns"],
+    ids=["LF", "CRLF", "delimiter in it", "comma", "doubled quotes", "column name", "CR", "stray 2"],
 )
 def test_values_of_several_lines_in_quotes_are_read_as_before(act, tmp_path, data, rows):
-    """Values of several lines in quotes, also beside a quote out of place that mixes no lines, are read
-    as before, without a message (only the warning about a byte that is no UTF-8)."""
+    """Values of several lines in quotes are read as before, without a message. So is this small file
+    with a quote out of place before such a value ("stray 2"); the same layout with more rows stops
+    with the message of the test above."""
     (tmp_path / "m.csv").write_bytes(data)
     ctx = StubContext()
     assert act("csv.import", None, {"file": str(tmp_path / "m.csv"), "detect_types": False}, ctx).rows() == rows
-    assert ctx.warnings == (["m.csv: 1 character is not UTF-8, shown as �"] if b"\xff" in data else [])
+    assert ctx.warnings == []
 
 
 def test_the_check_of_values_of_several_lines_looks_at_them_in_parts(monkeypatch):

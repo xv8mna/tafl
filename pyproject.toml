@@ -28,7 +28,7 @@ classifiers = [
 # The tested versions are in requirements.lock (tools/lock.py writes it). The ranges stop before
 # the next major version, which may change what Tafl relies on.
 dependencies = [
-    "polars>=2.0,<3",
+    "polars>=2.2,<3",
     "duckdb>=1.5,<2",
     "pyarrow>=20",  # the Arrow format that Polars and DuckDB exchange data in; Parquet files Polars can't read
     "fastexcel>=0.21,<1",

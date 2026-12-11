@@ -1,11 +1,11 @@
 """The periods in which Polars' local times of a time zone differ from Python's, whose rules
 (the tzdata package) are newer: written by tools/zone_periods.py, don't change it by hand.
 
-Polars 2.0.0, tzdata 2026.6 (IANA 2026f). For each zone: the periods
+Polars 2.2.0, tzdata 2026.6 (IANA 2026f). For each zone: the periods
 [start, end) in seconds since 1970 (UTC), from the year 1 to the end of 2099 (Polars knows clock
 changes only up to 2099). tafl.api.ranges stops at a value in such a period."""
 
-POLARS, TZDATA = "2.0.0", "2026.6"
+POLARS, TZDATA = "2.2.0", "2026.6"
 
 PERIODS: dict[str, tuple[tuple[int, int], ...]] = {
     "Africa/Casablanca": (
