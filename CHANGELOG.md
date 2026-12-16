@@ -1,6 +1,6 @@
 # Changes
 
-## 0.7.3 – DATE
+## 0.7.3 – 2026-12-16
 
 This version updates Polars, the library that holds Tafl's tables, from 2.0.0 to 2.2.0. Two kinds
 of results change with it: some CSV files with a quote out of place, which 0.7.2 read, stop the
